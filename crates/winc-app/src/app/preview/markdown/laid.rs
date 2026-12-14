@@ -401,8 +401,18 @@ pub(crate) fn old_caret(
     if clicked == Some(source) && !app.scroll.keyed {
         return None;
     }
-    old.caret_point(source)
-        .map(|(_, y, _)| (source, y - old.pad))
+    // 只有显示着且在屏幕内的光标才作为基准：光标不显示（尚未开始编辑，可能停在上次的位置）或
+    // 在屏幕外时，以它为基准会使上方图片加载后增加的高度推动视口，停在文首阅读时尤其明显。
+    if !app.live_caret_shown() {
+        return None;
+    }
+    let (_, y, h) = old.caret_point(source)?;
+    let md = &app.preview.markdown;
+    let top = md.scroll();
+    if y + h < top || y > top + md.area.h {
+        return None;
+    }
+    Some((source, y - old.pad))
 }
 
 /// 重排后光标所在的那一行在屏幕上不动：光标换了叶子块时，上面的块从原文换回排版（或反过来），
@@ -897,6 +907,27 @@ impl Laid {
         let from = (text[..here].iter().rposition(|&c| c == '\n')).map_or(0, |p| p + 1);
         let to = (text[here..].iter().position(|&c| c == '\n')).map_or(text.len(), |p| here + p);
         Some((start + from, start + to))
+    }
+
+    /// 若字符范围 `from..to` 完全位于同一个代码块内，返回该代码块在整份文字中的字符范围。
+    pub(crate) fn code_range(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let i = self.starts.partition_point(|&s| s <= from).checked_sub(1)?;
+        let start = self.starts[i];
+        let block = &self.blocks.get(i)?.block;
+        if to > start + block.chars {
+            return None;
+        }
+        let (a, b) = (from - start, to - start);
+        block.items.iter().find_map(|item| match item {
+            Item::Code {
+                diagram: false,
+                chars,
+                ..
+            } if !chars.is_empty() && a >= chars.start && b <= chars.end => {
+                Some((start + chars.start, start + chars.end))
+            }
+            _ => None,
+        })
     }
 
     /// 返回整份文字里第 `from` 到 `to` 个字符。

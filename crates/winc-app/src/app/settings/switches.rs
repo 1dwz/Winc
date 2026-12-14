@@ -10,7 +10,8 @@ impl App {
                 self.config.files_trim_trailing_whitespace == Some(true)
             }
             Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
-            Setting::FormatOnSave => self.config.format_on_save == Some(true),
+            Setting::FormatOnSave => (self.config.format_on_save)
+                .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),
@@ -36,17 +37,22 @@ impl App {
             Setting::Minimap => self.config.minimap == Some(true),
             Setting::UnsavedChanges => self.marks_unsaved_changes(),
             Setting::RenderLineEndings => self.config.render_line_endings == Some(true),
+            Setting::RenderControlCharacters => self.render_control_characters(),
             Setting::ColorDecorators => self.config.color_decorators != Some(false),
             Setting::InlineDiagnostics => self.config.inline_diagnostics == Some(true),
             Setting::HoverAbove => self.config.hover_above == Some(true),
+            Setting::BracketColorization => self.bracket_pair_colorization(),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
             Setting::ItalicComments => self.italic_comments(),
+            Setting::WheelZoom => self.config.wheel_zoom != Some(false),
+            Setting::HttpResponseBeside => self.config.http_split_response == Some(true),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
+            Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
@@ -66,6 +72,7 @@ impl App {
             Setting::MarkdownFitTables => self.config.markdown_fit_tables == Some(true),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
+            Setting::MarkdownFrontVertical => self.config.markdown_front_vertical == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownNumberHeadings => self.config.markdown_number_headings == Some(true),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
@@ -89,6 +96,7 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
+            Setting::GitLogAllBranches => self.config.git_log_all_branches != Some(false),
             Setting::GitGenerateCommitMessage => {
                 self.config.git_generate_commit_message == Some(true)
             }
@@ -99,6 +107,14 @@ impl App {
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
+            Setting::PluginsModule => self.plugins_enabled(),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
+            Setting::PluginValue(..) => {
+                self.plugin_value(setting)
+                    .and_then(winc_config::Json::as_bool)
+                    == Some(true)
+            }
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::RemoteGitIdentity => self.config.remote_git_identity == Some(true),
             Setting::ExplorerMenu => self.settings.integration.menu,
@@ -180,19 +196,30 @@ impl App {
             Setting::Minimap => self.config.minimap = Some(on),
             Setting::UnsavedChanges => self.config.mark_unsaved_changes = Some(on),
             Setting::RenderLineEndings => self.config.render_line_endings = Some(on),
+            Setting::RenderControlCharacters => {
+                self.config.render_control_characters = Some(on);
+                self.editor.set_render_controls(on);
+                self.caches.sticky_cache = None;
+                self.relayout();
+                self.clamp_scroll();
+            }
             Setting::ColorDecorators => self.config.color_decorators = Some(on),
             Setting::InlineDiagnostics => self.config.inline_diagnostics = Some(on),
             Setting::HoverAbove => self.config.hover_above = Some(on),
+            Setting::BracketColorization => self.config.bracket_pair_colorization = Some(on),
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)
             }
             Setting::CursorBlinking => self.config.cursor_blinking = Some(on),
             Setting::EditorLigatures => self.config.editor_font_ligatures = Some(on),
             Setting::ItalicComments => self.config.editor_italic_comments = Some(on),
+            Setting::WheelZoom => self.config.wheel_zoom = Some(on),
+            Setting::HttpResponseBeside => self.config.http_split_response = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
+            Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
@@ -211,6 +238,7 @@ impl App {
             Setting::MarkdownFitTables => self.config.markdown_fit_tables = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
+            Setting::MarkdownFrontVertical => self.config.markdown_front_vertical = Some(on),
             Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownNumberHeadings => self.config.markdown_number_headings = Some(on),
             Setting::MarkdownDrag => {
@@ -249,10 +277,19 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
+            Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
+            Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
+            Setting::Plugin(index) | Setting::PluginHeader(index) => {
+                return self.set_plugin(index, on);
+            }
+            Setting::PluginValue(..) => {
+                return self.set_plugin_value(setting, winc_config::Json::Bool(on));
+            }
             Setting::RemoteGitIdentity => self.config.remote_git_identity = Some(on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
@@ -322,6 +359,9 @@ impl App {
         if setting == Setting::DiffCollapse {
             self.apply_diff_collapse();
         }
+        if setting == Setting::DiffIndentHeuristic {
+            self.apply_diff_indent_heuristic();
+        }
         if setting == Setting::GitStagingArea {
             self.apply_staging_view();
         }
@@ -359,6 +399,12 @@ impl App {
                 true => self.prepare_remote_servers(false),
                 false => self.stop_remote(),
             }
+        }
+        if matches!(
+            setting,
+            Setting::PluginsModule | Setting::PluginCheckUpdates
+        ) {
+            self.plugins_config_changed();
         }
         if setting == Setting::LspModule {
             self.lsp_module_changed();

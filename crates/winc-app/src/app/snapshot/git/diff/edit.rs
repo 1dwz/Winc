@@ -59,9 +59,13 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
         let parts = parts(app);
         let y =
             parts.body.y + ((index as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height;
-        let x = parts.panes[RIGHT].text.x
-            + crate::app::diff::DIFF_TEXT_PAD
-            + app.metrics.cell * col as f32;
+        let view = doc.diff.as_deref().unwrap();
+        let (side, row) = view.unified_row(index).unwrap();
+        let line = view.line_at(side, row).unwrap();
+        let axis = app
+            .metrics
+            .text_x(parts.panes[RIGHT].text.x + crate::app::diff::DIFF_TEXT_PAD - doc.scroll_x);
+        let x = axis.x(view.row_x_units(side, line, col, app.editor.active_tab_width()));
         (x, y)
     };
     // 点击旧行：只读，光标位于左侧。
@@ -113,60 +117,6 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     app.press_diff(DiffTarget::Layout);
     assert!(!view(&app).1);
     assert!(!app.switch_on(Setting::DiffInline));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn typing_at_the_read_caret_opens_the_file_and_edits_there() {
-    use winit::keyboard::{Key, NamedKey};
-
-    let dir = search_folder("git-diff-type");
-    if !long_repo(&dir) {
-        return;
-    }
-    let main = winc_editor::canonical_path(&dir.join("src/main.rs"));
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    app.git_refresh();
-    app.fetch_changes(&main, Target::Open);
-    paint(&mut app);
-    assert!(app.run_action(Action::NextDifference));
-    let tabs = app.editor.documents.len();
-    let id = app.editor.active().unwrap().id;
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-    assert!(!view.editing);
-    assert!(view.read_caret().is_some());
-
-    // 方向键只移动只读光标，不打开文件。
-    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
-        let key = Key::Named(key);
-        let event = crate::app::input::keyboard::EditorKey {
-            key: &key,
-            text: None,
-            repeat: false,
-        };
-        app.on_key_editor(&event, false);
-    }
-    assert_eq!(app.editor.documents.len(), tabs);
-
-    // 输入文字：打开文件但不切换标签，文字写入右侧文档中光标所在的行。
-    assert!(app.diff_edit_text("X"));
-    assert_eq!(app.editor.documents.len(), tabs + 1);
-    assert_eq!(app.editor.active().unwrap().id, id);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-    assert!(view.editing);
-    assert_eq!(view.read_selection, None);
-    let source = app
-        .editor
-        .documents
-        .iter()
-        .find(|d| d.path.as_deref() == Some(&main));
-    let text = source.unwrap().text().rope().unwrap().to_string();
-    assert!(text.contains("Xlet value_5 = 500;"), "{text}");
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

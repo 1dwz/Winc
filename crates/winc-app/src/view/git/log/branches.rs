@@ -25,15 +25,10 @@ pub(super) fn draw_branches_button(
     let hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesToggle);
     // 按要切换到的状态画：关闭途中按钮已经弹起，打开途中已经按下。
     let on = app.state.log_branches.unwrap_or(true) && parts.branches.w > 0.0;
-    let clip = if parts.branches_header.w > 0.0 {
-        parts.branches_header
-    } else {
-        parts.list_header
-    };
-    draw_button(frame, p, button, clip, hovered, on);
+    draw_button(frame, p, button, button, hovered, on);
     let ink = if hovered || on { p.text } else { p.text_muted };
-    icons::sidebar(frame, center(button), on, ink, clip);
-    hits.push((button.intersect(clip), LogTarget::BranchesToggle));
+    icons::sidebar(frame, center(button), on, ink, button);
+    hits.push((button, LogTarget::BranchesToggle));
 }
 
 /// 绘制分支面板，返回最大滚动距离（逻辑像素）；名字展开后仍写不下的行记进 `long`。
@@ -246,6 +241,10 @@ fn draw_branch_row(
                 _ => t!("git-log-all-branches"),
             };
             ui_text(frame, app, text, band, title, p.text, line.clip);
+            if matches!(row, BranchRow::RemoteAll) {
+                let divider = Rect::new(band.x + 8.0, band.bottom() - 1.0, band.w - 16.0, 1.0);
+                frame.rect_clipped(divider, 0.0, p.separator, line.clip);
+            }
             BranchOut {
                 spill: None,
                 cut: false,
@@ -312,7 +311,7 @@ fn draw_branch_row(
             let out = draw_ref_name(app, frame, line, (key, false, text), (icon, depth), &counts);
             let at = (icon + icons::FOLDER_WIDTH / 2.0, cy);
             match branch {
-                Some(b) if b.current => icons::check(frame, at, 9.0, p.text, line.clip),
+                Some(b) if b.current => icons::check(frame, at, 9.0, p.accent, line.clip),
                 Some(b) => {
                     let mark = match b.remote {
                         true => icons::RefMark::Remote,

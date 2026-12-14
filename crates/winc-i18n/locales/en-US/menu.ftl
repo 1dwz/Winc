@@ -176,6 +176,10 @@ menu-log-tag = Tag “{ $name }”
 menu-log-branch = Branch “{ $name }”
 menu-log-branches = Branches
 menu-log-tags = Tags
+menu-log-copy = Copy
+menu-log-edit-history = Edit History
+menu-log-navigate = Go To
+menu-log-show-refs = Show All Refs…
 menu-git-roll-back = Roll Back
 menu-git-stash-files = Stash…
 menu-git-ignore = Add to .gitignore
@@ -225,6 +229,7 @@ menu-log-last-day = Last 24 Hours
 menu-log-last-days = Last { $count } Days
 menu-log-last-year = Last Year
 menu-log-author-me = Me
+menu-log-column-refs = Branches Column
 menu-log-column-author = Author
 menu-log-column-date = Date
 menu-log-column-hash = Hash
@@ -284,7 +289,13 @@ menu-hex-go-to = Go to Offset…
 menu-clear-recent = Clear Recent…
 menu-remove-from-recent = Remove from Recent
 menu-recent-rename = Rename…
+menu-pin-tab = Pin Tab
+menu-unpin-tab = Unpin Tab
+menu-recent-pin = Pin to Top
+menu-recent-unpin = Unpin
 
+menu-customize-snippet = Customize Snippet
+menu-customize-snippet-project = Customize in Project
 ## Block handle menu
 
 menu-md-block-copy = Copy

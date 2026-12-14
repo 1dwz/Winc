@@ -18,6 +18,7 @@ impl App {
         if let Some(lights) = &self.link.traffic_lights {
             lights.set_zoom(f64::from(zoom));
         }
+        self.measure_fonts();
         self.ime.last_area = None;
     }
 
@@ -33,9 +34,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前字号重新测量字体度量；字号或字体变化后调用。
+    /// 按当前字号与渲染缩放比例重新测量字体度量；字号、字体或缩放比例变化后调用。
     pub(in crate::app) fn measure_fonts(&mut self) {
-        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
+        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts, scale);
+        self.editor.set_advance(self.metrics.advance);
     }
 
     /// 按配置应用新的字号（逻辑像素）。
@@ -141,6 +148,10 @@ impl App {
 
     /// 替换共享主题列表，清除指向旧列表的界面状态并更新当前配色。
     pub(crate) fn reload_themes(&mut self, themes: Arc<Themes>) {
+        self.apply_plugin_themes(themes);
+    }
+
+    pub(in crate::app) fn replace_themes(&mut self, themes: Arc<Themes>) {
         use crate::app::input::context_menu::MenuTarget;
 
         self.themes = themes;

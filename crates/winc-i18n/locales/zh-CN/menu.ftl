@@ -166,6 +166,10 @@ menu-log-tag = 标签「{ $name }」
 menu-log-branch = 分支「{ $name }」
 menu-log-branches = 分支
 menu-log-tags = 标签
+menu-log-copy = 复制
+menu-log-edit-history = 编辑历史
+menu-log-navigate = 转到
+menu-log-show-refs = 查看全部引用…
 menu-git-roll-back = 回滚
 menu-git-stash-files = 储藏…
 menu-git-ignore = 加入 .gitignore
@@ -215,6 +219,7 @@ menu-log-last-day = 最近 24 小时
 menu-log-last-days = 最近 { $count } 天
 menu-log-last-year = 最近一年
 menu-log-author-me = 我
+menu-log-column-refs = 独立分支列
 menu-log-column-author = 作者
 menu-log-column-date = 日期
 menu-log-column-hash = 提交号
@@ -274,7 +279,13 @@ menu-hex-go-to = 转到偏移…
 menu-clear-recent = 清空最近列表…
 menu-remove-from-recent = 从最近列表中移除
 menu-recent-rename = 重命名…
+menu-pin-tab = 固定标签页
+menu-unpin-tab = 取消固定标签页
+menu-recent-pin = 置顶
+menu-recent-unpin = 取消置顶
 
+menu-customize-snippet = 自定义此片段
+menu-customize-snippet-project = 自定义到项目
 ## 块把手菜单
 
 menu-md-block-copy = 复制

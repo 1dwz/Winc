@@ -1,11 +1,16 @@
 //! Windows 上交由系统的操作，读取的系统设置，任务栏的跳转列表，在文件管理器中显示文件，
-//! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，以及文件拖进拖出时的
-//! 鼠标位置、鼠标下的窗口和系统拖放。
+//! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，拖过缩放比例不同的
+//! 显示器时窗口的位置，读剪贴板中的图片，以及文件拖进拖出时的鼠标位置、鼠标下的窗口和
+//! 系统拖放。
 
 mod browser;
+// 测试不访问系统剪贴板（`Clipboard` 在测试中用自己保存的内容）。
+#[cfg_attr(test, allow(dead_code))]
+mod clipboard;
 mod cloak;
 mod corners;
 mod display_link;
+mod dpi;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
@@ -16,6 +21,8 @@ mod reveal;
 mod touch;
 
 pub(crate) use browser::open_in_browser;
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use clipboard::{ClipboardImage, clipboard_has_image, clipboard_image};
 pub use cloak::{set_cloaked, show_cloaked};
 pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
@@ -150,6 +157,51 @@ pub fn focus_window(window: &winit::window::Window) {
     };
     // SAFETY: 句柄属于仍然存活的 `window`；系统拒绝时返回 0，没有其他影响。
     unsafe { SetForegroundWindow(handle.hwnd.get() as _) };
+}
+
+/// 将组字窗的起点设在光标左上角，保留候选窗的避让区域。
+///
+/// 部分输入法根据组字起点放置首次出现的候选窗。以光标左下角为起点会使候选窗下移一行。
+#[allow(unsafe_code)] // ImmGetContext、ImmSetCompositionWindow、ImmReleaseContext
+pub(crate) fn set_ime_composition_position(
+    window: &winit::window::Window,
+    position: winit::dpi::LogicalPosition<f64>,
+) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
+    };
+    use winit::dpi::Position;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    let (x, y) = Position::from(position)
+        .to_physical::<i32>(window.scale_factor())
+        .into();
+    let form = COMPOSITIONFORM {
+        dwStyle: CFS_POINT,
+        ptCurrentPos: POINT { x, y },
+        rcArea: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    };
+    // SAFETY: 句柄属于仍然存活的 `window`。`form` 在调用期间有效，非空上下文用同一窗口句柄释放。
+    unsafe {
+        let context = ImmGetContext(hwnd);
+        if !context.is_null() {
+            ImmSetCompositionWindow(context, &form);
+            ImmReleaseContext(hwnd, context);
+        }
+    }
 }
 
 /// 从命令行启动时接上该命令行的控制台，之后的 `println!`、`eprintln!` 输出到该控制台；从图形

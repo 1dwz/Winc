@@ -166,6 +166,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = recent;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -207,6 +208,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -235,9 +237,23 @@ impl App {
         {
             self.overlays.form_dialog = Some(dialog);
         }
+        let restored_plugin_input = if let Some(dialog) = self.overlays.parked_plugin_input.take()
+            && self.overlays.plugin_input.is_none()
+        {
+            self.overlays.plugin_input = Some(dialog);
+            true
+        } else {
+            false
+        };
 
         if self.focus == Focus::Picker {
-            self.set_focus(if form { Focus::Dialog } else { Focus::Editor });
+            self.set_focus(if restored_plugin_input {
+                Focus::PluginInput
+            } else if form {
+                Focus::Dialog
+            } else {
+                Focus::Editor
+            });
         }
         if form {
             self.pointer.drag = crate::app::Drag::None;
@@ -354,8 +370,11 @@ impl App {
         let row = doc.row_at(pos) as f64;
         let y = text.y + (row - doc.scroll_line) as f32 * self.fonts.line_height;
         let (line, col) = doc.text().pos_to_line_col(pos);
-        let cell = doc.col_to_cell(line, col, self.editor.active_tab_width());
-        let x = text.x + self.text_pad() - doc.scroll_x + cell as f32 * self.metrics.cell;
+        let units = doc.x_in_row_units(line, col, self.editor.active_tab_width());
+        let x = self
+            .metrics
+            .text_x(text.x + self.text_pad() - doc.scroll_x)
+            .x(units);
         Some((x, y))
     }
 
@@ -390,6 +409,7 @@ impl App {
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
+            && !picker.snippets
             && picker.python.is_none()
             && !picker.notices
             && picker.vim_list.is_none()
@@ -420,6 +440,11 @@ impl App {
         if self.overlays.picker.folders {
             self.drop_symbols();
             self.folder_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.snippets {
+            self.drop_symbols();
+            self.snippet_picker_refresh();
             return;
         }
         if self.overlays.picker.languages {
@@ -626,6 +651,7 @@ impl App {
             && !self.picker_lists_locations()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && !self.overlays.picker.snippets
             && self.overlays.picker.python.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
@@ -723,6 +749,10 @@ impl App {
             self.folder_picker_accept();
             return;
         }
+        if self.overlays.picker.snippets {
+            self.snippet_picker_accept();
+            return;
+        }
         if self.overlays.picker.languages {
             self.language_picker_accept();
             return;
@@ -802,6 +832,7 @@ impl App {
             rescan: false,
             git: false,
             repository: false,
+            git_config: false,
         });
     }
 
@@ -931,6 +962,8 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 面板是否列出当前文档可用的代码片段。
+    pub(crate) snippets: bool,
     /// 列出 Python 解释器（「选择 Python 解释器」）；为 `None` 时不是这一列表。
     pub(crate) python: Option<crate::app::terminal::python::picker::PythonList>,
     /// 面板是否列出最近的提示；为真时 `Picker::hits` 是 `Notices::history` 中的下标。
@@ -986,6 +1019,7 @@ impl Default for Picker {
             folders: false,
             recent_files: false,
             languages: false,
+            snippets: false,
             python: None,
             notices: false,
             remote: None,

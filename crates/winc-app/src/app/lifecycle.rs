@@ -28,7 +28,10 @@ pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
-mod window_icon;
+pub(in crate::app) mod window_icon;
+
+/// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
+pub(in crate::app) type AfterPaint = Box<dyn FnOnce(&mut App)>;
 
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {
@@ -54,6 +57,8 @@ pub(crate) struct FrameState {
     presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
+    /// 等下一帧画好以后要做的事，见 [`App::paint_then`]。新的请求覆盖没来得及执行的旧请求。
+    pub(in crate::app) after_paint: Option<AfterPaint>,
 }
 
 /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。
@@ -68,17 +73,63 @@ pub(crate) struct TextMetrics {
     pub terminal: Metrics,
     /// 终端里一个字符格的宽度（逻辑像素）。
     pub terminal_cell: f32,
+    /// 代码字体的宽字符步进。
+    pub advance: winc_core::text::Advance,
+    /// 每个逻辑像素对应的物理像素数。
+    scale: f32,
+}
+
+/// 一行文字的定点位置与窗口横坐标之间的换算。
+#[derive(Clone, Copy)]
+pub(crate) struct TextX {
+    origin: f64,
+    unit: f64,
+    scale: f64,
+}
+
+impl TextX {
+    /// 先加上行首坐标再对齐物理像素，避免长行滚动时丢失精度。
+    pub(crate) fn x(self, units: usize) -> f32 {
+        let x = self.origin + self.unit * units as f64;
+        ((x * self.scale).round() / self.scale) as f32
+    }
+
+    /// 返回横坐标相对行首的定点位置。
+    pub(crate) fn units(self, x: f32) -> usize {
+        ((f64::from(x) - self.origin) / self.unit).round() as usize
+    }
 }
 
 impl TextMetrics {
-    /// 返回字体 `fonts` 按字号 `sizes` 的度量。
-    pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts) -> Self {
-        let mono = fonts.metrics(Font::mono(sizes.code));
-        let terminal = fonts.metrics(Font::new(TERMINAL_FONT, sizes.terminal));
+    /// 以指定的逻辑横坐标作为行首。
+    pub(crate) fn text_x(&self, origin: f32) -> TextX {
+        TextX {
+            origin: origin.into(),
+            unit: f64::from(self.cell) / winc_core::text::SUB as f64,
+            scale: self.scale.into(),
+        }
+    }
+
+    /// 返回字体 `fonts` 按字号 `sizes` 在缩放比例 `scale` 下的度量；等宽与终端字符格宽对齐到
+    /// 整数物理像素（[`Metrics::on_pixel_grid`]）。
+    pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts, scale: f32) -> Self {
+        let mono = fonts.metrics(Font::mono(sizes.code)).on_pixel_grid(scale);
+        let terminal = fonts
+            .metrics(Font::new(TERMINAL_FONT, sizes.terminal))
+            .on_pixel_grid(scale);
         Self {
             ui: fonts.metrics(Font::ui(sizes.ui)),
             mono,
             cell: mono.cell,
+            scale,
+            #[cfg(test)]
+            advance: winc_core::text::Advance::GRID,
+            #[cfg(not(test))]
+            advance: winc_core::text::Advance::measured(
+                fonts.measure(Font::mono(sizes.code), "中"),
+                mono.cell,
+                scale,
+            ),
             terminal,
             terminal_cell: terminal.cell,
         }

@@ -21,13 +21,11 @@ use winc_preview::markdown::{self, Markdown};
 use winc_preview::svg;
 
 use super::images::system_glyphs;
-// 缓存的清理只有测试直接调用。
-#[cfg(test)]
-pub(in crate::app) use targets::{CACHE_AGE, clean_cache};
 use targets::{download, is_remote, load_downloaded};
 pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::lsp::LspSource;
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
@@ -180,8 +178,8 @@ pub(crate) struct MarkdownPreview {
     checked: Option<u64>,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
-    /// 最近一次解析所用的软换行显示方式，见 [`App::markdown_soft_breaks`]。
-    soft_breaks: markdown::SoftBreaks,
+    /// 最近一次解析所用的选项，见 [`App::markdown_options`]。
+    options: markdown::Options,
     /// 最近一次解析当前文档所用的时间（含拼接整段文字）；尚未解析过时为 `None`。
     ///
     /// 决定可编辑的预览是否在界面线程上解析，见 [`INLINE_PARSE`]。
@@ -225,6 +223,8 @@ pub(crate) struct MarkdownPreview {
     /// 鼠标进入标题指示条的时刻，满 `TOC_HOVER_DELAY` 后列表展开；
     /// 不在指示条和标题列表上时为 `None`。
     pub toc_rest: Option<std::time::Instant>,
+    /// 刚复制过的代码块（排版结果中的那段文字）和提示「已复制」显示到的时刻。
+    pub copied: Option<(std::sync::Arc<str>, std::time::Instant)>,
     /// 本次停留是否已展开标题列表。
     pub toc_shown: bool,
     /// 鼠标进入（`true`）或离开（`false`）标题指示条时指示条加深、变淡的时钟；不在过渡中时为
@@ -282,6 +282,8 @@ pub(crate) struct MarkdownPreview {
     pub find_doc: Option<winc_editor::Document>,
     /// `find_doc` 的装入次数：每次装入使用新的文档标识，原有的查找结果随之作废。
     find_serial: u64,
+    /// 查找匹配在滚动条上对应的内容位置。
+    find_marks: Option<scroll::FindMarks>,
     /// 分栏时上一次两侧对齐的状态：文档、源代码的滚动行、预览的总高度。
     ///
     /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
@@ -425,7 +427,7 @@ impl Default for MarkdownPreview {
             lines: None,
             checked: None,
             pending: None,
-            soft_breaks: markdown::SoftBreaks::Lines,
+            options: markdown::Options::default(),
             cost: None,
             scrolls: HashMap::new(),
             layout: None,
@@ -444,6 +446,7 @@ impl Default for MarkdownPreview {
             pending_anchor: None,
             toc_fade: None,
             toc_rest: None,
+            copied: None,
             toc_shown: false,
             toc_glow: None,
             toc_left: 0.0,
@@ -468,6 +471,7 @@ impl Default for MarkdownPreview {
             menu_source: None,
             find_doc: None,
             find_serial: 0,
+            find_marks: None,
             synced: None,
             live_drag: None,
             goal: None,
@@ -535,6 +539,55 @@ impl MarkdownPreview {
         }
     }
 
+    /// 是否有可释放的图片像素或解码原图。
+    pub(crate) fn has_reclaimable_bitmaps(&self) -> bool {
+        self.images.values().any(|slot| {
+            matches!(
+                slot,
+                ImageSlot::Ready {
+                    picture,
+                    pixels,
+                    drawing,
+                    ..
+                } if drawing.is_empty() && (picture.is_some() || !pixels.is_empty())
+            )
+        })
+    }
+
+    /// 释放不需要的图片数据：`shown` 是绘制范围内的图片，`wanted` 是其中还缺显示大小像素的图片。
+    ///
+    /// 排版只需要图片的宽高，绘制只需要显示大小的像素。不在绘制范围内的图片释放像素和解码后
+    /// 的图片；在绘制范围内、像素已经齐全的图片只释放解码后的图片。占用的内存因此只取决于
+    /// 屏幕上的图片，与文档中图片的数量无关；图片再次进入绘制范围时重新读取。
+    pub(crate) fn release_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
+        for (path, slot) in &mut self.images {
+            let ImageSlot::Ready {
+                picture,
+                pixels,
+                drawing,
+                ..
+            } = slot
+            else {
+                continue;
+            };
+            // 正在后台绘制的图片保持不变：绘制的结果仍然要采用。
+            if !drawing.is_empty() {
+                continue;
+            }
+            if !shown.contains(path) {
+                pixels.clear();
+                *picture = None;
+            } else if !wanted.contains(path) {
+                *picture = None;
+            }
+        }
+    }
+
+    /// 释放已缓存的图片像素与解码原图，保留图片尺寸与排版结果；再次绘制时按视口重新读取。
+    pub(crate) fn release_bitmaps(&mut self) {
+        self.release_images(&[], &[]);
+    }
+
     /// 丢弃已读取的图片（联网设置改变时调用）：下次绘制时重新排版并重新读取。
     pub fn forget_images(&mut self) {
         self.images.clear();
@@ -560,6 +613,7 @@ impl MarkdownPreview {
         self.layout = None;
         self.memo = Default::default();
         self.find_doc = None;
+        self.find_marks = None;
         self.motion = None;
         self.drag = drag::DragState::default();
         self.forget_images();
@@ -656,16 +710,20 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
 }
 
 impl App {
-    /// 设置中软换行的显示方式（`markdown.strictLineBreaks`）。与上次解析所用的不同时作废解析
-    /// 结果，下一次绘制前按新的方式重新解析。
-    fn markdown_soft_breaks(&mut self) -> markdown::SoftBreaks {
-        let wanted = match self.config.markdown_strict_breaks {
-            Some(true) => markdown::SoftBreaks::Joined,
-            _ => markdown::SoftBreaks::Lines,
+    /// 设置中的解析选项：软换行的显示方式（`markdown.strictLineBreaks`）和 front matter 的排法
+    /// （`markdown.frontVertical`）。与上次解析所用的不同时作废解析结果，下一次绘制前按新的选项
+    /// 重新解析。
+    fn markdown_options(&mut self) -> markdown::Options {
+        let wanted = markdown::Options {
+            soft_breaks: match self.config.markdown_strict_breaks {
+                Some(true) => markdown::SoftBreaks::Joined,
+                _ => markdown::SoftBreaks::Lines,
+            },
+            front_vertical: self.config.markdown_front_vertical == Some(true),
         };
         let md = &mut self.preview.markdown;
-        if md.soft_breaks != wanted {
-            md.soft_breaks = wanted;
+        if md.options != wanted {
+            md.options = wanted;
             md.checked = None;
             md.pending = None;
         }
@@ -691,7 +749,7 @@ impl App {
             self.preview.markdown.reset(Some(id));
             self.keep_markdown_drag_current();
         }
-        let soft_breaks = self.markdown_soft_breaks();
+        let options = self.markdown_options();
         let md = &mut self.preview.markdown;
         if md.checked == Some(revision) {
             return;
@@ -750,10 +808,10 @@ impl App {
                 (markdown::parse(&fenced), None)
             } else if edited {
                 // 块之间多出的空行显示为空段落，与可编辑的预览在界面线程上的解析一致。
-                let parsed = markdown::parse_with(&text, soft_breaks);
+                let parsed = markdown::parse_with(&text, options);
                 (parsed.with_blank_lines(&text), None)
             } else {
-                (markdown::parse_with(&text, soft_breaks), None)
+                (markdown::parse_with(&text, options), None)
             };
             let done = Done::Parsed(id, revision, parsed, started.elapsed(), lines);
             if sender.send(done).is_ok()
@@ -773,7 +831,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
-        let soft_breaks = self.markdown_soft_breaks();
+        let options = self.markdown_options();
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -808,7 +866,7 @@ impl App {
         }
         let started = std::time::Instant::now();
         let text = rope.to_string();
-        let parsed = markdown::parse_with(&text, soft_breaks).with_blank_lines(&text);
+        let parsed = markdown::parse_with(&text, options).with_blank_lines(&text);
         md.cost = Some(started.elapsed());
         md.pending = None;
         md.checked = Some(revision);
@@ -926,14 +984,14 @@ impl App {
     ///
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
-    fn open_markdown_file(&mut self, path: &Path, url: &str) {
+    fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
         let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
-        self.open_path_then(path, move |app| {
+        self.open_lsp_path_then(path, lsp_source, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
@@ -1323,15 +1381,25 @@ impl App {
         (!text.is_empty()).then_some(text)
     }
 
-    /// 选中预览中的全部文字（⌘A）。
+    /// 选中预览中的文字（⌘A）：选区完全位于同一个代码块内且尚未全选该代码块时，先全选该代码块；
+    /// 再次按 ⌘A 或在代码块外时，全选整篇预览文档。
     pub(crate) fn markdown_select_all(&mut self) {
-        let chars = self
+        let Some(layout) = &self.preview.markdown.layout else {
+            self.preview.markdown.selection = Some((0, 0));
+            self.request_redraw();
+            return;
+        };
+        let next = self
             .preview
             .markdown
-            .layout
-            .as_ref()
-            .map_or(0, |l| l.chars());
-        self.preview.markdown.selection = Some((0, chars));
+            .selection
+            .and_then(|(a, b)| {
+                let (from, to) = (a.min(b), a.max(b));
+                let range = layout.code_range(from, to)?;
+                ((from, to) != range).then_some(range)
+            })
+            .unwrap_or((0, layout.chars()));
+        self.preview.markdown.selection = Some(next);
         self.request_redraw();
     }
 

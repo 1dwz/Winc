@@ -52,6 +52,8 @@ pub(super) enum Lane {
     Symbols,
     /// 可见范围的语义标记。
     SemanticRange,
+    /// 等待补齐的片段候选。
+    ResolveSnippet,
     /// 可见范围的内联提示。
     InlayHints,
     /// 鼠标所停的内联提示的详情。
@@ -73,6 +75,8 @@ pub(super) enum Feature {
     Completion,
     /// 获取已插入候选的附加修改。每次接受候选各自等待应答，继续输入和再次接受都不取消。
     ResolveCompletion(Box<completion::Resolving>),
+    /// 获取片段候选缺少的插入内容和附加修改。
+    ResolveSnippet(Box<completion::ResolvingSnippet>),
     /// 获取补全列表中选中候选的说明。
     CompletionDoc {
         /// 候选所属列表的序号。
@@ -109,7 +113,7 @@ pub(super) enum Feature {
     ResolveInlay(crate::app::hits::InlaySpot),
     /// 以服务器拉取的诊断替换它在文档中的诊断。各服务器、各文档的请求互不替换。
     PullDiagnostics,
-    /// 查找定义、实现或引用，定义和引用失败时执行文本查找。
+    /// 查询符号位置，定义和引用失败时执行文本查找。
     Navigate {
         /// 查询的目的。
         goal: super::navigation::Goal,
@@ -128,6 +132,7 @@ impl Feature {
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
             Self::ResolveCompletion(_) | Self::PullDiagnostics => return None,
+            Self::ResolveSnippet(_) => Lane::ResolveSnippet,
             Self::CompletionDoc { .. } => Lane::CompletionDoc,
             Self::Actions => Lane::Actions,
             Self::CardActions(_) => Lane::CardActions,
@@ -271,9 +276,10 @@ impl App {
         &mut self,
         now: std::time::Instant,
     ) -> Option<std::time::Instant> {
+        let manifest = self.manifest_tick(now);
         // 就地重命名期间不查询悬停说明、补全等：临时修改不发给服务器。
         if self.lsp_renaming() {
-            return None;
+            return manifest;
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
@@ -288,13 +294,21 @@ impl App {
             symbols |= caps.interactive.symbols;
             None::<()>
         });
+        let completion_active = completion
+            || self.snippet_completion_available()
+            || self.manifest_active()
+            || self.lsp.completion.active();
         let a = hover.then(|| self.lsp_hover_tick(now)).flatten();
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
-        let c = completion.then(|| self.lsp_completion_tick(now)).flatten();
-        let g = completion
+        let c = completion_active
+            .then(|| self.lsp_completion_tick(now))
+            .flatten();
+        let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
-        let d = actions.then(|| self.lsp_action_tick(now)).flatten();
+        let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
+            .then(|| self.lsp_action_tick(now))
+            .flatten();
         let e = semantic.then(|| self.lsp_semantic_tick(now)).flatten();
         let f = symbols.then(|| self.lsp_symbols_tick(now)).flatten();
         let h = (inlays && self.lsp_inlays_enabled())
@@ -310,6 +324,7 @@ impl App {
             .chain(g)
             .chain(h)
             .chain(i)
+            .chain(manifest)
             .min()
     }
 
@@ -662,6 +677,14 @@ impl App {
                 }
                 return;
             }
+            Feature::ResolveSnippet(pending) => {
+                let item = match result {
+                    Ok(Response::Resolved(item)) => Some(*item),
+                    _ => None,
+                };
+                self.lsp_snippet_resolved(*pending, encoding, item);
+                return;
+            }
             // 说明属于候选列表，由列表序号核对；列表随输入本地筛选时版本已变，说明仍然有效。
             Feature::CompletionDoc { serial, index } => {
                 let item = match result {
@@ -733,7 +756,7 @@ impl App {
             if let Feature::Navigate { goal, name } = pending.feature {
                 self.in_active_diff(|app| {
                     app.in_diff_navigation(|app| {
-                        app.lsp_navigation_result(goal, name, encoding, result)
+                        app.lsp_navigation_result(key, goal, name, wake, encoding, result)
                     })
                 });
             }
@@ -745,6 +768,7 @@ impl App {
             | Feature::Symbols
             | Feature::CardActions(_)
             | Feature::ResolveCompletion(_)
+            | Feature::ResolveSnippet(_)
             | Feature::CompletionDoc { .. }
             | Feature::Highlights { .. }
             | Feature::InlayHints(_)
@@ -792,7 +816,7 @@ impl App {
                     }
                     _ => None,
                 };
-                self.lsp_signature_result(signature);
+                self.lsp_signature_result(wake, signature);
             }
 
             Feature::Hover => {
@@ -800,7 +824,7 @@ impl App {
                     Ok(Response::Hover(hover)) => hover,
                     _ => None,
                 };
-                self.lsp_hover_result(encoding, hover);
+                self.lsp_hover_result(wake, encoding, hover);
             }
 
             Feature::Format => {
@@ -813,7 +837,7 @@ impl App {
             }
 
             Feature::Navigate { goal, name } => {
-                self.lsp_navigation_result(goal, name, encoding, result);
+                self.lsp_navigation_result(key, goal, name, wake, encoding, result);
             }
         }
     }
@@ -829,9 +853,13 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Ok(Response::Hover(hover)) => hover.is_none(),
         Ok(
             Response::Definition(places)
-            | Response::Implementation(places)
-            | Response::References(places),
+            | Response::Navigation(places)
+            | Response::References(places)
+            | Response::Interactive(InteractiveResponse::Locations(places)),
         ) => places.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
+            items.is_empty()
+        }
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
         Ok(_) => false,

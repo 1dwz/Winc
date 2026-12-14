@@ -134,6 +134,35 @@ impl App {
         self.request_redraw();
     }
 
+    /// 按指针所在的设置控件更新光标形状。
+    pub(super) fn update_settings_cursor(&mut self, x: f32, y: f32) {
+        let part = self.settings_part_at(x, y);
+        self.set_settings_cursor(part);
+    }
+
+    pub(super) fn set_settings_cursor(&mut self, part: Option<SettingsPart>) {
+        let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
+        let icon = match part {
+            Some(SettingsPart::Field(s))
+                if s.control() == SettingControl::Font || editing == Some(s) =>
+            {
+                CursorIcon::Text
+            }
+            Some(
+                SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
+            ) => CursorIcon::Text,
+            Some(
+                SettingsPart::Link(_)
+                | SettingsPart::PluginBack
+                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
+                | SettingsPart::PluginSearchHit(_)
+                | SettingsPart::Browse(_),
+            ) => CursorIcon::Pointer,
+            _ => CursorIcon::Default,
+        };
+        self.set_cursor_icon(icon);
+    }
+
     /// 处理设置浮层打开时的点击。
     ///
     /// 点在卡片外面（遮罩上）时关闭设置，不会同时点到下方的内容。正在编辑时，点到输入框
@@ -146,10 +175,16 @@ impl App {
             self.close_settings();
             return;
         }
-        // 顶部一条的空白处：拖动卡片，正在编辑的输入框保持不变。
+        // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
         if part.is_none() && layout.title_strip().contains(x, y) {
-            let grab = (x - layout.card.x, y - layout.card.y);
-            self.pointer.drag = Drag::SettingsCard { grab };
+            if self.is_settings_window() {
+                if let Some(window) = &self.window.handle {
+                    let _ = window.drag_window();
+                }
+            } else {
+                let grab = (x - layout.card.x, y - layout.card.y);
+                self.pointer.drag = Drag::SettingsCard { grab };
+            }
             return;
         }
 
@@ -163,6 +198,9 @@ impl App {
 
         // 鼠标点击之后不再显示键盘选中的底色。
         self.settings.keyboard = false;
+        if self.focus == Focus::PluginSearch && part != Some(SettingsPart::PluginSearch) {
+            self.set_focus(Focus::Settings);
+        }
 
         // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
         if part.is_none()
@@ -189,6 +227,10 @@ impl App {
                 }
             }
             Some(SettingsPart::FontMenu(setting)) => self.settings_open_menu(setting),
+            Some(SettingsPart::Browse(setting)) => {
+                self.settings.selected = setting;
+                self.browse_plugin_setting(setting);
+            }
             Some(SettingsPart::Decrease(setting)) => {
                 self.settings.selected = setting;
                 self.settings_adjust(setting, false);
@@ -209,11 +251,36 @@ impl App {
                 };
                 self.set_named_theme(dark, index);
             }
+            Some(SettingsPart::AppIcon(icon)) => {
+                self.settings.selected = crate::layout::Setting::AppIcon;
+                self.set_app_icon(icon);
+            }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
             }
-            Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
+            Some(SettingsPart::Check(setting, index)) => {
+                self.settings.selected = setting;
+                self.toggle_plugin_check(setting, index);
+            }
+            Some(SettingsPart::Action(setting)) => {
+                if setting.page() == crate::layout::SettingsPage::Plugins {
+                    self.settings.selected = setting;
+                }
+                self.settings_open_menu(setting);
+            }
+            Some(part @ SettingsPart::PluginMenu(_)) => {
+                self.pointer.settings_plugin_pressed = Some(part);
+            }
+            Some(SettingsPart::PluginBack) => {
+                self.close_plugin_settings();
+            }
+            Some(SettingsPart::PluginDoc(index, kind)) => self.open_plugin_doc_at(index, kind),
+            Some(SettingsPart::PluginUpdate(index)) => self.update_plugin_at(index),
+            Some(SettingsPart::PluginSearchHit(setting)) => {
+                self.open_plugin_search_hit(setting);
+            }
+            Some(SettingsPart::CommunityMenu(index)) => self.open_community_plugin_menu(index),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(SettingsPart::Keymap) => self.open_keymap_menu(),
             Some(
@@ -230,6 +297,11 @@ impl App {
                 self.set_focus(Focus::KeySearch);
                 self.click_field(x, y);
             }
+            Some(SettingsPart::PluginSearch) => {
+                self.settings.selected = crate::layout::Setting::PluginSearch;
+                self.set_focus(Focus::PluginSearch);
+                self.click_field(x, y);
+            }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
                 self.set_recording(false);
@@ -238,6 +310,9 @@ impl App {
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
+            Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
+                self.settings_install_lsp(id, slot);
+            }
             Some(SettingsPart::Install(id)) => {
                 self.settings_choose_tool(id, MenuCommand::ToolInstall);
             }
@@ -253,6 +328,25 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 指针仍在同一个插件行按钮上时执行该按钮。
+    pub(super) fn release_settings_plugin_button(&mut self) -> bool {
+        let Some(part) = self.pointer.settings_plugin_pressed.take() else {
+            return false;
+        };
+        let (x, y) = self.pointer.mouse;
+        if self.settings.open
+            && !self.overlays.has_dialog()
+            && !self.modal_open()
+            && self.settings_part_at(x, y) == Some(part)
+            && let SettingsPart::PluginMenu(index) = part
+        {
+            self.settings.selected = crate::layout::Setting::PluginActions(index);
+            self.open_plugin_menu(index);
+        }
+        self.request_redraw();
+        true
     }
 
     /// 是否已处理对快速打开面板的点击。
@@ -434,6 +528,10 @@ impl App {
             .goto_input
             .as_ref()
             .map(|f| (Focus::Prompt, true, f));
+        let tab_rename = self.tabs.rename.as_ref().map(|(_, field)| {
+            let shown = self.tabs.rename_rect.is_some_and(|r| r.contains(x, y));
+            (Focus::TabRename, shown, field)
+        });
         let rename = self.terminal.rename.as_ref().map(|(id, field)| {
             let shown = if let Some(document) = self.terminal.editor_document() {
                 self.editor.active().is_some_and(|doc| doc.id == document)
@@ -475,6 +573,7 @@ impl App {
         visible
             .into_iter()
             .chain(prompt)
+            .chain(tab_rename)
             .chain(rename)
             .chain(terminal_find)
             .chain(tree_filter)
@@ -514,7 +613,11 @@ impl App {
     /// 这一行。
     pub(super) fn click_tree(&mut self, x: f32, y: f32) {
         self.set_focus(Focus::Tree);
-        let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
+        let (command, shift, alt) = (
+            self.command_held(),
+            self.pointer.modifiers.shift_key(),
+            self.pointer.modifiers.alt_key(),
+        );
 
         // 点在最后一行下面的空白处：不选中任何一项，此时新建的内容放在根目录；
         // 双击则在根目录新建文件。
@@ -549,6 +652,15 @@ impl App {
             ws.select_range(index);
             return;
         }
+        if alt
+            && let Some(row) = ws.rows().get(index)
+            && row.kind != winc_editor::EntryKind::Dir
+        {
+            let path = row.path.clone();
+            ws.select(Some(index));
+            self.open_path_beside(&path);
+            return;
+        }
         if !(ws.multi_selected() && ws.is_selected(index)) {
             ws.select_segment(index, segment.as_deref());
         }
@@ -570,6 +682,10 @@ impl App {
         }
         if self.hex_active() {
             return self.hex_press(x, y);
+        }
+        if let Some(hit) = self.swatch_at(x, y) {
+            self.open_color_picker(hit);
+            return;
         }
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
@@ -678,7 +794,7 @@ impl App {
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let x = x.max(self.layout.text.x);
-        if let Some(anchor) = self.line_cell_at(x, y) {
+        if let Some(anchor) = self.line_at_units(x, y) {
             if let Some(doc) = self.editor.active_mut() {
                 doc.record_cursors();
             }
@@ -693,16 +809,16 @@ impl App {
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let text_x = x.max(self.layout.text.x);
-        let Some(press) = self.line_cell_at(text_x, y) else {
+        let Some(press) = self.line_at_units(text_x, y) else {
             return;
         };
         let tab_width = self.editor.active_tab_width();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let anchor = doc.column_anchor(tab_width);
+        let anchor = doc.column_anchor_units(tab_width);
         doc.record_cursors();
-        doc.select_columns(anchor, press, tab_width);
+        doc.select_columns_units(anchor, press, tab_width);
         self.cursors_changed();
         self.start_text_drag(Drag::ColumnClick {
             origin: (x, y),

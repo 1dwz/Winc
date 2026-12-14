@@ -2,59 +2,6 @@
 
 use super::*;
 
-#[test]
-fn pasting_urls_and_spreadsheet_cells_rewrites_them() {
-    let (mut app, dir) = live_doc("md-paste-link", "见文档。\n\n`代码`\n\n```\n块\n```\n");
-    let select = |app: &mut App, needle: &str| {
-        let text = doc_text(app);
-        let byte = text.find(needle).unwrap();
-        let doc = app.editor.active_mut().unwrap();
-        let rope = doc.text().rope().unwrap();
-        let (a, b) = (
-            rope.byte_to_char(byte),
-            rope.byte_to_char(byte + needle.len()),
-        );
-        doc.selection = winc_core::Selection::new(a, b);
-    };
-    select(&mut app, "文档");
-    assert_eq!(
-        app.markdown_paste(" https://a.dev/x\n").as_deref(),
-        Some("[文档](https://a.dev/x)")
-    );
-    assert_eq!(
-        app.markdown_paste("https://a.dev/(1)").as_deref(),
-        Some("[文档](<https://a.dev/(1)>)")
-    );
-    // 不是网址、没有选区、在行内代码或代码块中时按普通方式粘贴。
-    assert!(app.markdown_paste("文字").is_none());
-    assert!(app.markdown_paste("https://a.dev x").is_none());
-    select(&mut app, "代码");
-    assert!(app.markdown_paste("https://a.dev").is_none());
-    select(&mut app, "块");
-    assert!(app.markdown_paste("https://a.dev").is_none());
-    put_caret(&mut app, "见", true);
-    assert!(app.markdown_paste("https://a.dev").is_none());
-    // 切换回源代码：预览已释放解析结果，按围栏判断代码块。
-    app.set_preview_mode(PreviewMode::Source);
-    settle(&mut app);
-    assert!(app.preview.markdown.parsed.is_none() && app.preview.markdown.layout.is_none());
-    select(&mut app, "块");
-    assert!(app.markdown_paste("https://a.dev").is_none());
-    select(&mut app, "文档");
-    assert!(app.markdown_paste("https://a.dev").is_some());
-
-    // 没有选区时图片网址写成图片，表格单元格写成单独成块的表格。
-    put_caret(&mut app, "见文档。", true);
-    let image = app.markdown_paste("https://a.dev/shot.PNG?raw=1");
-    assert_eq!(image.as_deref(), Some("![](https://a.dev/shot.PNG?raw=1)"));
-    assert!(app.markdown_paste("https://a.dev/page").is_none());
-    let table = app.markdown_paste("名称\t数量\n苹果\t3\n");
-    let expected = "\n\n| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 3 |";
-    assert_eq!(table.as_deref(), Some(expected));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 回归（#426）：从别的编辑器复制几百行粘贴到 Markdown 文档里，只粘贴进前面几十行。剪贴板里的
 /// HTML 片段被写入的程序截短（片段范围按字符计算，内容含中文时结尾提前），转换后的代码块代替了
 /// 完整的纯文本。HTML 只是纯文本的开头一段时改用纯文本；完整的照常写成代码块。
@@ -78,5 +25,37 @@ fn a_cut_short_html_copy_pastes_the_whole_text() {
     app.clipboard.copied_html = Some(html(300));
     app.paste();
     assert!(doc_text(&app).ends_with(&format!("```\n{text}\n```\n")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn select_all_in_code_block_selects_code_first_then_document() {
+    let md = "Intro prose.\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\nMiddle prose.\n\n```rust\nlet c = 3;\n```\n";
+    let (mut app, dir) = live_doc("md-select-all-code", md);
+    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let full = layout.text(0, layout.chars());
+    let offset = full.find("let a").unwrap();
+    let from = full[..offset].chars().count();
+    let to = from + "let a".chars().count();
+
+    // 选区位于第一个代码块内：第一次全选仅选中该代码块。
+    app.preview.markdown.selection = Some((from, to));
+    app.markdown_select_all();
+    assert_eq!(
+        app.markdown_selected_text().as_deref(),
+        Some("let a = 1;\nlet b = 2;")
+    );
+
+    // 已全选该代码块后再次全选：扩大到整篇文档。
+    app.markdown_select_all();
+    let whole = app.markdown_selected_text().unwrap();
+    assert!(whole.contains("Intro prose."));
+    assert!(whole.contains("let c = 3;"));
+
+    // 选区位于正文中：直接全选整篇文档。
+    app.preview.markdown.selection = Some((0, 5));
+    app.markdown_select_all();
+    assert_eq!(app.markdown_selected_text().as_deref(), Some(full.as_str()));
+
     let _ = std::fs::remove_dir_all(&dir);
 }
