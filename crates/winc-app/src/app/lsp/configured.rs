@@ -48,6 +48,7 @@ struct Project {
     recheck: bool,
     early_remote: bool,
     options: Option<ProjectServers>,
+    select: BTreeMap<String, String>,
     waiting: HashMap<DocumentId, WaitingProbe>,
 }
 
@@ -62,15 +63,19 @@ struct WaitingProbe {
 #[derive(Debug, Default)]
 pub(in crate::app) struct ProjectLspUpdate {
     servers: Servers,
+    select: BTreeMap<String, String>,
     invalid: Vec<String>,
+    invalid_choices: Vec<String>,
 }
 
 impl ProjectLspUpdate {
     pub(in crate::app) fn checked(
         mut servers: Servers,
+        select: BTreeMap<String, String>,
         problems: &[ConfigProblem],
     ) -> Option<Self> {
         let mut invalid = Vec::new();
+        let mut invalid_choices = Vec::new();
         for error in problems
             .iter()
             .filter_map(|problem| problem.lsp_options_error.as_ref())
@@ -81,9 +86,15 @@ impl ProjectLspUpdate {
                     servers.remove(server);
                     invalid.push(server.clone());
                 }
+                LspOptionsError::Selection(language) => invalid_choices.push(language.clone()),
             }
         }
-        Some(Self { servers, invalid })
+        Some(Self {
+            servers,
+            select,
+            invalid,
+            invalid_choices,
+        })
     }
 }
 
@@ -179,12 +190,21 @@ fn combined(user: Option<&Json>, project: Option<&Json>) -> Option<String> {
 }
 
 impl Projects {
+    fn project(&self, path: &Path) -> Option<&Project> {
+        path.ancestors().find_map(|dir| self.folders.get(dir))
+    }
+
     /// 取包含文件的最深工作区目录的服务器选项。
     pub(super) fn for_path(&self, path: &Path) -> Option<&ProjectServers> {
-        path.ancestors()
-            .find_map(|dir| self.folders.get(dir))?
-            .options
-            .as_ref()
+        self.project(path)?.options.as_ref()
+    }
+
+    pub(super) fn selected(&self, path: &Path, language: &str) -> Option<&String> {
+        self.project(path)?.select.get(language)
+    }
+
+    pub(super) fn automatic(&self, probe: &Probe) -> bool {
+        probe.configured.is_none() && self.selected(&probe.path, probe.language).is_none()
     }
 
     /// 判断查找时使用的项目选项是否仍适用于该文件。
@@ -366,7 +386,11 @@ impl App {
                 match winc_config::Config::load_project(&root) {
                     Some((config, problems)) => {
                         let options = config.and_then(|config| {
-                            ProjectLspUpdate::checked(config.lsp_servers, &problems)
+                            ProjectLspUpdate::checked(
+                                config.lsp_servers,
+                                config.lsp_select,
+                                &problems,
+                            )
                         });
                         (options, Some(problems))
                     }
@@ -433,7 +457,7 @@ impl App {
         }
         project.read = None;
         let recheck = std::mem::take(&mut project.recheck);
-        if let Some(update) = options {
+        if let Some(mut update) = options {
             // 只缓存已采用的配置；取得文件信息不代表内容已成功读取。
             project.stamp = stamp;
             let mut options = project_servers(root, update.servers);
@@ -442,7 +466,14 @@ impl App {
                     options.insert(name, Arc::clone(previous));
                 }
             }
-            let changed = project.options.as_ref() != Some(&options);
+            for language in update.invalid_choices {
+                if let Some(previous) = project.select.get(&language) {
+                    update.select.insert(language, previous.clone());
+                }
+            }
+            let changed =
+                project.options.as_ref() != Some(&options) || project.select != update.select;
+            let old_select = std::mem::replace(&mut project.select, update.select);
             let previous = project.options.replace(options);
             let mut waiting = std::mem::take(&mut project.waiting);
             waiting.retain(|id, pending| {
@@ -462,8 +493,13 @@ impl App {
                     .iter()
                     .filter_map(|doc| {
                         let path = doc.path.as_deref()?;
-                        if !path.starts_with(root) || waiting.contains_key(&doc.id) {
+                        if self.project_for_lsp(path) != Some(root) || waiting.contains_key(&doc.id)
+                        {
                             return None;
+                        }
+                        let language = doc.highlighter.language().id;
+                        if old_select.get(language) != self.lsp.projects.selected(path, language) {
+                            return Some(doc.id);
                         }
                         let stale = self
                             .lsp
@@ -522,18 +558,69 @@ impl App {
     }
 }
 
+/// 项目的 `lsp.select` 选择解析结果。
+pub(super) enum ProjectSelection {
+    /// 找到了指定名称的命令，直接使用。
+    Named(winc_config::LspCommand),
+    /// 值为 [`winc_config::ENVIRONMENT_SELECT`]：在项目目录中查找内置服务器。
+    Environment,
+    /// 名称无法匹配任何命令或内置服务器，降级并附带警告文本。
+    Unknown(String),
+}
+
+/// 解析 `lsp.select` 的值：
+///
+/// - `"environment"` 返回 [`ProjectSelection::Environment`]。
+/// - 其他值在用户已配置的命令中按程序名匹配，未配置命令时在内置服务器表中查找；找到返回
+///   [`ProjectSelection::Named`]，找不到返回 [`ProjectSelection::Unknown`] 并附带警告文本，
+///   此时调用方应降级到默认查找链（不阻断 LSP 功能）。
+pub(super) fn select_command(
+    language: &str,
+    name: &str,
+    configured: Option<&[winc_config::LspCommand]>,
+) -> ProjectSelection {
+    if name == winc_config::ENVIRONMENT_SELECT {
+        return ProjectSelection::Environment;
+    }
+    let command = if let Some(commands) = configured {
+        commands
+            .iter()
+            .find(|command| {
+                winc_config::split_tool_command(&command.line, None)
+                    .ok()
+                    .and_then(|args| args.into_iter().next())
+                    .is_some_and(|program| server_name(Path::new(&program)) == name)
+            })
+            .cloned()
+    } else {
+        winc_lsp::servers_for(language)
+            .find(|server| server.name == name)
+            .map(|server| server.command_line().into())
+    };
+    match command {
+        Some(cmd) => ProjectSelection::Named(cmd),
+        None => ProjectSelection::Unknown(t!(
+            "lsp-project-selection-unknown",
+            server = name,
+            language = language
+        )),
+    }
+}
+
 /// 返回程序 `program` 在 `lsp.servers` 中的名字：文件名去掉 Windows 的可执行扩展名，例如
 /// `clangd.exe` 为 `clangd`。
 pub(super) fn server_name(program: &Path) -> String {
     let name = program.file_name().unwrap_or(program.as_os_str());
     let name = name.to_string_lossy();
+    // Windows 远端返回的路径在本机也可能以反斜杠分隔。
+    let name = name.rsplit('\\').next().unwrap_or(&name);
     let stem = name.rsplit_once('.').and_then(|(stem, extension)| {
         ["exe", "cmd", "bat"]
             .iter()
             .any(|known| extension.eq_ignore_ascii_case(known))
             .then_some(stem)
     });
-    stem.unwrap_or(&name).to_owned()
+    stem.unwrap_or(name).to_owned()
 }
 
 /// 返回设置 `servers` 中给程序 `program` 的初始化选项（JSON 原文）和环境变量。
@@ -695,14 +782,14 @@ mod tests {
     fn project_options_cannot_replace_launch_commands_or_environment() {
         use winc_config::Config;
         let user = Config::parse(
-            r#"{"lsp":{"commands":{"python":{"command":"ruff","args":["server"],"env":{"A":"entry"}}},
+            r#"{"lsp":{"commands":{"python":["pylsp",{"command":"ruff","args":["server"],"env":{"A":"entry"}}]},
             "servers":{"ruff":{"settings":{"a":{"x":1,"y":2}},"env":{"A":"user","B":"keep"},
             "initializationOptions":{"a":[1,2],"b":3}}}}}"#,
         )
         .0;
         let (project, problems) = Config::parse_at(
             Path::new(".winc/config.json"),
-            r#"{"lsp":{"commands":{"python":"other"},"servers":{"ruff":{
+            r#"{"lsp":{"select":{"python":"ruff"},"commands":{"python":"other"},"servers":{"ruff":{
             "command":"other","args":[],"env":{"B":"override"},
             "settings":{"a":{"x":0}},"initializationOptions":{"a":[4]}}}}}"#,
             true,
@@ -721,7 +808,17 @@ mod tests {
         assert!(project.lsp_servers["ruff"].env.is_empty());
         let servers = &user.lsp_servers;
         let mut old = key("/bin/ruff", None);
-        old.overrides = user.lsp_commands["python"][0].env.clone();
+        let commands = Some(user.lsp_commands["python"].as_slice());
+        assert!(matches!(
+            select_command("python", "other", commands),
+            ProjectSelection::Unknown(_)
+        ));
+        let selected = match select_command("python", &project.lsp_select["python"], commands) {
+            ProjectSelection::Named(cmd) => cmd,
+            _ => panic!("期望 Named"),
+        };
+        assert_eq!(selected, user.lsp_commands["python"][1]);
+        old.overrides = selected.env;
         let old = old.configured(servers, None);
         let mut plugin = old.clone();
         plugin.plugin_env = true;
@@ -760,6 +857,35 @@ mod tests {
         assert!(old.approved(&state));
         assert!(changed.approved(&state));
         assert!(!launch.may_auto_start(&state, true));
+    }
+
+    #[test]
+    fn select_command_returns_environment_for_sentinel_value() {
+        assert!(matches!(
+            select_command("python", winc_config::ENVIRONMENT_SELECT, None),
+            ProjectSelection::Environment
+        ));
+        assert!(matches!(
+            select_command("python", winc_config::ENVIRONMENT_SELECT, Some(&[])),
+            ProjectSelection::Environment
+        ));
+    }
+
+    #[test]
+    fn select_command_falls_back_with_unknown_name() {
+        // 未配置命令时，内置服务器表中不存在的名称返回 Unknown。
+        assert!(matches!(
+            select_command("python", "nonexistent-lsp", None),
+            ProjectSelection::Unknown(_)
+        ));
+        // 已配置命令时，名称不在列表中也返回 Unknown。
+        use winc_config::Config;
+        let user = Config::parse(r#"{"lsp":{"commands":{"python":"pylsp"}}}"#).0;
+        let commands = Some(user.lsp_commands["python"].as_slice());
+        assert!(matches!(
+            select_command("python", "pyright-langserver", commands),
+            ProjectSelection::Unknown(_)
+        ));
     }
 
     #[test]

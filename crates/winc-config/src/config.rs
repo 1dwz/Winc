@@ -40,6 +40,8 @@ pub use transfer::{Imported, export_config, import_config};
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
 /// 写作 `false`。
 pub const NO_TOOL: &str = "";
+/// `lsp.select` 中表示使用项目目录中找到的服务器的值。
+pub const ENVIRONMENT_SELECT: &str = "environment";
 
 /// 用户配置。
 ///
@@ -430,6 +432,12 @@ pub struct Config {
     pub remote_local_folders: BTreeMap<String, String>,
     /// 远端的仓库没有设置提交者的姓名或邮箱时，是否用本机 Git 配置中的补上，默认为否。
     pub remote_git_identity: Option<bool>,
+    /// 所有远端主机默认的服务程序安装目录（如 `~/.local/share/winc-server`），单台主机在
+    /// `remote.hosts` 中的 `serverDir` 优先；未设置时使用 `~/.winc-server`。
+    pub remote_server_dir: Option<String>,
+    /// 所有远端主机默认的环境变量，与单台主机在 `remote.hosts` 中的 `env` 合并，同名时以
+    /// 单台主机的为准。
+    pub remote_env: BTreeMap<String, String>,
     /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
     pub remote_hosts: BTreeMap<String, RemoteHost>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
@@ -558,6 +566,8 @@ pub struct Config {
     ///
     /// 第一项为主服务器：只能取一个结果的请求先交给它。
     pub lsp_commands: BTreeMap<String, Vec<crate::LspCommand>>,
+    /// 项目按语言选用的服务器程序名（只在项目配置中读取）。
+    pub lsp_select: BTreeMap<String, String>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
 }

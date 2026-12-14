@@ -497,7 +497,10 @@ impl App {
             (None, Some((name, reason))) => {
                 let how = match reason {
                     Some(reason) => t!("format-tool-auto-reason", reason = reason.as_str()),
-                    None if always(name) => t!("format-tool-auto").to_owned(),
+                    None if always(name) => match self.program_installed(name) {
+                        Some(true) => t!("format-tool-auto-installed").to_owned(),
+                        _ => t!("format-tool-auto").to_owned(),
+                    },
                     None => t!("format-tool-auto-installed").to_owned(),
                 };
                 ((*name).to_owned(), how)
@@ -678,7 +681,7 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
-            Setting::AddAiHeader | Setting::AddHostEnv => {
+            Setting::AddAiHeader | Setting::AddRemoteEnv | Setting::AddHostEnv => {
                 return self.settings_start_editing(setting);
             }
             Setting::AddLanguage => (
@@ -930,7 +933,9 @@ impl App {
                     .map(|r| r.install.clone())
                     .unwrap_or_default();
                 let dir = self.format_dir();
-                self.close_settings();
+                if !self.is_settings_window() {
+                    self.close_settings();
+                }
                 self.show_install_guide(&tools, &dir);
             }
             _ => {}

@@ -101,7 +101,7 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     let expected = [
         "files.exclude 中的项应为字符串，已忽略。实际值为 3",
-        "项目设置仅支持 format、files、plugins.active 和 lsp.servers，已忽略 editor",
+        "项目设置仅支持 format、files、plugins.active、lsp.servers 和 lsp.select，已忽略 editor",
     ];
     assert_eq!(
         problems
@@ -713,4 +713,34 @@ fn command_writes_do_not_replace_unreadable_raw_entries() {
             .contains(r#""go":42"#)
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 全局远端 `remote.serverDir` 与 `remote.env` 正常解析与写回，非法环境变量名被忽略并报告。
+#[test]
+fn remote_default_server_dir_and_env_round_trip() {
+    let text = r#"{
+        "remote": {
+            "serverDir": "  ~/.local/share/winc-server  ",
+            "env": {
+                "HTTP_PROXY": "http://127.0.0.1:7890",
+                "BAD=NAME": "ignored"
+            }
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert_eq!(
+        config.remote_server_dir.as_deref(),
+        Some("~/.local/share/winc-server")
+    );
+    assert_eq!(
+        config.remote_env.get("HTTP_PROXY").map(String::as_str),
+        Some("http://127.0.0.1:7890")
+    );
+    assert!(!config.remote_env.contains_key("BAD=NAME"));
+    assert_eq!(problems.len(), 1);
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty());
+    assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
+    assert_eq!(reparsed.remote_env, config.remote_env);
 }
