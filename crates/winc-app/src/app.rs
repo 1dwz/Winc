@@ -1265,8 +1265,10 @@ impl App {
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
         let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
         // 行尾追溯卡片只由鼠标移动开始计时（见 `App::restart_blame_hover`）：标注随光标移到静止的
-        // 指针下时不弹出。
-        let dismissed = dismissed || matches!(hover, Hover::InlineBlame(_));
+        // 指针下时不弹出，并记录起始坐标过滤点击后的微抖。
+        let inline_blame = matches!(hover, Hover::InlineBlame(_));
+        let dismissed = dismissed || inline_blame;
+        self.overlays.tooltip.blame_anchor = inline_blame.then_some(self.mouse());
         self.overlays.tooltip.since =
             ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
@@ -1301,7 +1303,9 @@ impl App {
     /// 等待中的跳转已有结果时执行跳转，并按搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
         self.bars.search.begin_frame();
+        self.preview.table_search.begin_frame();
         self.search_frame();
+        self.preview.table_search.end_frame();
         self.bars.search.end_frame();
     }
 
@@ -1315,6 +1319,13 @@ impl App {
             self.advance_find_jump(id);
             self.apply_line_filter();
             self.follow_find_viewport();
+            return;
+        }
+        // 表格中的查找按单元格推进，与文本查找互不干扰。
+        if self.table_find_subject()
+            && (self.bars.find.open || self.preview.table_search.has_pending())
+        {
+            self.advance_table_search();
             return;
         }
         // 焦点在预览上时查找预览的文字。
