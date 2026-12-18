@@ -111,11 +111,13 @@ impl Setting {
             | Setting::FontWeight
             | Setting::BackgroundOpacity
             | Setting::TerminalSize
+            | Setting::TerminalLineHeight
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
@@ -144,6 +146,7 @@ impl Setting {
             | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight
+            | Setting::InsertSpaces
             | Setting::WordWrap
             | Setting::AlignColumns
             | Setting::WholeLines
@@ -169,6 +172,7 @@ impl Setting {
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
+            | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::OpenFilesInNewWindow
@@ -223,6 +227,7 @@ impl Setting {
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
+            | Setting::TerminalRestoreSession
             | Setting::TerminalRestoreOutput
             | Setting::TerminalPrompt
             | Setting::TerminalGitEditor
@@ -276,6 +281,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
+            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree
@@ -302,7 +308,6 @@ impl Setting {
             | Setting::PluginForgetInputs(_)
             | Setting::PluginResetAll(_) => SettingControl::Action,
             Setting::PluginsEmpty
-            | Setting::CommunityNotice
             | Setting::CommunityStatus
             | Setting::PluginRememberedEmpty(_)
             | Setting::PluginRememberedValue(..)
@@ -336,11 +341,15 @@ impl Setting {
             | Setting::CommunityRefresh
             | Setting::CommunityRetry
             | Setting::PluginUpdateAll
-            | Setting::PluginStarter(_)
+            | Setting::PluginStarter
             | Setting::PluginRun(..)
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
-            Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
+            Setting::OpenConfig
+            | Setting::ExportSettings
+            | Setting::ImportSettings
+            | Setting::GitTrustedRepo(_)
+            | Setting::GitClearTrustedRepos => SettingControl::Button,
         }
     }
 }
@@ -438,16 +447,6 @@ impl ActionButton {
     }
 }
 
-/// 返回插件开关旁的菜单按钮位置。
-pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
-    Rect::new(
-        control.x - SETTINGS_CONTROL_H - SETTINGS_INSET,
-        control.y + (control.h - SETTINGS_CONTROL_H) / 2.0,
-        SETTINGS_CONTROL_H,
-        SETTINGS_CONTROL_H,
-    )
-}
-
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
 pub(crate) fn font_menu_button(control: Rect) -> Rect {
     const WIDTH: f32 = 26.0;
@@ -505,6 +504,14 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         SettingControl::Button if setting == Setting::CommunityLoad => {
             (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H)
+        }
+        SettingControl::Button
+            if matches!(
+                setting,
+                Setting::CommunityPlugin(_) | Setting::PluginLog(_) | Setting::PluginRun(..)
+            ) =>
+        {
+            (76.0, SETTINGS_CONTROL_H)
         }
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),

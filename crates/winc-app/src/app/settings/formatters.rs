@@ -657,10 +657,7 @@ impl App {
                 return;
             }
             Setting::CommunityPlugin(index) => return self.run_community_plugin_button(index),
-            Setting::PluginStarter(crate::layout::PluginStarter::Official) => {
-                return self.install_official_plugins();
-            }
-            Setting::PluginStarter(crate::layout::PluginStarter::Community) => {
+            Setting::PluginStarter => {
                 return self.browse_community_plugins();
             }
             Setting::Plugin(index) => return self.open_plugin_settings(index),
@@ -713,6 +710,7 @@ impl App {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
+            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::Zoom
             | Setting::BackgroundImage
@@ -765,6 +763,7 @@ impl App {
                     Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
                     Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
                     Setting::TerminalRightClick => MenuTarget::RightClick,
+                    Setting::TerminalTheme => MenuTarget::TerminalTheme,
                     _ => MenuTarget::Font(setting),
                 };
                 self.settings.selected = setting;
@@ -793,7 +792,16 @@ impl App {
             }
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
+            Setting::OpenConfig => return self.open_global_config(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
+            Setting::GitTrustedRepo(index) => {
+                self.untrust_git_repo(index);
+                return;
+            }
+            Setting::GitClearTrustedRepos => {
+                self.clear_trusted_git_repos();
+                return;
+            }
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),
             Setting::KeyMatches => return self.show_key_matches(),

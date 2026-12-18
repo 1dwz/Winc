@@ -316,6 +316,13 @@ pub fn repository_menu(relative: bool) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator};
 
     let mut menu = vec![
+        Item(GitPull, true),
+        Item(GitFetch, true),
+        Item(GitPush, true),
+        Separator,
+        Item(GitAction(Action::GitShowLog), true),
+        Item(CompareWithBranch, true),
+        Separator,
         Item(Reveal, true),
         Item(OpenInTerminal, true),
         Separator,
@@ -375,31 +382,51 @@ pub struct TabFileActions {
     pub reveal: bool,
 }
 
-/// 返回标签栏菜单的菜单项：右键点的是第 `first` 到第 `last` 个标签（从 0 起，只点击了一个标签时
-/// 两者相同；多选时是选中的最左、最右一个），其中 `selected` 个是菜单作用的（多选时选中的
-/// 个数，否则是 1），共 `count` 个。
-///
-/// `any_saved` 表示是否有不含未保存修改的标签，`movable` 表示作用的标签都可以移到新窗口，
-/// `pinned` 表示右键点击的标签已固定。
-pub fn tab_menu(
-    (first, last): (usize, usize),
-    selected: usize,
-    count: usize,
+/// 批量关闭保留固定标签。菜单置灰和执行命令按相同的范围判断。
+pub(super) fn tabs_to_close<'a>(
+    docs: &'a [winc_editor::Document],
+    targets: &'a [usize],
+    command: MenuCommand,
+) -> impl Iterator<Item = DocumentId> + 'a {
+    use MenuCommand::*;
+    docs.iter().enumerate().filter_map(move |(i, doc)| {
+        let close = !doc.is_pinned()
+            && match command {
+                CloseOthers => targets.binary_search(&i).is_err(),
+                CloseLeft => i < targets[0],
+                CloseRight => i > targets[targets.len() - 1],
+                CloseSaved => !doc.is_dirty(),
+                CloseAll => true,
+                _ => false,
+            };
+        close.then_some(doc.id)
+    })
+}
+
+/// 标签栏菜单。`targets` 按标签顺序列出右键点击的标签或它所在的选区。
+pub(super) fn tab_menu(
+    docs: &[winc_editor::Document],
+    targets: &[usize],
     file: TabFileActions,
-    any_saved: bool,
     movable: bool,
     pinned: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
+    let close = |command| {
+        Item(
+            command,
+            tabs_to_close(docs, targets, command).next().is_some(),
+        )
+    };
     vec![
         Item(Close, true),
-        Item(CloseOthers, selected < count),
-        Item(CloseLeft, first > 0),
-        Item(CloseRight, last + 1 < count),
-        Item(CloseSaved, any_saved),
-        Item(CloseAll, true),
+        close(CloseOthers),
+        close(CloseLeft),
+        close(CloseRight),
+        close(CloseSaved),
+        close(CloseAll),
         Separator,
         Item(PinTab(!pinned), true),
         Item(Rename, file.rename),
@@ -409,8 +436,8 @@ pub fn tab_menu(
         Separator,
         Item(SplitRight, true),
         Item(SplitDown, true),
-        Item(MoveToSplitRight, count > 1),
-        Item(MoveToSplitDown, count > 1),
+        Item(MoveToSplitRight, docs.len() > 1),
+        Item(MoveToSplitDown, docs.len() > 1),
         Item(MoveToNewWindow, movable),
         Separator,
         Item(CopyPath, file.copy),
@@ -476,6 +503,7 @@ pub fn log_commit_menu(
     }
     menu.push(Item(LogCheckout, enabled));
     if actions.in_log {
+        menu.push(Item(LogCompareWorktree, true));
         menu.push(Item(LogCompareRevision, true));
     }
     menu.push(Item(LogCherryPick, enabled && foreign));
@@ -595,14 +623,21 @@ fn ref_submenus(
 /// 在文件树、文件管理器中显示，复制路径、相对路径和文件名。
 ///
 /// `exists` 决定工作区的文件能否打开，`in_workspace` 表示它在打开的目录里；`reveal`
-/// 表示本机文件管理器能否显示它。
-pub fn log_file_menu(exists: bool, in_workspace: bool, reveal: bool) -> Vec<MenuEntry> {
+/// 表示本机文件管理器能否显示它；`compare_local` 为假（已在与工作区比较）时不重复列「与本地版本比较」。
+pub fn log_file_menu(
+    exists: bool,
+    in_workspace: bool,
+    reveal: bool,
+    compare_local: bool,
+) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    vec![
-        Item(GitShowDiff, true),
-        Item(LogCompareWithLocal, exists),
+    let mut items = vec![Item(GitShowDiff, true)];
+    if compare_local {
+        items.push(Item(LogCompareWithLocal, exists));
+    }
+    items.extend([
         Item(GitOpenFile, exists),
         Item(FileHistory, true),
         Separator,
@@ -612,7 +647,8 @@ pub fn log_file_menu(exists: bool, in_workspace: bool, reveal: bool) -> Vec<Menu
         Item(CopyPath, true),
         Item(CopyRelativePath, in_workspace),
         Item(CopyFileName, true),
-    ]
+    ]);
+    items
 }
 
 /// 返回「加入 .gitignore」「加入 .git/info/exclude」两个子菜单，各列出范围 `kinds`；`kinds`
@@ -722,6 +758,35 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
         menu.push(Item(ReplaceResult(file), true));
     }
     menu.push(Item(DismissResult, true));
+    menu.extend([
+        Separator,
+        Item(CopyAllSearchResults, true),
+        Item(OpenSearchInEditor, true),
+    ]);
+    menu
+}
+
+/// 返回底部面板「搜索」结果行的右键菜单：打开、复制行/全部匹配行、路径操作以及在编辑器中打开。
+pub fn docked_search_menu(named: bool, inside: bool) -> Vec<MenuEntry> {
+    use MenuCommand::*;
+    use MenuEntry::{Item, Separator};
+
+    let mut menu = vec![
+        Item(OpenFiles, true),
+        Separator,
+        Item(Copy, true),
+        Item(CopyAllSearchResults, true),
+    ];
+    if named {
+        menu.extend([
+            Separator,
+            Item(CopyPath, true),
+            Item(CopyRelativePath, inside),
+            Item(CopyFileName, true),
+            Separator,
+            Item(RevealInTree, inside),
+        ]);
+    }
     menu.extend([Separator, Item(OpenSearchInEditor, true)]);
     menu
 }

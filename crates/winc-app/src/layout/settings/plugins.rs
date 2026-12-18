@@ -5,10 +5,13 @@ use super::*;
 mod provides;
 mod runs;
 mod shown;
+mod split;
 
 pub(crate) use provides::{PROVIDES_GAP, ProvidesLine, ProvidesValue, provides_layout};
 pub(crate) use runs::PluginRunsListed;
 pub(crate) use shown::{PluginShownLine, shown_lines};
+pub(crate) use split::{DETAIL_PAD_X, DETAIL_PAD_Y, PLUGIN_TAB_BAR_H, compute_plugin_split};
+pub use split::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
 /// 搜索结果中插件设置项的缩进。
 pub(crate) const PLUGIN_SETTING_INDENT: f32 = 12.0;
@@ -19,24 +22,48 @@ const PLUGIN_CHECK_H: f32 = 20.0;
 /// 两行高的插件多选设置中第一个勾选框与行上沿的距离，使它与名称垂直居中对齐。
 const PLUGIN_CHECKS_TOP: f32 = 8.0;
 
-/// 社区插件列表中单行的展示数据。
+/// 插件列表中单行的展示数据。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommunityPluginRow {
-    /// 行标题：已安装时为插件名称，否则为仓库全名。
+    pub(crate) id: String,
+    /// 按当前语言显示的插件名称。
     pub(crate) title: String,
     /// 仓库全名（`owner/name`）。
     pub(crate) full_name: String,
     /// 经过清理和截断的简介。
     pub(crate) description: String,
-    /// 星标数与最近推送日期，已安装时前面另有仓库全名。
-    pub(crate) meta: String,
-    /// 从该仓库根目录安装的插件在安装列表中的序号。
-    pub(crate) installed: Option<usize>,
-    /// 已安装的插件是否有可用更新。
-    pub(crate) update: bool,
+    pub(crate) version: String,
+    pub(crate) official: bool,
+    /// 收录版本的提交日期（`YYYY-MM-DD`），缺失时为空。
+    pub(crate) pushed_at: String,
+    pub(crate) action: CommunityAction,
 }
 
-/// 社区插件列表当前展示状态。
+/// 列表状态、按钮与点击行为使用同一个来源判断。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommunityAction {
+    Install,
+    Replace,
+    Open(usize),
+    Update(usize),
+}
+
+impl CommunityAction {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Install => t!("settings-plugin-community-install"),
+            Self::Replace => t!("cmd-replace"),
+            Self::Open(_) => t!("common-open"),
+            Self::Update(_) => t!("settings-plugin-update"),
+        }
+    }
+
+    pub(crate) fn can_install(self) -> bool {
+        matches!(self, Self::Install | Self::Replace)
+    }
+}
+
+/// 插件列表当前展示状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum CommunityView {
     /// 尚未请求列表。
@@ -44,7 +71,7 @@ pub(crate) enum CommunityView {
     NotLoaded,
     /// 正在请求列表。
     Loading,
-    /// 已加载仓库列表，可能为空。
+    /// 已加载插件列表，可能为空。
     Loaded(Vec<CommunityPluginRow>),
     /// 加载失败的原因。
     Error(String),
@@ -164,118 +191,149 @@ impl Listed {
         sections.extend(self.plugin_provides_section(plugin));
         sections.extend(self.plugin_required_section(plugin));
         sections.extend(self.plugin_runs_section(plugin));
-        // 没有设置项的插件不显示「全局设置」一组。
-        if self
-            .plugin_values
+        sections.extend(self.plugin_global_section(plugin));
+        sections.extend(self.plugin_keys_section(plugin));
+        sections.extend(self.plugin_inputs_section(plugin));
+        sections.extend(self.plugin_shown_section(plugin));
+        sections
+    }
+
+    fn plugin_global_section(&self, plugin: usize) -> Option<Section> {
+        self.plugin_values
             .get(plugin)
-            .is_some_and(|values| !values.is_empty())
+            .filter(|values| !values.is_empty())?;
+        let mut items = Vec::new();
+        if self
+            .plugin_details_page
+            .get(plugin)
+            .is_some_and(|row| row.changed)
         {
-            let mut globals = Vec::new();
-            if details.is_some_and(|row| row.changed) {
-                globals.push(Setting::PluginResetAll(plugin));
-            }
-            globals.push(Setting::PluginGlobalScope);
-            globals.extend(self.plugin_value_rows(plugin));
-            sections.push(Section {
-                title: Some(t!("settings-plugin-global")),
-                items: globals,
-            });
+            items.push(Setting::PluginResetAll(plugin));
         }
-        if let Some(keys) = self
+        items.push(Setting::PluginGlobalScope);
+        items.extend(self.plugin_value_rows(plugin));
+        Some(Section {
+            title: Some(t!("settings-plugin-global")),
+            items,
+        })
+    }
+
+    fn plugin_keys_section(&self, plugin: usize) -> Option<Section> {
+        let keys = self
             .plugin_keys
             .get(plugin)
-            .filter(|keys| !keys.lines.is_empty())
-        {
-            let mut items = vec![Setting::PluginKeysNote(keys.off)];
-            items.extend((0..keys.lines.len()).map(|index| Setting::PluginKey(plugin, index)));
-            sections.push(Section {
-                title: Some(t!("settings-plugin-keys")),
-                items,
-            });
+            .filter(|keys| !keys.lines.is_empty())?;
+        let mut items = vec![Setting::PluginKeysNote(keys.off)];
+        items.extend((0..keys.lines.len()).map(|index| Setting::PluginKey(plugin, index)));
+        Some(Section {
+            title: Some(t!("settings-plugin-keys")),
+            items,
+        })
+    }
+
+    fn plugin_inputs_section(&self, plugin: usize) -> Option<Section> {
+        if !self.plugin_has_inputs(plugin) {
+            return None;
         }
-        if self.plugin_has_inputs(plugin) {
-            // 「编辑…」和「清除」放在组标题的右侧，与「全部恢复默认」相同。
-            let (actions, values): (Vec<Setting>, Vec<Setting>) =
-                (self.plugin_remembered_rows(plugin).into_iter())
-                    .partition(|setting| setting.heading_action());
-            let mut items = actions;
-            items.push(Setting::PluginProject);
-            items.extend(values);
-            sections.push(Section {
-                title: Some(t!("settings-plugin-remembered-project")),
-                items,
-            });
+        // 「编辑…」和「清除」放在组标题右侧。
+        let (mut items, values): (Vec<_>, Vec<_>) = self
+            .plugin_remembered_rows(plugin)
+            .into_iter()
+            .partition(|setting| setting.heading_action());
+        items.push(Setting::PluginProject);
+        items.extend(values);
+        Some(Section {
+            title: Some(t!("settings-plugin-remembered-project")),
+            items,
+        })
+    }
+
+    /// 返回「已安装」右侧详情某个子标签对应的设置分组。
+    fn plugin_tab_sections(&self, plugin: usize, tab: InstalledDetailTab) -> Vec<Section> {
+        let mut sections = Vec::new();
+        match tab {
+            InstalledDetailTab::Overview => {}
+            InstalledDetailTab::Settings => {
+                sections.extend(self.plugin_required_section(plugin));
+                sections.extend(self.plugin_global_section(plugin));
+                sections.extend(self.plugin_inputs_section(plugin));
+            }
+            InstalledDetailTab::Keys => sections.extend(self.plugin_keys_section(plugin)),
+            InstalledDetailTab::Runs => sections.extend(self.plugin_runs_section(plugin)),
         }
-        sections.extend(self.plugin_shown_section(plugin));
         sections
     }
 
     fn plugin_list_sections(&self) -> Vec<Section> {
         let plain = |items| Section { title: None, items };
         let mut sections = vec![plain(vec![Setting::InstallPlugin])];
-        if self.plugin_update_count() > 0 {
-            sections.push(plain(vec![Setting::PluginUpdateAll]));
-        }
-        let mut installed: Vec<_> = if self.plugin_filter.is_empty() {
-            self.installed_order
-                .iter()
-                .copied()
-                .map(Setting::Plugin)
-                .collect()
-        } else {
-            self.installed_matches
-                .iter()
-                .copied()
-                .map(Setting::Plugin)
-                .collect()
-        };
-        if installed.is_empty() {
-            installed.push(Setting::PluginsEmpty);
-            if self.plugin_filter.is_empty() {
-                installed.extend(
-                    [PluginStarter::Official, PluginStarter::Community].map(Setting::PluginStarter),
-                );
+        match self.plugin_tab {
+            PluginTab::Marketplace => {
+                let mut community = Vec::new();
+                if !matches!(self.community, CommunityView::NotLoaded) {
+                    community.push(Setting::CommunityRefresh);
+                }
+                match &self.community {
+                    CommunityView::NotLoaded => community.push(Setting::CommunityLoad),
+                    CommunityView::Loading => community.push(Setting::CommunityStatus),
+                    CommunityView::Error(_) => community.push(Setting::CommunityRetry),
+                    CommunityView::Loaded(items) => {
+                        let start = community.len();
+                        if self.plugin_filter.is_empty() {
+                            community.extend((0..items.len()).map(Setting::CommunityPlugin));
+                        } else {
+                            community.extend(
+                                self.community_matches
+                                    .iter()
+                                    .copied()
+                                    .map(Setting::CommunityPlugin),
+                            );
+                        }
+                        if community.len() == start {
+                            community.push(Setting::CommunityStatus);
+                        }
+                    }
+                }
+                sections.push(Section {
+                    title: Some(t!("settings-plugin-community-title")),
+                    items: community,
+                });
             }
-        }
-        sections.push(Section {
-            title: Some(t!("settings-plugin-installed")),
-            items: installed,
-        });
-        // 社区插件列表可能很长，更新检查与令牌放在它之前。
-        sections.push(Section {
-            title: Some(t!("settings-plugin-sources-title")),
-            items: vec![Setting::PluginCheckUpdates, Setting::GithubToken],
-        });
-        let mut community = Vec::new();
-        if !matches!(self.community, CommunityView::NotLoaded) {
-            community.push(Setting::CommunityRefresh);
-        }
-        community.push(Setting::CommunityNotice);
-        match &self.community {
-            CommunityView::NotLoaded => community.push(Setting::CommunityLoad),
-            CommunityView::Loading => community.push(Setting::CommunityStatus),
-            CommunityView::Error(_) => community.push(Setting::CommunityRetry),
-            CommunityView::Loaded(items) => {
-                let start = community.len();
-                if self.plugin_filter.is_empty() {
-                    community.extend((0..items.len()).map(Setting::CommunityPlugin));
+            PluginTab::Installed => {
+                if self.plugin_update_count() > 0 {
+                    sections.push(plain(vec![Setting::PluginUpdateAll]));
+                }
+                let mut installed: Vec<_> = if self.plugin_filter.is_empty() {
+                    self.installed_order
+                        .iter()
+                        .copied()
+                        .map(Setting::Plugin)
+                        .collect()
                 } else {
-                    community.extend(
-                        self.community_matches
-                            .iter()
-                            .copied()
-                            .map(Setting::CommunityPlugin),
-                    );
+                    self.installed_matches
+                        .iter()
+                        .copied()
+                        .map(Setting::Plugin)
+                        .collect()
+                };
+                if installed.is_empty() {
+                    installed.push(Setting::PluginsEmpty);
+                    if self.plugin_filter.is_empty() {
+                        installed.push(Setting::PluginStarter);
+                    }
                 }
-                if community.len() == start {
-                    community.push(Setting::CommunityStatus);
-                }
+                sections.push(Section {
+                    title: Some(t!("settings-plugin-installed")),
+                    items: installed,
+                });
+            }
+            PluginTab::Settings => {
+                sections.push(Section {
+                    title: Some(t!("settings-plugin-sources-title")),
+                    items: vec![Setting::PluginCheckUpdates, Setting::GithubToken],
+                });
             }
         }
-        sections.push(Section {
-            title: Some(t!("settings-plugin-community-title")),
-            items: community,
-        });
         sections
     }
 
@@ -328,7 +386,7 @@ impl Listed {
         if let CommunityView::Loaded(items) = &self.community {
             self.community_matches
                 .extend(items.iter().enumerate().filter_map(|(index, item)| {
-                    let found = [&item.title, &item.full_name, &item.description];
+                    let found = [&item.id, &item.title, &item.full_name, &item.description];
                     found.into_iter().any(|text| matches(text)).then_some(index)
                 }));
         }
@@ -496,48 +554,6 @@ impl Listed {
                     measure(line, SettingsText::Description)
                 });
                 Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
-            }
-            Setting::PluginStarter(starter) => {
-                let room = description_room(row, control);
-                let lines = crate::layout::wrap_text(starter.description(), room, |line| {
-                    measure(line, SettingsText::Description)
-                });
-                Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
-            }
-            Setting::CommunityNotice => {
-                let lines =
-                    plugin_detail_lines(row, t!("settings-plugin-community-notice"), |line| {
-                        measure(line, SettingsText::Description)
-                    });
-                Some(SETTINGS_ROW + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
-            }
-            Setting::CommunityRetry => {
-                let text = match &self.community {
-                    CommunityView::Error(message) => message.as_str(),
-                    _ => "",
-                };
-                let room = description_room(row, control);
-                let lines = crate::layout::wrap_text(text, room, |line| {
-                    measure(line, SettingsText::Description)
-                });
-                Some(SETTINGS_ROW_TALL + lines.len().saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
-            }
-            Setting::CommunityPlugin(index) => {
-                let CommunityView::Loaded(items) = &self.community else {
-                    return None;
-                };
-                let item = items.get(index)?;
-                let room = description_room(row, plugin_menu_rect(control));
-                let desc_lines = if item.description.is_empty() {
-                    0
-                } else {
-                    crate::layout::wrap_text(&item.description, room, |line| {
-                        measure(line, SettingsText::Description)
-                    })
-                    .len()
-                };
-                let sub_lines = desc_lines + 1;
-                Some(SETTINGS_ROW_TALL + sub_lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE)
             }
             Setting::PluginHeader(_) => Some(SETTINGS_ROW_TALL + 8.0),
             Setting::PluginProvides(plugin) => self.plugin_provides_height(plugin, row, measure),

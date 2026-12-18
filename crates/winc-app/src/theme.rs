@@ -156,8 +156,10 @@ pub struct Palette {
     pub modified_dot: Color,
     /// Git 状态：修改、改名的文件名和行号栏标记。
     pub git_modified: Color,
-    /// Git 状态：新增、未跟踪的文件名和行号栏标记。
+    /// Git 状态：新增（已暂存）的文件名和行号栏标记。
     pub git_added: Color,
+    /// Git 状态：未跟踪的文件名。
+    pub git_untracked: Color,
     /// Git 状态：删除的文件名和行号栏标记。
     pub git_deleted: Color,
     /// Git 状态：有冲突的文件名。
@@ -339,11 +341,13 @@ struct Tokens {
     gutter: [Color; 2],
     error: Color,
     warning: Color,
-    /// Git 状态：修改、新增、删除、冲突。
+    /// Git 状态：修改、新增、删除、冲突、未跟踪。
     ///
     /// 文件名、行号栏标记、差异的底色都从这里来，同一种改动在哪里都是同一个颜色；差异里的删除
-    /// 例外，见 [`DELETED_DARK`]。
-    git: [Color; 4],
+    /// 正文默认用中性灰（见 [`DELETED_DARK`]），可通过 `diff` 单独覆盖。
+    git: [Color; 5],
+    /// 差异视图的自定义基准色：修改、新增、删除；为 `None` 时沿用默认推导。
+    diff: [Option<Color>; 3],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
     /// 语法色：正文、关键字、类型和内建名、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
@@ -477,17 +481,36 @@ impl Palette {
             modified_dot: t.text,
             git_modified: t.git[0],
             git_added: t.git[1],
+            git_untracked: t.git[4],
             git_deleted: t.git[2],
             git_conflict: t.git[3],
-            diff_modified: shade(t.git[0], t.card, dark),
-            diff_added: shade(t.git[1], t.card, dark),
-            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。行号栏标记直接用这种灰：
-            // 灰色没有色相，像彩色标记那样叠淡以后几乎看不出来。
-            diff_deleted: {
-                let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
-                DiffShade {
-                    mark: gray,
-                    ..shade(gray, t.card, dark)
+            diff_modified: shade(
+                match t.diff[0] {
+                    Some(color) => color,
+                    None => t.git[0],
+                },
+                t.card,
+                dark,
+            ),
+            diff_added: shade(
+                match t.diff[1] {
+                    Some(color) => color,
+                    None => t.git[1],
+                },
+                t.card,
+                dark,
+            ),
+            // 未单独配置 `colors.diff.deleted` 时，差异正文保持中性灰（红色留给合并冲突），
+            // 而滚动条/行号栏的小标记使用柔和的 `git.deleted` 混色，避免深色主题下灰色短块
+            // 混入滚动条滑块难以辨认。
+            diff_deleted: match t.diff[2] {
+                Some(deleted) => shade(deleted, t.card, dark),
+                None => {
+                    let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                    DiffShade {
+                        mark: shade(t.git[2], t.card, dark).mark,
+                        ..shade(gray, t.card, dark)
+                    }
                 }
             },
             syntax_text: t.syntax[0],
@@ -665,13 +688,16 @@ impl ViewFonts {
     /// 按 `config` 中的字号和行高算出整套度量，未设置的用默认值。
     ///
     /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
-    /// 字号变化。`editor.lineHeight` 只改变编辑区行高与字号的比值，终端仍按 [`LINE_HEIGHT_RATIO`]。
+    /// 字号变化。`editor.lineHeight` 与 `terminal.lineHeight` 分别改变编辑区和终端行高与字号的比值。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
         let mut fonts = ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT));
         if let Some(ratio) = config.editor_line_height {
             fonts.line_height = line_height(code, ratio);
+        }
+        if let Some(ratio) = config.terminal_line_height {
+            fonts.terminal_line_height = line_height(fonts.terminal, ratio);
         }
         fonts
     }
@@ -798,6 +824,10 @@ pub const SPIN_SPEED: f32 = 1.25;
 ///
 /// 与 macOS 的悬停提示一致：指针停留约 0.5 s 后出现，扫过按钮时不弹出。
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// 鼠标停在编辑区的名字上多久后向语言服务器查询说明（毫秒）。
+///
+/// 取常见代码编辑器的默认悬停延迟 300 ms：比按钮提示短，说明在鼠标停稳后更快出现。
+pub const LSP_HOVER_DELAY: Duration = Duration::from_millis(300);
 /// 行尾 Git Blame 悬停卡片的延迟（900 ms）：卡片较大、带 diff 预览，比普通按钮提示更克制，避免扫过或点行尾时误触。
 pub const BLAME_HOVER_DELAY: Duration = Duration::from_millis(900);
 /// 鼠标在 Markdown 预览的标题指示条上停留至标题列表展开的时长（毫秒）。
@@ -938,9 +968,8 @@ pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 14.0;
 /// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：macOS 26 的
 /// 按钮边长 14、间距 23，即 `TRAFFIC_LIGHT_LEFT + 23 × 2 + 14`。
 ///
-/// 窗口创建后按系统实际摆放的
-/// 位置更新（[`crate::layout::set_traffic_lights_end`]），macOS 15 及更早的间距是 20。非 macOS
-/// 没有红绿灯，为 0。
+/// 窗口创建后各窗口按系统实际摆放的位置各自更新（见 `crate::macos::TrafficLights::end`），
+/// macOS 15 及更早的间距是 20。非 macOS 没有红绿灯，为 0。
 pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
     TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0
 } else {

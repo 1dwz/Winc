@@ -38,6 +38,8 @@ pub(super) struct Launch {
     pub(super) settings: Option<String>,
     /// 启动时提供项目选项的工作区目录，即使该目录未配置此服务器也记录。
     pub(super) project_scope: Option<PathBuf>,
+    /// 初始化握手的最长等待时间；为 `None` 时使用默认 15 秒。
+    pub(super) initialize_timeout: Option<Duration>,
 }
 
 /// 一个服务器进程及各窗口共用的会话状态。
@@ -283,6 +285,9 @@ impl Hub {
             && !server.users.contains(&owner)
         {
             server.users.push(owner);
+            if server.live() && server.caps.is_some() {
+                self.post(owner, Delivery::Changed(key.clone()));
+            }
         }
     }
 
@@ -712,7 +717,8 @@ impl Hub {
             Request::Interactive(
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
-                | InteractiveRequest::Diagnostics(_),
+                | InteractiveRequest::Diagnostics(_)
+                | InteractiveRequest::WorkspaceSymbols(_),
             ) => super::features::WORKSPACE_REQUEST_TIMEOUT,
             _ => super::features::REQUEST_TIMEOUT,
         };
@@ -723,6 +729,13 @@ impl Hub {
             server.editor = Some(owner);
         }
         Some(id)
+    }
+
+    /// 服务器重启后请求编号会复用，只取消原进程上的请求。
+    pub(super) fn cancel_current(&mut self, key: &ServerKey, wake: u64, id: RequestId) {
+        if self.get(key).is_some_and(|server| server.wake == wake) {
+            self.cancel(key, id);
+        }
     }
 
     /// 取消请求，之后到达的应答不再交给窗口。
@@ -1106,6 +1119,7 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
         settings: launch.settings.clone(),
         watch: place.watches(),
         process_id: (place == winc_editor::shell::LspPlace::Local).then(std::process::id),
+        initialize_timeout: launch.initialize_timeout,
     };
     Client::start(
         setup,

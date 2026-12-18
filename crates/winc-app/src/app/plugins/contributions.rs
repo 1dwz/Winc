@@ -399,7 +399,7 @@ impl CommandFrom<'_> {
             needs_root: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::ProjectRoot)),
             needs_line: command_references(command)
-                .any(|reference| reference == Reference::Context(ContextVariable::FileLine)),
+                .any(|reference| matches!(reference, Reference::Context(v) if v.is_position())),
             needs_selection: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::SelectionText)),
             needs_host_os: command_references(command)
@@ -418,11 +418,12 @@ impl CommandFrom<'_> {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            required: required(
-                &plugin::merged(&self.plugin.requires, &command.requires),
-                self.plugin,
-                self.values,
-            ),
+            required: {
+                let mut requires = plugin::merged(&self.plugin.requires, &command.requires);
+                // 安装命令不因要安装的程序找不到而被拦下。
+                requires.retain(|item| item.install.as_deref() != Some(command.id.as_str()));
+                required(&requires, self.plugin, self.values)
+            },
             bins: self.bins.clone(),
         }
     }

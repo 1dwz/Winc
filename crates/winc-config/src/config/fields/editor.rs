@@ -80,6 +80,7 @@ pub(super) const EDITOR: &[Field] = &[
         },
         write: |config| config.tab_width.map(|width| Json::Number(width as f64)),
     },
+    bool_field!("insertSpaces", insert_spaces),
     Field {
         key: "maxTabs",
         hint: Hint::Number,
@@ -322,6 +323,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
+    bool_field!("renameOnTabClick", rename_on_tab_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),
     bool_field!("restoreWindow", restore_window),
 ];

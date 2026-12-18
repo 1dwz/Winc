@@ -40,7 +40,9 @@ const COLOR_KEYS: [&str; 11] = [
 /// `colors.gutter` 的键：普通行、光标所在行的行号。
 const GUTTER_KEYS: [&str; 2] = ["normal", "current"];
 /// `colors.git` 的键。
-const GIT_KEYS: [&str; 4] = ["modified", "added", "deleted", "conflict"];
+const GIT_KEYS: [&str; 5] = ["modified", "added", "deleted", "conflict", "untracked"];
+/// `colors.diff` 的键：修改、新增、删除。
+const DIFF_KEYS: [&str; 3] = ["modified", "added", "deleted"];
 /// `colors.syntax` 的键，顺序同 `Tokens::syntax`。
 const SYNTAX_KEYS: [&str; 10] = [
     "text",
@@ -153,10 +155,33 @@ fn apply_colors(tokens: &mut Tokens, value: &Json, problems: &mut Vec<String>) {
     for (key, value) in fields {
         let path = format!("colors.{key}");
         match key.as_str() {
-            "gutter" => apply_group(&mut tokens.gutter, GUTTER_KEYS, value, &path, problems),
-            "git" => apply_group(&mut tokens.git, GIT_KEYS, value, &path, problems),
-            "syntax" => apply_group(&mut tokens.syntax, SYNTAX_KEYS, value, &path, problems),
-            "ansi" => apply_group(&mut tokens.ansi, ANSI_KEYS, value, &path, problems),
+            "gutter" => apply_group(&GUTTER_KEYS, value, &path, problems, |i, c| {
+                tokens.gutter[i] = c;
+            }),
+            "git" => {
+                let prev_added = tokens.git[1];
+                let prev_untracked = tokens.git[4];
+                apply_group(&GIT_KEYS, value, &path, problems, |i, c| {
+                    tokens.git[i] = c;
+                });
+                // 兼容旧自定义主题：只改了 `added` 而未单独指定 `untracked` 时，`untracked` 随 `added` 更新。
+                if value
+                    .as_object()
+                    .is_some_and(|m| m.contains_key("added") && !m.contains_key("untracked"))
+                    && prev_untracked == prev_added
+                {
+                    tokens.git[4] = tokens.git[1];
+                }
+            }
+            "diff" => apply_group(&DIFF_KEYS, value, &path, problems, |i, c| {
+                tokens.diff[i] = Some(c);
+            }),
+            "syntax" => apply_group(&SYNTAX_KEYS, value, &path, problems, |i, c| {
+                tokens.syntax[i] = c;
+            }),
+            "ansi" => apply_group(&ANSI_KEYS, value, &path, problems, |i, c| {
+                tokens.ansi[i] = c;
+            }),
             key => match color_mut(tokens, key) {
                 Some(target) => apply_color(target, value, &path, problems),
                 None => problems.push(t!("config-unknown-key", key = path)),
@@ -206,13 +231,30 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
             format!("    \"{key}\": {}", hex(color))
         })
         .collect();
-    let groups: [(&str, &[&str], &[Color]); 4] = [
+    let groups: [(&str, &[&str], &[Color]); 2] = [
         ("gutter", &GUTTER_KEYS, &tokens.gutter),
         ("git", &GIT_KEYS, &tokens.git),
-        ("syntax", &SYNTAX_KEYS, &tokens.syntax),
-        ("ansi", &ANSI_KEYS, &tokens.ansi),
     ];
     for (key, keys, values) in groups {
+        colors.push(format!("    \"{key}\": {}", group(keys, values)));
+    }
+    // `diff` 单独写出：`deleted` 未覆盖时以注释提示，保持新主题文件与原内置主题配色完全一致。
+    let diff_modified = tokens.diff[0].unwrap_or(tokens.git[0]);
+    let diff_added = tokens.diff[1].unwrap_or(tokens.git[1]);
+    let diff_block = match tokens.diff[2] {
+        Some(deleted) => group(&DIFF_KEYS, &[diff_modified, diff_added, deleted]),
+        None => format!(
+            "{{\n      \"modified\": {},\n      \"added\": {},\n      // \"deleted\": {}\n    }}",
+            hex(diff_modified),
+            hex(diff_added),
+            hex(tokens.git[2]),
+        ),
+    };
+    colors.push(format!("    \"diff\": {diff_block}"));
+    for (key, keys, values) in [
+        ("syntax", &SYNTAX_KEYS[..], &tokens.syntax[..]),
+        ("ansi", &ANSI_KEYS[..], &tokens.ansi[..]),
+    ] {
         colors.push(format!("    \"{key}\": {}", group(keys, values)));
     }
     let lines = [
@@ -228,12 +270,12 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens) -> String {
     lines.join("\n")
 }
 
-fn apply_group<const N: usize>(
-    targets: &mut [Color; N],
-    names: [&str; N],
+fn apply_group(
+    names: &[&str],
     value: &Json,
     path: &str,
     problems: &mut Vec<String>,
+    mut set: impl FnMut(usize, Color),
 ) {
     let Some(fields) = value.as_object() else {
         problems.push(t!("config-not-object", name = path));
@@ -242,7 +284,11 @@ fn apply_group<const N: usize>(
     for (key, value) in fields {
         let path = format!("{path}.{key}");
         if let Some(index) = names.iter().position(|&name| name == key) {
-            apply_color(&mut targets[index], value, &path, problems);
+            if let Some(color) = value.as_str().and_then(parse_color) {
+                set(index, color);
+            } else {
+                problems.push(t!("config-custom-theme-invalid-color", name = path));
+            }
         } else {
             problems.push(t!("config-unknown-key", key = path));
         }
@@ -399,6 +445,64 @@ mod tests {
         assert_eq!(
             parse_color("#12345680"),
             Some(Color::hex(0x123456).alpha(0x80 as f32 / 255.0))
+        );
+    }
+
+    #[test]
+    fn git_untracked_supports_separate_color_and_falls_back_to_added() {
+        let separate = r##"{
+            "colors": { "git": { "added": "#11aa22", "untracked": "#cc7733" } }
+        }"##;
+        let (theme, problems) = parse_theme("separate", separate).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(theme.palette.git_added, Color::hex(0x11aa22));
+        assert_eq!(theme.palette.git_untracked, Color::hex(0xcc7733));
+
+        let legacy = r##"{
+            "colors": { "git": { "added": "#11aa22" } }
+        }"##;
+        let (theme, problems) = parse_theme("legacy", legacy).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(theme.palette.git_added, Color::hex(0x11aa22));
+        assert_eq!(theme.palette.git_untracked, Color::hex(0x11aa22));
+    }
+
+    #[test]
+    fn diff_colors_default_to_soft_deleted_mark_and_allow_overrides() {
+        let night = BuiltIn::by_id("winc-night").unwrap();
+        // 默认差异正文保持中性灰，概览标尺/行号栏标记使用柔和的 `git.deleted` 混色以区分滚动条。
+        assert_eq!(
+            night.palette.diff_deleted.line,
+            super::super::shade(super::super::DELETED_DARK, night.tokens.card, true).line
+        );
+        assert_eq!(
+            night.palette.diff_deleted.mark,
+            super::super::shade(night.tokens.git[2], night.tokens.card, true).mark
+        );
+
+        let custom = r##"{
+            "base": "winc-night",
+            "colors": {
+                "diff": {
+                    "modified": "#2266dd",
+                    "added": "#11aa44",
+                    "deleted": "#e5534b"
+                }
+            }
+        }"##;
+        let (theme, problems) = parse_theme("diff-custom", custom).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            theme.palette.diff_modified,
+            super::super::shade(Color::hex(0x2266dd), night.tokens.card, true)
+        );
+        assert_eq!(
+            theme.palette.diff_added,
+            super::super::shade(Color::hex(0x11aa44), night.tokens.card, true)
+        );
+        assert_eq!(
+            theme.palette.diff_deleted,
+            super::super::shade(Color::hex(0xe5534b), night.tokens.card, true)
         );
     }
 }

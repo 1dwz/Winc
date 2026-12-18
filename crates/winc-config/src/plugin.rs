@@ -1,5 +1,6 @@
 //! 读取和校验声明式插件清单。
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::{Json, compare_versions};
@@ -9,6 +10,7 @@ use issue::{
     text_field, unknown_keys,
 };
 use scope::{Scope, ToolKind};
+use variables::plugin_files;
 
 mod arguments;
 pub mod authoring;
@@ -50,10 +52,10 @@ pub use icons::BUILTIN_ICONS;
 pub use inputs::{
     Input, InputType, MAX_DEFAULT_CANDIDATES, MAX_INPUTS, has_extension, matches_extension,
 };
-pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation};
+pub use interface::{Button, ButtonIcon, ButtonLocation, Menu, MenuLocation, MenuPosition};
 pub use languages::{EditorDefaults, PluginLanguage};
 pub use locales::{
-    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, locale_reference,
+    LocaleTable, LocaleTables, MAX_LOCALE_BYTES, MAX_LOCALE_FILES, fallback_tags, locale_reference,
     locale_tag_from_file_name, parse_locale_table, parse_locale_tag,
 };
 pub use permissions::{
@@ -232,6 +234,15 @@ impl Plugin {
         for issue in unknown_keys(root, keys::ROOT_FIELDS) {
             report.top(issue, false);
         }
+        if let Some(version) = root.get("manifestVersion")
+            && version.as_number() != Some(1.0)
+        {
+            return Err(fatal(
+                Issue::from(Reason::NotOneOf(version.compact(), &["1"])).at("manifestVersion"),
+            ));
+        }
+        issue::optional_choice(root, "type", &["declarative"]).map_err(fatal)?;
+        issue::optional_text(root, "license").map_err(fatal)?;
         let id = text_field(root, "id").map_err(fatal)?;
         if !valid_id(&id) {
             return Err(fatal(Issue::from(Reason::BadPluginId(id)).at("id")));
@@ -515,6 +526,39 @@ impl Plugin {
         keys.chain(menus).chain(buttons).chain(commands).chain(rows)
     }
 
+    /// 返回命令、列出候选值的命令和进程权限以 `${plugin:dir}/` 引用的插件内路径，相对于插件
+    /// 目录，按路径排序且不重复。
+    ///
+    /// 路径含有其他变量、不是有效的相对路径或某一段以 `.` 开头时不返回。路径可能是文件，也可能是
+    /// 目录。
+    pub fn command_files(&self) -> Vec<PathBuf> {
+        let discovered = (self
+            .settings
+            .iter()
+            .filter_map(|setting| setting.discover.as_ref()))
+        .chain(
+            self.inputs
+                .iter()
+                .filter_map(|input| input.discover.as_ref()),
+        )
+        .flat_map(|discover| &discover.commands);
+        let mut files = BTreeSet::new();
+        for command in self.commands.iter().chain(discovered) {
+            files.extend(plugin_files(&command.run.command, command.shell));
+            for arg in &command.run.args {
+                files.extend(plugin_files(arg, false));
+            }
+        }
+        for permission in &self.permissions {
+            if let Permission::Invocation { command, args } = permission {
+                for word in std::iter::once(command).chain(args) {
+                    files.extend(plugin_files(word, false));
+                }
+            }
+        }
+        files.into_iter().map(PathBuf::from).collect()
+    }
+
     /// 按界面语言 `locale` 和翻译表集合解析清单中的全部可本地化字段。
     ///
     /// 找不到的引用键保留原文字，并按每个缺失键向问题列表报告一次。
@@ -561,12 +605,17 @@ pub(crate) fn valid_language_id(id: &str) -> bool {
 /// 读取命令或对话框的标识，含有点号时给出专门的原因。
 fn local_id(item: &Json) -> Result<String, Issue> {
     let id = text_field(item, "id")?;
+    check_local_id(id, "id")
+}
+
+/// 检查 `id` 是有效的命令标识，问题位于 `key`。
+fn check_local_id(id: String, key: &'static str) -> Result<String, Issue> {
     if valid_local_id(&id) {
         Ok(id)
     } else if valid_language_id(&id) {
-        Err(Issue::from(Reason::DottedId(id)).at("id"))
+        Err(Issue::from(Reason::DottedId(id)).at(key))
     } else {
-        Err(Issue::from(Reason::BadId(id)).at("id"))
+        Err(Issue::from(Reason::BadId(id)).at(key))
     }
 }
 
@@ -615,7 +664,7 @@ pub fn relative_path(text: &str) -> Option<&Path> {
 }
 
 /// 校验插件版本：语义化版本 `主.次.修订`，可带预发布与构建标识。
-pub(crate) fn valid_version(version: &str) -> bool {
+pub fn valid_version(version: &str) -> bool {
     let identifier = |part: &str| {
         !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     };
@@ -788,7 +837,7 @@ fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<F
     check_extensions(&extensions).map_err(|issue| issue.at("extensions"))?;
     let file_names = strings(item, "fileNames")?;
     check_file_names(&file_names).map_err(|issue| issue.at("fileNames"))?;
-    let editor = match item.get("editor") {
+    let mut editor = match item.get("editor") {
         Some(value) => {
             let mut found = Vec::new();
             let editor = EditorDefaults::parse(value, &mut found);
@@ -797,6 +846,11 @@ fn file_types(item: &Json, language: String, notes: &mut Vec<Issue>) -> Result<F
         }
         None => EditorDefaults::default(),
     };
+    if let Some(value) = item.get("folding") {
+        let mut found = Vec::new();
+        editor.parse_folding(value, &mut found);
+        notes.extend(found.into_iter().map(|issue| issue.at("folding")));
+    }
     Ok(FileTypes {
         language,
         extensions,

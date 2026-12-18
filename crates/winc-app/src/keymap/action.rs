@@ -29,6 +29,8 @@ pub enum Action {
     GoToTypeDefinition,
     /// 在 C/C++/Objective-C 头文件与源文件之间切换。
     SwitchHeaderSource,
+    /// 切换到同一目录中与当前文件主名相同的文件。
+    GoToRelatedFile,
     OpenLink,
     FindReferences,
     GoBack,
@@ -37,6 +39,8 @@ pub enum Action {
     JumpHistory,
     Settings,
     ExportSettings,
+    /// 打开全局配置文件（`config.json`）。
+    OpenConfigFile,
     ImportSettings,
     ReleaseNotes,
     RecentNotices,
@@ -50,11 +54,17 @@ pub enum Action {
     EditProjectSnippets,
 
     NewFile,
+    /// 在当前文件或选中项所在目录中新建文件。
+    NewFileInCurrentFolder,
+    /// 在当前工作区根目录中新建文件。
+    NewFileInRoot,
     NewWindow,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
     ReloadFromDisk,
     OpenFile,
     OpenFolder,
+    /// 选择 WSL 发行版中的目录并打开（仅 Windows 且已安装发行版时可用）。
+    OpenWslFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     /// 把窗口中的目录另存为项目文件。
@@ -79,6 +89,8 @@ pub enum Action {
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
+    /// 固定或取消固定当前标签。
+    TogglePinTab,
     ReopenClosed,
     NextTab,
     PreviousTab,
@@ -240,6 +252,8 @@ pub enum Action {
     JumpToBracket,
     TransformToUppercase,
     TransformToLowercase,
+    /// 切换选中文本或光标所在词的大小写。
+    TransformToggleCase,
     TransformToTitlecase,
     SortLinesAscending,
     SortLinesDescending,
@@ -314,6 +328,8 @@ pub enum Action {
     OpenSelected,
     PreviewSelected,
     FindInFolder,
+    /// 折叠文件树中的所有已展开目录。
+    CollapseAllFolders,
 
     ToggleSidebar,
     FocusSidebar,
@@ -382,6 +398,8 @@ pub enum Action {
     PreviousDiffFile,
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
+    /// 打开差异对应的工作区文件，定位到当前查看的位置。
+    DiffOpenSource,
     GitShowChanges,
     /// 打开「未提交的更改」标签：所有未提交的更改按文件依次排在一个标签里。
     GitShowAllChanges,
@@ -401,6 +419,8 @@ pub enum Action {
     GitGoToChildCommit,
     /// 日志：转到选中提交的父提交（合并提交是第一个父提交）。
     GitGoToParentCommit,
+    /// 日志：刷新提交日志、分支、工作树与未提交的更改。
+    GitRefreshLog,
     /// 在只读标签中打开 Git 操作的输出。
     GitShowOutput,
     /// 用设置的模型生成提交信息；正在生成时取消。
@@ -449,6 +469,8 @@ pub enum Action {
     GitSelectionHistory,
     GitBlame,
     ShowCommit,
+    /// 打开提交视图并聚焦改动文件列表。
+    GitFocusChanges,
     GitRevertChange,
     ToggleTerminal,
     /// 显示或隐藏终端面板，与焦点位置无关。
@@ -477,6 +499,8 @@ pub enum Action {
     NewTerminal,
     /// 在当前编辑器窗格新建终端，不打开终端面板（见 `App::new_editor_terminal`）。
     NewEditorTerminal,
+    /// 选一台 SSH 主机，在其上新建终端，不打开远端目录（见 `App::open_terminal_host_picker`）。
+    NewSshTerminal,
     CloseTerminal,
     NextTerminal,
     PreviousTerminal,
@@ -592,9 +616,10 @@ impl Action {
     /// 返回没有预设快捷键时，自定义绑定的生效范围。
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
-            Self::CopyAsPrompt => super::When::Tree,
+            Self::CopyAsPrompt | Self::FindInFolder => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
+            | Self::DiffOpenSource
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition

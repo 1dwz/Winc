@@ -131,14 +131,9 @@ impl App {
             if let Some(read) = view.read_selection {
                 let (a, b) = read.range;
                 highlight_seed(&view.side(read.side).text, Selection::new(a, b))
-            } else if let Some(path) = view.new.path.as_deref().filter(|_| view.editing) {
-                self.editor
-                    .documents
-                    .iter()
-                    .find(|doc| doc.path.as_deref() == Some(path))
-                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             } else {
-                None
+                self.diff_editing_doc(view)
+                    .and_then(|doc| highlight_seed(doc.text(), doc.selection))
             }
         } else if doc.shows_text() {
             highlight_seed(doc.text(), doc.selection)
@@ -327,7 +322,7 @@ impl App {
             doc.filter_lines(None, 0);
         }
         self.bars.find.filter_key = None;
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         // 「未提交的更改」自身的文档不可见。
         if let Some(line) = top.filter(|_| !self.combined_active()) {
             self.scroll_to_line(line, 1.0 / 3.0, true);
@@ -384,7 +379,7 @@ impl App {
             filtered = doc.folds().is_filtered();
         }
         self.bars.find.filter_key = Some((key, filtered));
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.clamp_scroll();
         self.ensure_caret_visible();
     }
@@ -413,6 +408,10 @@ impl App {
             SearchButton::Prev => self.find_next(true),
             SearchButton::Next => self.find_next(false),
             SearchButton::Filter => self.toggle_line_filter(),
+            SearchButton::Dock => {
+                self.dock_find_in_current_file();
+                return;
+            }
             SearchButton::Close => self.close_search(),
             SearchButton::ReplaceOne => self.replace_current(),
             SearchButton::ReplaceAll => self.replace_all(),
@@ -816,6 +815,12 @@ impl App {
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
+            PromptKind::NewChangelist { root, move_paths } => {
+                self.create_changelist(root, &input, move_paths, false);
+            }
+            PromptKind::RenameChangelist { root, id } => {
+                self.rename_changelist(root, id, &input);
+            }
             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
                 self.vim_prompt_submit(&input);
             }

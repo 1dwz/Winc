@@ -86,7 +86,10 @@ impl App {
         let picker = matches!(
             target,
             Target::Picker
-                | Target::Scrollbar(Scrollbar::Picker | Scrollbar::SearchResults, _)
+                | Target::Scrollbar(
+                    Scrollbar::Picker | Scrollbar::SearchResults | Scrollbar::SearchPreview,
+                    _,
+                )
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
         );
@@ -430,9 +433,7 @@ impl App {
         if self.settings.open {
             if self.is_settings_window() {
                 if let Some(direction) = self.resize_edge_at(x, y) {
-                    if let Some(window) = &self.window.handle {
-                        let _ = window.drag_resize_window(direction);
-                    }
+                    self.start_resize(direction);
                     return;
                 }
                 if let Some(control) = self.window_control_at(x, y) {
@@ -507,7 +508,10 @@ impl App {
             Target::Picker => {
                 self.click_picker(x, y);
             }
-            Target::Scrollbar(bar @ (Scrollbar::Picker | Scrollbar::SearchResults), grab) => {
+            Target::Scrollbar(
+                bar @ (Scrollbar::Picker | Scrollbar::SearchResults | Scrollbar::SearchPreview),
+                grab,
+            ) => {
                 self.grab_scrollbar(bar, grab);
             }
             Target::SearchDialog(part) => self.press_search_dialog(part, x, y),
@@ -598,6 +602,7 @@ impl App {
                     let preview = self.preview_index() == Some(index);
                     let was_active = self.editor.active == Some(index);
                     let can_rename = !double
+                        && self.config.rename_on_tab_click != Some(false)
                         && !preview
                         && was_active
                         && self.window.focused
@@ -681,9 +686,9 @@ impl App {
                     };
                 }
             }
-            // 拉取之后列表重新排序，同一处可能换成别的分支行或按钮：连击只执行第一下，其后的按下
-            // 算第三击，不签出也不拉取指针下的分支。
-            Target::Log(target @ crate::app::git::log::LogTarget::PullBranch(_)) => {
+            // 切换收藏后列表会重新排序，同一处可能换成别的分支行：连击只执行第一下，其后的按下
+            // 算第三击，不签出也不误触指针下的分支。
+            Target::Log(target @ crate::app::git::log::LogTarget::StarBranch(_)) => {
                 if self.click_count(x, y) == 1 {
                     self.press_log(target);
                 }
@@ -721,6 +726,7 @@ impl App {
                 if let (
                     2,
                     crate::app::git::log::LogTarget::Row(row)
+                    | crate::app::git::log::LogTarget::Dot(row)
                     | crate::app::git::log::LogTarget::Avatar(row),
                 ) = (count, target)
                 {

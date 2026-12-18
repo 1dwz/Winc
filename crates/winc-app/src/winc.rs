@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use cpui_render::FontSystem;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopClosed, EventLoopProxy};
@@ -101,6 +100,8 @@ pub enum SettingsTarget {
     Setting(crate::layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
+    /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
+    Shortcut(crate::keymap::RowId),
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
@@ -113,6 +114,8 @@ pub enum Request {
     NewWindowFile(PathBuf),
     /// 打开或聚焦全局单例的独立「设置」窗口。
     OpenSettings(SettingsTarget),
+    /// 设置窗口撤销了某个（或全部）Git 仓库的信任，同步通知所有打开的编辑窗口立即生效。
+    GitUntrust(Option<PathBuf>),
     /// 从独立设置窗口把语言服务器操作交给编辑窗口。
     LspFromSettings(WindowKey, Option<WindowKey>, LspSettingsAction),
     /// 从独立设置窗口把操作交给最近活跃的主编辑窗口（没有主编辑窗口时新建一个）。
@@ -129,6 +132,9 @@ pub enum Request {
     Recent(Option<WindowKey>, crate::app::RecentChange),
     /// 通知其他窗口更新语言服务器项目的自动启动例外。
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
+    /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
+    /// `PATH`，并重新查找插件页的程序。
+    ProgramsInstalled(Option<WindowKey>, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),
@@ -689,6 +695,14 @@ impl Winc {
                 }
                 false
             }
+            Request::ProgramsInstalled(from, folder) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.receive_programs_installed(folder);
+                    }
+                }
+                false
+            }
             Request::Recent(from, change) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -911,6 +925,13 @@ impl Winc {
                     Request::OpenSettings(target) => {
                         self.open_settings_window(event_loop, target);
                     }
+                    Request::GitUntrust(target) => {
+                        for slot in &mut self.windows {
+                            if !slot.app.is_settings_window() {
+                                slot.app.apply_git_untrust(target.as_deref());
+                            }
+                        }
+                    }
                     Request::LspFromSettings(settings, editor, action) => {
                         self.lsp_from_settings(Some(event_loop), settings, editor, action);
                     }
@@ -940,6 +961,7 @@ impl Winc {
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
+                    | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}
@@ -1270,7 +1292,8 @@ impl Winc {
         });
         let (config, cascade, fonts) = from.unwrap_or_default();
         // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
-        let fonts = match fonts.map_or_else(|| FontSystem::new(&font_set(&config)), Ok) {
+        let fonts = match fonts.map_or_else(|| crate::app::new_font_system(&font_set(&config)), Ok)
+        {
             Ok(fonts) => fonts,
             Err(e) => {
                 eprintln!("winc: 无法初始化渲染：{e}");
@@ -1279,6 +1302,7 @@ impl Winc {
         };
         let mut editor = Editor::default();
         editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+        editor.set_indent_defaults(config.insert_spaces, config.tab_width);
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config, fonts, template.themes);
         app.watch_git_output();
@@ -1289,7 +1313,7 @@ impl Winc {
             .map(State::load_from)
             .unwrap_or_default();
         app.vim_restore_history();
-        app.git.commit.set_flat(!app.state.commit_tree);
+        app.git.commit.set_flat(!app.git_commit_tree_on());
         let sort = crate::app::CommitSort::from_key(&app.state.commit_sort);
         app.git.commit.set_sort(sort);
         app.restore_panel_width();
@@ -1355,6 +1379,12 @@ impl ApplicationHandler<Envelope> for Winc {
                 *self.shared.update_state.borrow_mut() = state;
                 for slot in &mut self.windows {
                     slot.app.request_redraw();
+                }
+            }
+            // Windows 的每个窗口都会收到系统广播，门户则只发一次。
+            UserEvent::SystemThemeChanged(theme) if cfg!(windows) => {
+                if let Some(app) = self.recipient(envelope.to) {
+                    app.system_theme_changed(theme);
                 }
             }
             UserEvent::SystemThemeChanged(theme) => {

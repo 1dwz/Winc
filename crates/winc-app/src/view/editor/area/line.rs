@@ -47,6 +47,7 @@ impl Screen<'_> {
     ) {
         let Scratch {
             chars,
+            composing,
             cells: column_cells,
             fields: column_fields,
             tokens,
@@ -101,7 +102,11 @@ impl Screen<'_> {
             (Some(w), _) => (&w.chars[..], &w.text[..], w.breaks.clone(), false),
             (None, Some(s)) => (&s.chars[..], &s.text[..], Default::default(), false),
             (None, None) => {
-                let breaks = fit_breaks(self.doc.line_breaks(line), head.len());
+                let breaks = if rows > 1 {
+                    fit_breaks(self.doc.line_breaks(line), head.len())
+                } else {
+                    Default::default()
+                };
                 (head, content, breaks, long)
             }
         };
@@ -147,6 +152,48 @@ impl Screen<'_> {
         let gutter_rows = rows.max(first_part + breaks.rows());
         let gutter_room = (gutter_rows - 1) as f64 * f64::from(lh);
         let gutter_shift = (f64::from(text_rect.y) - y).clamp(0.0, gutter_room);
+        // 仅在选区相交时复用绘制缓冲。换行符在行内不绘制也不占宽度，保留原列号供着色和断行。
+        let chars = if let Some(sel) = self.replacing
+            && sel.from() < start + chars.len()
+            && start < sel.to()
+        {
+            composing.clear();
+            composing.extend_from_slice(chars);
+            let from = sel.from().saturating_sub(start);
+            let to = (sel.to() - start).min(chars.len());
+            composing[from..to].fill('\n');
+            &composing[..]
+        } else {
+            chars
+        };
+        // 组字文字所在的主光标在这一行时，在光标处为它预留虚拟宽度，其后的文字右移。
+        let preedit = self.app.preedit_at(Focus::Editor);
+        let gaps = match (&window, &span, truncated) {
+            (None, None, false) => self.doc.inlay_gaps(line),
+            _ => text::Gaps::NONE,
+        };
+        let reserve = (line == self.caret_line && !preedit.is_empty() && aligned.is_none())
+            .then(|| self.caret_col.checked_sub(first_col))
+            .flatten()
+            .filter(|&col| col <= chars.len());
+        let mut reserved = Vec::new();
+        let preedit = reserve.map(|col| {
+            let layout = PreeditLayout::new(self.app, preedit, self.tab_width);
+            let cells = layout.cells();
+            reserved.extend_from_slice(gaps.0);
+            let inlay = match reserved.binary_search_by_key(&col, |&(at, _)| at) {
+                Ok(i) => {
+                    let width = reserved[i].1;
+                    reserved[i].1 += cells;
+                    width
+                }
+                Err(i) => {
+                    reserved.insert(i, (col, cells));
+                    0
+                }
+            };
+            (inlay, layout)
+        });
         let row = Row {
             line,
             origin: line_start,
@@ -169,11 +216,12 @@ impl Screen<'_> {
                 .collect(),
             breaks,
             aligned,
-            // 窗口和可见列只在长行上使用，长行不显示提示。
-            gaps: match (&window, &span, truncated) {
-                (None, None, false) => self.doc.inlay_gaps(line),
-                _ => text::Gaps::NONE,
+            gaps: if reserved.is_empty() {
+                gaps
+            } else {
+                text::Gaps(&reserved)
             },
+            preedit,
             collapsed: self.doc.folds().is_collapsed(line),
             prefix: std::cell::OnceCell::new(),
         };
@@ -189,7 +237,7 @@ impl Screen<'_> {
 
         self.color_line(
             &row,
-            (head, long, first_col),
+            (head, long, first_col, window.is_some()),
             lexical,
             (tokens, merged_tokens),
         );
@@ -215,8 +263,10 @@ impl Screen<'_> {
             brackets: bracket_colors,
         };
         let units = self.draw_content_units(frame, &row, style);
-        self.draw_inlays(frame, &row, inlay_hits);
-        self.draw_swatches(frame, &row);
+        if !gaps.is_empty() {
+            self.draw_inlays(frame, &row, inlay_hits);
+            self.draw_swatches(frame, &row, gaps);
+        }
         self.draw_line_ending(frame, &row);
         let worst = (self.doc.has_diagnostics())
             .then(|| self.draw_diagnostics(frame, (&row, tokens), lsp_hits))
@@ -264,13 +314,17 @@ impl Screen<'_> {
     fn color_line(
         &self,
         row: &Row<'_>,
-        (head, long, first_col): (&[char], bool, usize),
+        (head, long, first_col, windowed): (&[char], bool, usize, bool),
         lexical: &[Token],
         (tokens, merged_tokens): (&mut Vec<Token>, &mut Vec<Token>),
     ) {
         // 只为前 `MAX_LINE_CHARS` 个字符着色，其后按普通文本绘制。超长行不改变下一行的高亮状态，
         // 与高亮状态推算的规则相同（截断处可能位于字符串中间）；不换行时只需着色到编辑区右边缘。
-        let mut colored = head.len();
+        let mut colored = if windowed && self.doc.delimiter().is_none() {
+            MAX_LINE_CHARS
+        } else {
+            head.len()
+        };
         if long && row.breaks.rows() == 1 {
             let shown = ((self.text_rect.right() - self.origin_x) / self.cell)
                 .ceil()
@@ -694,9 +748,6 @@ impl Screen<'_> {
     /// 在内联提示的虚拟宽度内绘制本行的提示：浅底圆角小块，文字小一号、淡色，悬停时加深；记录
     /// 各提示每一部分文字的命中范围。同一位置的多条提示依次排开。
     fn draw_inlays(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut Vec<InlayHit>) {
-        if row.gaps.is_empty() {
-            return;
-        }
         let (app, p, clip) = (self.app, &*self.app.palette, self.text_rect);
         let font = Font::mono(app.fonts.code * INLAY_SCALE);
         let mut next: Option<(usize, f32)> = None;
@@ -758,10 +809,7 @@ impl Screen<'_> {
 
     /// 在颜色色块的虚拟宽度内绘制本行的色块：与其后的字面量相邻，居中于两列之内，带一圈细边，
     /// 浅色和透明的颜色在任何底色上都能分辨。
-    fn draw_swatches(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
-        if row.gaps.is_empty() {
-            return;
-        }
+    fn draw_swatches(&self, frame: &mut Frame<'_>, row: &Row<'_>, gaps: text::Gaps<'_>) {
         let (p, clip, cell) = (&*self.app.palette, self.text_rect, self.cell);
         let room = SWATCH_CELLS as f32 * cell;
         let side = (self.lh * SWATCH_SCALE).min(room - 4.0).round().max(4.0);
@@ -772,7 +820,7 @@ impl Screen<'_> {
             }
             let (part, x) = self.place(row, row.line_start + col);
             // 色块占用虚拟宽度的最后两列，与字面量之间保留清晰间距，垂直对齐字形视觉中线。
-            let end = x + row.gaps.at(col) as f32 * cell;
+            let end = x + gaps.at(col) as f32 * cell;
             let base = row.baseline + part as f32 * self.lh;
             let y = (base - self.app.fonts.code * 0.36 - side / 2.0).round();
             let rect = Rect::new((end - side - gap).round(), y, side, side);
@@ -1042,10 +1090,15 @@ impl Screen<'_> {
                 *ime_cursor = Some(target);
             } else {
                 *caret = CaretDraw::Static;
+                let (x, layout) = match &row.preedit {
+                    Some((cells, layout)) => (x + *cells as f32 * self.cell, Some(layout)),
+                    None => (x, None),
+                };
                 *ime_cursor = Some(draw_caret(
                     app,
                     frame,
                     x,
+                    layout,
                     row.y + shift,
                     row.baseline + shift,
                     text_rect,

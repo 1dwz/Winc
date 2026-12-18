@@ -174,20 +174,25 @@ impl App {
         let wrapping = doc.is_wrapping();
         if doc.wrap_width() != before || whole {
             place.restore(doc, wrapping);
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
         }
         if let Some((id, job)) = job {
-            let wraps = self.caches.wraps.clone();
-            self.spawn_blocking_then(UserEvent::Wrapped, move || {
-                let result = job.run();
-                wraps
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((id, result));
-            });
+            self.spawn_wrap_job(id, job);
         }
+    }
+
+    /// 在后台线程启动大文件断行任务，完成后推入 `caches.wraps` 并唤醒界面。
+    fn spawn_wrap_job(&mut self, id: DocumentId, job: winc_editor::WrapJob) {
+        let wraps = self.caches.wraps.clone();
+        self.spawn_blocking_then(UserEvent::Wrapped, move || {
+            let result = job.run();
+            wraps
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((id, result));
+        });
     }
 
     /// 展开第 `line` 行，此后显示整行；屏幕顶部的文字位置保持不变。
@@ -201,7 +206,7 @@ impl App {
         place.restore(doc, wrapping);
         self.caches.line_widths.1.remove(&line);
         self.caches.max_scroll_x = None;
-        self.caches.sticky_cache = None;
+        self.caches.sticky_cache.clear();
         self.motion.fold_motion = None;
         self.clamp_scroll();
         self.request_redraw();
@@ -218,21 +223,38 @@ impl App {
         );
         let active = self.editor.active().map(|d| d.id);
         let mut changed = false;
+        let mut redraw = false;
+        let mut next_jobs = Vec::new();
         for (id, result) in results {
             let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == id) else {
                 continue;
             };
             let place = TopRow::of(doc);
-            if doc.finish_wrap(result) {
-                place.restore(doc, true);
-                changed |= Some(id) == active;
+            match doc.finish_wrap(result) {
+                winc_editor::FinishWrap::Live => {
+                    place.restore(doc, true);
+                    changed |= Some(id) == active;
+                    redraw = true;
+                }
+                winc_editor::FinishWrap::Parked => {
+                    redraw = true;
+                }
+                winc_editor::FinishWrap::Ignored => {}
             }
+            if let Some(job) = doc.take_wrap_job() {
+                next_jobs.push((id, job));
+            }
+        }
+        for (id, job) in next_jobs {
+            self.spawn_wrap_job(id, job);
         }
         if changed {
             self.scroll.glide = None;
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
+        }
+        if redraw {
             self.request_redraw();
         }
     }
@@ -855,6 +877,8 @@ impl App {
         // Vim 的插入模式记录执行的输入，供次数与点重复重放。
         let input = self.vim_input(&command);
         let history = matches!(command, Command::Undo | Command::Redo);
+        // 全选保持当前的滚动位置，不滚到文末的光标。
+        let select_all = matches!(command, Command::SelectAll);
         // 可编辑的预览中删空独立的一段后收回其后的分隔空行（见 `App::live_collapsible_line`）：
         // 删除从按键、快捷键命令和 Vim 都会走到这里，不在预览中时立即返回。
         let collapse = matches!(
@@ -890,7 +914,9 @@ impl App {
             }
         }
 
-        self.ensure_caret_visible();
+        if !select_all {
+            self.ensure_caret_visible();
+        }
         self.reset_blink();
         self.request_redraw();
     }
