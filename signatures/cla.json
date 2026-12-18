@@ -1015,6 +1015,14 @@
       "created_at": "2026-12-18T12:37:31Z",
       "repoId": 1445237330,
       "pullRequestNo": 2117
+    },
+    {
+      "name": "chiroro-jr",
+      "id": 89645862,
+      "comment_id": 7840676264,
+      "created_at": "2026-12-18T12:42:13Z",
+      "repoId": 1445237330,
+      "pullRequestNo": 2119
     }
   ]
 }
