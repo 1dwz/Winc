@@ -28,15 +28,15 @@ pub use config::{
     VimMapping, WorktreeOpen, config_path, export_config, import_config, move_server_options,
     plugins_dir, project_config_path, server_settings_span, set_settings_sections, themes_dir,
 };
-pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
+pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolve_font_list};
 pub use json::Json;
 pub use project::{
     PROJECT_EXTENSION, PROJECT_EXTENSIONS, ProjectError, ProjectFolder, ProjectKind, idea_folders,
     is_project_file, parse_project, project_kind, read_project, write_project,
 };
 pub use run::{
-    RunConfig, affects_detected_configs, create_run_configs, detected_run_configs,
-    load_run_configs, parse_run_configs, python_tool, run_configs_path,
+    DebugConfig, LoadedConfigs, RunConfig, affects_detected_configs, create_run_configs,
+    detected_run_configs, load_run_configs, parse_run_configs, python_tool, run_configs_path,
 };
 pub use state::writer as state_writer;
 pub use state::{

@@ -6,10 +6,16 @@
 //! 被后一段的底色遮住；对比度不够时按 `terminal.minimumContrast` 调整文字的颜色，以颜色拼接图形的字
 //! 符（制表符、方块元素、Powerline 分隔符）除外。
 
+mod debug;
 mod grid;
 mod list;
 mod powerline;
 mod tabs;
+
+/// 返回底部状态栏使用的调试状态胶囊（不含异常原因后缀）。
+pub(in crate::view) fn debug_status_badge(app: &App) -> Option<(String, Color, Color, Color)> {
+    debug::status_badge(app, false)
+}
 
 use grid::*;
 
@@ -26,10 +32,10 @@ use crate::app::terminal::{
     BAND_X, BlockHit, Dock, FIND_OPTIONS_MIN, FindPart, HeaderHit, TabEnd, TermTab, ViewRow,
     format_duration, header_height, tab_inset,
 };
-use crate::theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, readable};
+use winc_theme::{BUTTON, BUTTON_GAP, BUTTON_SMALL, RADIUS_TAB, TOGGLE_W, readable};
 
 /// 标签栏上一个标签的高度（逻辑像素），与编辑区的标签相同。
-const TAB_H: f32 = crate::theme::TAB_HEIGHT;
+const TAB_H: f32 = winc_theme::TAB_HEIGHT;
 /// 标签左内边距（逻辑像素），与编辑区标签相同。
 pub(super) const TAB_PAD_X: f32 = 10.0;
 /// 状态点的直径（逻辑像素），与编辑区标签的未保存圆点相同。
@@ -223,6 +229,12 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
         frame.with_opacity(dock_fade(app, dock), |frame| {
             workspace::outline::draw_outline(app, frame);
+        });
+    }
+    if app.debug_tab_shown() {
+        let dock = app.aux_tab_dock(crate::app::AuxTab::Debug);
+        frame.with_opacity(dock_fade(app, dock), |frame| {
+            debug::draw(app, frame);
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
@@ -727,7 +739,7 @@ fn draw_sticky(
         None => {
             // 命令行还没取到时用块里记的命令，字体与取到后的一行相同，不在两者之间跳变。
             let text = format!("$ {}", block.text);
-            let font = Font::new(crate::theme::TERMINAL_FONT, app.fonts.terminal);
+            let font = Font::new(winc_theme::TERMINAL_FONT, app.fonts.terminal);
             frame.text(font, (grid.x, baseline), &text, p.text_muted, clip);
         }
     }

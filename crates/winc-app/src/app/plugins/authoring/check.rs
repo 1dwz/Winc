@@ -21,7 +21,7 @@ use super::super::sources::plugin_folders;
 use super::super::syntax::CatalogSyntax;
 use super::super::{interface, locales};
 use super::{EXIT_FAILED, EXIT_OK, EXIT_UNREADABLE};
-use crate::theme::ThemeEntry;
+use winc_theme::ThemeEntry;
 
 /// 一个问题。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,8 +215,7 @@ fn inspect(folder: &Path) -> Result<Report, String> {
             return Ok(report);
         }
     };
-    let builtin = |id: &str| crate::keymap::Action::from_id(id).is_some();
-    for problem in authoring::check_with(&text, winc_version::VERSION, &builtin) {
+    for problem in super::check_manifest(&text) {
         let at = (problem.start.line + 1, problem.start.column + 1);
         report.push(MANIFEST_FILE, Some(at), problem.error, problem.message);
     }
@@ -378,6 +377,7 @@ pub(super) fn referenced(plugin: &Plugin) -> Vec<&Path> {
         .iter()
         .filter_map(|spec| spec.grammar.as_ref()?.as_deref().ok());
     let mut files: Vec<&Path> = (plugin.themes.iter().map(PathBuf::as_path))
+        .chain(plugin.localizations.iter().map(|spec| spec.path.as_path()))
         .chain(grammars)
         .chain(plugin.grammar_fragments.iter().map(PathBuf::as_path))
         .chain(plugin.snippets.iter().map(|spec| spec.path.as_path()))

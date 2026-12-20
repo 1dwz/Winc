@@ -162,6 +162,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
     ("lsp", LSP),
+    ("debug", &[bool_field!("enabled", debug_enabled)]),
     ("plugins", super::plugins::PLUGINS),
 ];
 
@@ -224,7 +225,7 @@ pub(super) const TOP_LEVEL: &[Field] = &[
                 problems.push(t!("config-language-invalid", name = name));
             }
         },
-        write: |config| Some(Json::String(config.language?.key().to_owned())),
+        write: |config| Some(Json::String(config.language.as_ref()?.key().to_owned())),
     },
 ];
 
@@ -691,6 +692,7 @@ const TERMINAL: &[Field] = &[
         write: |config| config.terminal_line_height.map(number),
     },
     weight_field!(terminal_font_weight),
+    string_field!("fontFeatures", terminal_font_features),
     Field {
         key: "theme",
         hint: Hint::String,

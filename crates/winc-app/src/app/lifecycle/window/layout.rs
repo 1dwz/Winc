@@ -20,6 +20,7 @@ impl App {
         // 都属于原来的文档，回车会在新标签里跳到错误的位置，所以关掉。`close_picker` 会再次
         // 调用本函数，那时面板已经关了。
         if self.overlays.picker.open
+            && self.overlays.picker.tab_windows.is_none()
             && self.editor.active().map(|d| d.id) != self.overlays.picker.doc
         {
             self.close_picker();
@@ -185,7 +186,7 @@ impl App {
         let share = self.motion.module_fx.preview.share(present);
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let full = crate::layout::PREVIEW_GROUP_W;
+        let full = winc_layout::PREVIEW_GROUP_W;
         if share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }

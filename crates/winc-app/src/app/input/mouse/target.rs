@@ -11,7 +11,7 @@ impl App {
     /// 不会与应用状态的借用冲突。
     #[cfg(windows)]
     pub(crate) fn sync_window_input(&self) {
-        if let Some(input) = &self.touch.window_input {
+        if let Some(input) = &self.input.touch.window_input {
             input.update(self.window_hit_test());
         }
     }
@@ -22,7 +22,7 @@ impl App {
     /// 独立设置窗口只交给系统处理边框，标题栏的搜索框、按钮和拖动仍由设置页处理。
     #[cfg(windows)]
     pub(in crate::app) fn window_hit_test(&self) -> crate::windows::WindowHitTest {
-        if self.touch_intercepted() || self.touch.active() {
+        if self.touch_intercepted() || self.input.touch.active() {
             return Default::default();
         }
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
@@ -34,6 +34,10 @@ impl App {
                 ..Default::default()
             };
         }
+        let new_file_area = (self.config.new_file_on_double_click == Some(true))
+            .then_some(self.layout.tabs)
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
             resize_border,
@@ -43,6 +47,7 @@ impl App {
                 .into_iter()
                 .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
+            new_file_area,
         }
     }
 
@@ -53,10 +58,10 @@ impl App {
 
     /// 是否在双击顶栏空白处横坐标 `x`（逻辑像素）的位置时切换窗口的最大化。
     ///
-    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](crate::layout::in_control_column)；
+    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](winc_layout::in_control_column)；
     /// 相邻控件的间距不超过 `TAB_GAP`，按该宽度把间隙并入两侧的列。
     pub(in crate::app) fn title_bar_double_click_zooms(&self, x: f32) -> bool {
-        !crate::layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
+        !winc_layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
     }
 
     /// 返回 Git 面板及其上沿的间距中 (`x`, `y`) 处的目标：上沿、标题行的按钮和标签、日志的滚动条
@@ -168,7 +173,7 @@ impl App {
     }
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
-    fn touch_intercepted(&self) -> bool {
+    pub(in crate::app) fn touch_intercepted(&self) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.has_dialog()
@@ -371,7 +376,7 @@ impl App {
             },
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
             Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
-            Target::Editor | Target::Gutter | Target::CombinedBody
+            Target::Editor | Target::Gutter | Target::CombinedBody | Target::Breakpoint(_)
                 if let Some(index) = self
                     .hits
                     .lsp_diagnostics
@@ -382,6 +387,7 @@ impl App {
             }
             Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
+            Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
@@ -399,6 +405,7 @@ impl App {
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
+            | Target::TreeFilter
             | Target::TitleBar
             | Target::LogText
             | Target::Editor
@@ -580,6 +587,7 @@ impl App {
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
+                    | Scrollbar::Debug(_)
             )
         };
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
@@ -635,7 +643,7 @@ impl App {
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
         if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
             use winc_editor::PreviewMode::*;
-            let segments = crate::layout::preview_segments(l.preview);
+            let segments = winc_layout::preview_segments(l.preview);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
@@ -752,6 +760,9 @@ impl App {
                 None => Target::Terminal,
             };
         }
+        if l.tree_filter.contains(x, y) {
+            return Target::TreeFilter;
+        }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             return Target::Tree(self.tree_row_at(y));
         }
@@ -805,6 +816,9 @@ impl App {
             && let Some(line) = hit(&self.hits.http_runs, x, y)
         {
             return Target::HttpRun(line);
+        }
+        if let Some(line) = self.breakpoint_slot_at(x, y) {
+            return Target::Breakpoint(line);
         }
         if self.editor.active.is_some()
             && self.active_shows_text()
@@ -952,6 +966,15 @@ impl App {
                 let content = self.outline_max_scroll() + list.h;
                 let thumb = scrollbar_thumb(list, self.panels.outline.scroll, content)?;
                 return Some((Scrollbar::Outline, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 调试面板的三个列表。
+        if let Some(pane) = self.debug_pane_at(x, y) {
+            let list = self.debug_parts().list(pane);
+            if x >= list.right() - SCROLLBAR_HIT {
+                let (scroll, content) = (self.debug_scroll(pane), self.debug_content(pane));
+                let thumb = scrollbar_thumb(list, scroll, content)?;
+                return Some((Scrollbar::Debug(pane), grab(y, thumb.y, thumb.h)));
             }
         }
         // 提交视图中提交历史一组的各行。
@@ -1173,6 +1196,7 @@ impl App {
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
                 | Target::Prompt
+                | Target::TreeFilter
                 | Target::Search
         )
     }
@@ -1219,9 +1243,11 @@ pub(super) enum Target {
     LatexSource,
     /// 跳转条，或正在输入名称的行。
     Prompt,
+    /// 文件树上方的按名称筛选框。
+    TreeFilter,
     Search,
     Splitter,
-    TreeTool(crate::layout::TreeTool),
+    TreeTool(winc_layout::TreeTool),
     ProjectName,
     SidebarButton,
     NewTab,
@@ -1299,6 +1325,8 @@ pub(super) enum Target {
     HttpRun(usize),
     /// 行号栏（包含折叠箭头）。
     Gutter,
+    /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
+    Breakpoint(usize),
     /// 日志详情中的文字。
     LogText,
     Editor,

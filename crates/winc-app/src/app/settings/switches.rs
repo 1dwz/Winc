@@ -42,6 +42,7 @@ impl App {
             Setting::ColorDecorators => self.config.color_decorators != Some(false),
             Setting::InlineDiagnostics => self.config.inline_diagnostics == Some(true),
             Setting::HoverAbove => self.config.hover_above == Some(true),
+            Setting::PreviewImagesOnHover => self.config.preview_images_on_hover == Some(true),
             Setting::BracketColorization => self.bracket_pair_colorization(),
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
@@ -69,6 +70,7 @@ impl App {
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides != Some(false),
             Setting::ExpandLongNames => !self.long_names_in_tooltip(),
             Setting::AutoReveal => self.auto_reveal(),
+            Setting::ConfirmDragAndDrop => self.config.confirm_drag_and_drop != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownFitTables => self.config.markdown_fit_tables == Some(true),
@@ -89,6 +91,8 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
+            Setting::ProxyGit => self.config.network_proxy_git != Some(false),
+            Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
             Setting::GitRememberCredentials => self.config.git_remember_credentials != Some(false),
             Setting::GitTrustAllRepositories => {
@@ -110,6 +114,7 @@ impl App {
             Setting::RemoteModule => self.remote_enabled(),
             Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
+            Setting::DebugModule => self.debug_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginValue(..) => {
@@ -210,6 +215,7 @@ impl App {
             Setting::ColorDecorators => self.config.color_decorators = Some(on),
             Setting::InlineDiagnostics => self.config.inline_diagnostics = Some(on),
             Setting::HoverAbove => self.config.hover_above = Some(on),
+            Setting::PreviewImagesOnHover => self.config.preview_images_on_hover = Some(on),
             Setting::BracketColorization => self.config.bracket_pair_colorization = Some(on),
             Setting::HighlightActiveBracketPair => {
                 self.config.highlight_active_bracket_pair = Some(on)
@@ -238,6 +244,7 @@ impl App {
             Setting::TreeStickyScroll => self.config.tree_sticky_scroll = Some(on),
             Setting::TreeIndentGuides => self.config.tree_show_indent_guides = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
+            Setting::ConfirmDragAndDrop => self.config.confirm_drag_and_drop = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownFitTables => self.config.markdown_fit_tables = Some(on),
@@ -265,6 +272,14 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
+            Setting::ProxyGit => {
+                self.config.network_proxy_git = Some(on);
+                winc_editor::proxy::configure(&self.config);
+            }
+            Setting::ProxyAi => {
+                self.config.network_proxy_ai = Some(on);
+                winc_editor::proxy::configure(&self.config);
+            }
             Setting::GitConfirmPush => self.config.git_confirm_push = Some(on),
             Setting::GitRememberCredentials => {
                 self.config.git_remember_credentials = Some(on);
@@ -283,10 +298,23 @@ impl App {
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
-            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
+            Setting::TerminalModule => {
+                self.config.terminal_enabled = Some(on);
+                // 调试在终端中运行程序，终端关闭时一并关闭。
+                if !on && self.config.debug_enabled.is_some() {
+                    self.config.debug_enabled = Some(false);
+                }
+            }
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
+            Setting::DebugModule => {
+                self.config.debug_enabled = Some(on);
+                if on && !self.terminal_enabled() {
+                    self.config.terminal_enabled = Some(true);
+                    self.reload_run_configs();
+                }
+            }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
                 return self.set_plugin(index, on);
@@ -432,6 +460,9 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
+        }
+        if matches!(setting, Setting::TerminalModule | Setting::DebugModule) {
+            self.debug_module_changed();
         }
         if matches!(
             setting,

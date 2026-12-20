@@ -280,6 +280,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
         "commands" | "dialogs" => "id",
         "languages" if object.contains_key("id") => "id",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
+        "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",
         "snippets" => "path",
         "requires" => "program",
@@ -512,6 +513,8 @@ pub(crate) enum Reason {
     NotBuiltInLanguage(String),
     /// 执行目标的写法无效。
     BadTarget(String),
+    /// 快捷键的步骤只能使用编辑器命令或片段。
+    StepTarget(String),
     /// 目标既不是内置命令，也不是本插件的命令。
     UnknownCommand(String),
     /// `install` 不是本插件的命令。
@@ -1132,6 +1135,13 @@ impl Reason {
             }
             Self::BadTarget(value) => {
                 t!("config-plugin-bad-target", key = key, value = quoted(value))
+            }
+            Self::StepTarget(value) => {
+                t!(
+                    "config-plugin-step-target",
+                    key = key,
+                    value = quoted(value)
+                )
             }
             Self::UnknownCommand(value) => {
                 t!(
