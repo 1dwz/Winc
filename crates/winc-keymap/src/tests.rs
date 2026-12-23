@@ -297,3 +297,27 @@ fn narrower_scope_coexists_with_global_while_same_scope_yields() {
         vec![When::Editor]
     );
 }
+
+#[test]
+fn ctrl_i_runs_inline_ai_in_every_preset_and_never_completion() {
+    for preset in Preset::ALL {
+        for os in [Os::Mac, Os::Windows, Os::Linux] {
+            let table = Custom::default().apply(preset, os);
+            let spec = if os == Os::Mac { "cmd+i" } else { "ctrl+i" };
+            let (first, second) = parse_spec(spec).unwrap();
+            match lookup(&table, first, second, Context::Editor) {
+                Lookup::Run(actions) => {
+                    assert!(
+                        actions.contains(&Action::InlineAi),
+                        "{preset:?} {os:?}: {actions:?}"
+                    );
+                    assert!(
+                        !actions.contains(&Action::LspComplete),
+                        "ctrl+i 不应再触发补全：{preset:?} {os:?}"
+                    );
+                }
+                other => panic!("{preset:?} {os:?}: {other:?}"),
+            }
+        }
+    }
+}
