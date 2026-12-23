@@ -370,8 +370,8 @@ fn download(listed: &Listed, on_progress: Option<&Progress>) -> Result<Vec<u8>, 
     Ok(content)
 }
 
-/// 返回系统 `system` 的服务进程在更新通道中的地址：通道（`channels` 中的第一个，写法见
-/// `updates::feeds`）下的 `winc-server-<版本>-<系统>`。没有通道时返回 `None`。
+/// 返回系统 `system` 的服务进程在更新通道中的地址：通道（`channels` 中的第一个，写作
+/// `通道名=地址`，各通道以空白分隔）下的 `winc-server-<版本>-<系统>`。没有通道时返回 `None`。
 fn server_url(channels: &str, system: &str) -> Option<String> {
     let (_, base) = channels.split_whitespace().next()?.split_once('=')?;
     let base = base.trim_end_matches('/');

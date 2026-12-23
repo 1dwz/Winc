@@ -128,7 +128,6 @@ impl Setting {
             S::MarkdownImageName => "markdown.imageName",
             S::LatexPath => "latex.path",
             S::LatexFocus => "latex.focusMode",
-            S::CheckUpdates => "update.autoCheck",
             S::Proxy => "network.proxy",
             S::ProxyGit => "network.proxyGit",
             S::ProxyAi => "network.proxyAi",
@@ -215,7 +214,7 @@ impl Setting {
             S::AiHeader(_) | S::AddAiHeader => return None,
             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
             S::VimKey(_) => return None,
-            S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
+            S::AddFixLanguage | S::Version | S::ReleaseNotes => return None,
             S::Website | S::Repository | S::Community | S::Discord | S::Sponsor | S::License => {
                 return None;
             }
@@ -382,7 +381,6 @@ impl Setting {
             Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
             Setting::MarkdownImageFolder => t!("settings-markdown-image-folder"),
             Setting::MarkdownImageName => t!("settings-markdown-image-name"),
-            Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
             Setting::Repository => "GitHub",
@@ -390,7 +388,6 @@ impl Setting {
             Setting::Discord => "Discord",
             Setting::Sponsor => t!("settings-sponsor"),
             Setting::License => t!("settings-license"),
-            Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
             Setting::TrimTrailingWhitespace => t!("settings-trim-trailing-whitespace"),
             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),

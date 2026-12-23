@@ -185,11 +185,8 @@ impl Winc {
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
         self.quitting = None;
-        // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
-        // 之后的退出不再重新启动，也不再启动新版本。
+        // 为重新启动而发起的退出（`relaunch::request`）被取消后，之后的退出不再重新启动。
         crate::relaunch::cancel();
-        #[cfg(not(target_os = "macos"))]
-        crate::updates::cancel_restart();
         for slot in &mut self.windows {
             slot.app.closing.quit_requested = false;
             slot.app.closing.approved.clear();

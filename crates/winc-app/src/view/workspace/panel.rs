@@ -974,10 +974,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 with_key(&app.remote_tip(), Some(Action::RemoteConnect)),
             ))
         }
-        Hover::Status(item @ crate::app::StatusItem::Update) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, crate::view::status::update_tooltip(app)?))
-        }
         Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             Some((rect, t!("settings-keys-edit").to_owned()))

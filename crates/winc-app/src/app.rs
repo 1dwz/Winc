@@ -90,7 +90,6 @@ pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
 pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
-pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
 pub use settings::{DialogCache, SettingsState};
@@ -228,15 +227,6 @@ pub enum UserEvent {
     PickFailed(Pick, Option<String>),
     /// 后台已取回更新日志（整理好的 Markdown）；请求失败或内容格式不符时为 `None`。
     ReleaseNotes(Option<String>),
-    /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateFound(Option<String>),
-    /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateTick,
-    /// 应用内更新的状态发生变化。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateState(crate::winc::UpdateState),
     /// X11、Wayland 上系统的深浅色外观变了（见 `crate::color_scheme`），或 Windows 上系统设置
     /// 变化后读到了当前的外观。门户通知全部窗口，Windows 只通知收到消息的窗口。
     #[cfg_attr(

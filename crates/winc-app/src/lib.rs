@@ -39,8 +39,6 @@ mod shell_integration;
 mod system;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
-#[cfg(not(target_os = "macos"))]
-mod updates;
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
@@ -535,14 +533,8 @@ pub fn run() {
     if failed {
         exit_after_cleanup(1);
     }
-    // 更新程序启动新版本时不再重复启动。
-    #[cfg(not(target_os = "macos"))]
-    let relaunched = updates::after_exit();
-    #[cfg(target_os = "macos")]
-    let relaunched = false;
-    if !relaunched {
-        relaunch::after_exit();
-    }
+    // 要求过再次启动时，等本进程结束后启动新版本。
+    relaunch::after_exit();
     #[cfg(windows)]
     if winc_preview::pdf::windows_pdf_used() {
         exit_after_cleanup(0);

@@ -200,7 +200,6 @@ impl Setting {
             | Setting::LatexFocus
             | Setting::MarkdownTypewriter
             | Setting::MarkdownSelectionToolbar
-            | Setting::CheckUpdates
             | Setting::AiVerifyCertificate
             | Setting::TrimTrailingWhitespace
             | Setting::InsertFinalNewline
@@ -349,8 +348,7 @@ impl Setting {
             | Setting::Discord
             | Setting::Sponsor
             | Setting::License => SettingControl::Link,
-            Setting::Updates
-            | Setting::KeyMatches
+            Setting::KeyMatches
             | Setting::InstallPlugin
             | Setting::PluginCategory
             | Setting::CommunityLoad
@@ -673,17 +671,12 @@ pub fn description_room(row: Rect, control: Rect) -> f32 {
 
 /// 把 `setting` 的说明 `text` 按宽度 `room` 折成多行，最多 [`SETTINGS_DESC_LINES`] 行。
 /// 放不下时最后一行是剩下的全部文字，由绘制时在末尾截短。
-///
-/// 「软件更新」一行下方是单行的更新状态，不折行。
 pub fn description_lines<'a>(
-    setting: Setting,
+    _setting: Setting,
     text: &'a str,
     room: f32,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> Vec<&'a str> {
-    if setting == Setting::Updates {
-        return vec![text];
-    }
     let mut lines = crate::wrap_text(text, room, measure);
     if lines.len() > SETTINGS_DESC_LINES {
         // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。

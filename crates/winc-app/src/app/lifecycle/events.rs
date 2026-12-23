@@ -920,9 +920,6 @@ impl App {
             }
             UserEvent::Opened(_)
             | UserEvent::NewWindow
-            | UserEvent::UpdateFound(_)
-            | UserEvent::UpdateTick
-            | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
             | UserEvent::WindowControlsChanged(_)
             | UserEvent::ThemesLoaded(..)

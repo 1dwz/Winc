@@ -277,8 +277,6 @@ pub enum Setting {
     LatexPath,
     /// 编辑 LaTeX 时淡化光标所在段落以外的文字（`latex.focusMode`）。
     LatexFocus,
-    /// 定时检查更新。
-    CheckUpdates,
     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
     Proxy,
     /// 用户自己的 `git` 命令是否使用代理（`network.proxyGit`）。
@@ -287,8 +285,6 @@ pub enum Setting {
     ProxyAi,
     /// 「关于」页的版本号，只读。
     Version,
-    /// 「关于」页的更新状态和「检查更新」按钮。
-    Updates,
     /// 「关于」页的「更新日志」：在阅读标签中打开，列出各版的更改。
     ReleaseNotes,
     /// 「关于」页的官网链接。

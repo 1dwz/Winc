@@ -314,33 +314,10 @@ impl App {
         app
     }
 
-    /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`
-    /// 和应用内更新（菜单中的「检查更新」、定时检查）。
+    /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`。
     ///
     /// 需要询问或等待插件停止时，退出请求交给事件循环统一处理。
     pub(super) fn install_system_hooks(&mut self) {
-        // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
-        // 结果同样交给应用层。
-        #[cfg(not(target_os = "macos"))]
-        if let Some(proxy) = self
-            .link
-            .proxy
-            .as_ref()
-            .map(crate::winc::WindowProxy::active)
-        {
-            let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy);
-            crate::updates::start(
-                move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
-                },
-                move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
-                },
-                move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
-                },
-            );
-        }
         // 系统中的最近目录（程序坞菜单、任务栏跳转列表）独立保存：启动时按当前的最近列表核对
         // 一次，之后随列表变化重写。
         self.sync_system_recents();
@@ -393,22 +370,6 @@ impl App {
             crate::macos::on_reopen(move || {
                 let _ = reopen.send_event(UserEvent::Reopen);
             });
-
-            // 应用内更新：后台检查的结果和定时检查都交给应用层（`Winc`），各窗口一起提示。
-            let found = proxy.clone();
-            let state = proxy.clone();
-            let tick = proxy.clone();
-            crate::macos::start_updates(
-                move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
-                },
-                move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
-                },
-                move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
-                },
-            );
 
             let ask = Arc::clone(&self.ask_on_quit);
             crate::macos::intercept_quit(move || {

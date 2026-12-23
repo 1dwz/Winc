@@ -657,10 +657,6 @@ impl SettingsPage {
             SettingsPage::About => vec![
                 plain(vec![S::Version]),
                 group(
-                    t!("settings-group-updates"),
-                    vec![S::CheckUpdates, S::Updates],
-                ),
-                group(
                     t!("settings-group-links"),
                     vec![
                         S::ReleaseNotes,
@@ -706,7 +702,6 @@ impl Setting {
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
             S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
-            S::CheckUpdates => SettingsPage::About,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }
@@ -912,9 +907,7 @@ impl Setting {
             | S::HostServerDir
             | S::HostEnv(_)
             | S::AddHostEnv => SettingsPage::Remote,
-            S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
-                SettingsPage::About
-            }
+            S::Version | S::ReleaseNotes | S::Website | S::Repository => SettingsPage::About,
             S::Community | S::Discord | S::Sponsor | S::License => SettingsPage::About,
             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }

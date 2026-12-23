@@ -205,39 +205,6 @@ impl PartialEq for Handoff {
 
 impl Eq for Handoff {}
 
-/// 应用内更新的状态，设置的「关于」页显示。
-///
-/// macOS 上由 Sparkle 更新（`macos/updates.rs`），其他平台以 AppImage 运行或由安装包安装时由
-/// 应用自己更新（`updates.rs`），其他安装方式同样检查、只提醒；没有配置更新通道时总是
-/// [`UpdateState::Off`]。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum UpdateState {
-    /// 当前版本不检查更新：没有配置更新通道、应用包中没有 Sparkle（例如 `cargo run`），或者
-    /// 平台不支持。
-    #[default]
-    Off,
-    /// 可以检查，这次运行还没有检查过。
-    Idle,
-    /// 正在检查。
-    Checking,
-    /// 上次检查时已是最新版本。
-    Latest,
-    /// 上次检查找到了新版本（版本号）。
-    Found(String),
-    /// 上次检查失败（各通道都连不上、appcast 签名不对……），带着知道的原因。
-    Failed(Option<crate::web::Failure>),
-    /// 正在下载找到的新版本（版本号，已下载的百分比 0 到 100）；macOS 上这一段交给 Sparkle，由它
-    /// 显示进度。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    Downloading(String, u8),
-    /// 新版本（版本号）已经装好（Windows 上为已下载，退出时安装），重新启动后生效。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    Ready(String),
-    /// 下载或安装失败（原因）；状态栏上仍提示有新版本，点击后重新下载。
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    InstallFailed(String),
-}
-
 /// 文件树里复制的远端文件（[`Shared::remote_copy`]）。
 ///
 /// 复制时系统剪贴板里写入 `text`；粘贴时剪贴板里仍是这段文字才取 `paths`，被其他程序或别的
@@ -330,10 +297,6 @@ pub struct Shared {
     /// `AppKit` 的 `⌘Q` 回调读取该值，决定直接退出还是回到事件
     /// 循环询问。
     pub ask_on_quit: Arc<AtomicBool>,
-    /// 后台检查更新找到的新版本号；各窗口的状态栏都提示该版本号，点击提示后打开更新窗口。
-    pub update: RefCell<Option<String>>,
-    /// 应用内更新的状态。
-    pub update_state: RefCell<UpdateState>,
     /// 最近生成的窗口背景图层：各窗口共用同一张，没有窗口使用时释放。
     pub wallpaper: RefCell<std::rc::Weak<crate::app::WallpaperLayer>>,
     /// 各窗口的系统窗口；窗口增减时刷新。查询光标下是哪个窗口时用。
@@ -1379,35 +1342,6 @@ impl ApplicationHandler<Envelope> for Winc {
                     app.raise();
                 }
             }
-            UserEvent::UpdateFound(version) => {
-                *self.shared.update.borrow_mut() = version;
-                for slot in &mut self.windows {
-                    slot.app.request_redraw();
-                }
-            }
-            UserEvent::UpdateState(state) => {
-                let failed = match &state {
-                    UpdateState::InstallFailed(error) => Some(error.clone()),
-                    _ => None,
-                };
-                let already_failed = matches!(
-                    *self.shared.update_state.borrow(),
-                    UpdateState::InstallFailed(_)
-                );
-                *self.shared.update_state.borrow_mut() = state;
-                if let Some(error) = failed
-                    && !already_failed
-                    && let Some(app) = self.active_editor_key().and_then(|key| self.by_key(key))
-                {
-                    app.notify(
-                        crate::app::NoticeKind::Error,
-                        winc_i18n::t!("settings-updates-install-failed", error = error.as_str()),
-                    );
-                }
-                for slot in &mut self.windows {
-                    slot.app.request_redraw();
-                }
-            }
             // Windows 的每个窗口都会收到系统广播，门户则只发一次。
             UserEvent::SystemThemeChanged(theme) if cfg!(windows) => {
                 if let Some(app) = self.recipient(envelope.to) {
@@ -1450,26 +1384,6 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::RemoteShells => {
                 for slot in &mut self.windows {
                     slot.app.user_event(event_loop, UserEvent::RemoteShells);
-                }
-            }
-            // 设置是各窗口同步的，看哪个窗口都一样。
-            UserEvent::UpdateTick => {
-                let on = self
-                    .windows
-                    .first()
-                    .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
-                #[cfg(target_os = "macos")]
-                if on {
-                    crate::macos::check_for_updates(false);
-                }
-                #[cfg(not(target_os = "macos"))]
-                if on
-                    && !matches!(
-                        *self.shared.update_state.borrow(),
-                        UpdateState::InstallFailed(_)
-                    )
-                {
-                    crate::updates::check();
                 }
             }
             UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),

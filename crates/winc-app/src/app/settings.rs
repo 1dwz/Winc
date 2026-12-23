@@ -758,8 +758,7 @@ impl App {
                 let area = self.settings_value_area(&layout, setting)?;
                 area.contains(x, y).then_some(part)
             }
-            // 不支持应用内更新时不显示「检查更新」按钮，社区列表加载中禁用刷新按钮。
-            SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
+            // 社区列表加载中禁用刷新按钮。
             SettingsPart::Action(Setting::CommunityRefresh) if self.community_loading() => None,
             SettingsPart::Switch(Setting::Plugin(index) | Setting::PluginHeader(index))
                 if !self.plugin_has_switch(index) =>

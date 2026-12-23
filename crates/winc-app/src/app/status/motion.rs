@@ -52,8 +52,6 @@ pub enum StatusKey {
     Language,
     /// 语言服务器及当前文档的诊断。
     Lsp,
-    /// 新版本提示。
-    Update,
 }
 
 /// 一项在本帧应显示的内容；`K` 是项的标识，状态栏用 [`StatusKey`]。

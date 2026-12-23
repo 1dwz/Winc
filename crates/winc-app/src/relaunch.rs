@@ -73,11 +73,10 @@ fn spawn_waiter() -> std::io::Result<()> {
 #[cfg(windows)]
 fn spawn_waiter() -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    // 以 `-Command` 传入，不受执行策略限制，并移除 `PSModulePath`（同更新程序，见
-    // `updates::installer`）。
+    // 以 `-Command` 传入，不受执行策略限制，并移除 `PSModulePath`。
     let script = "Wait-Process -Id $env:WINC_RESTART_PARENT -ErrorAction SilentlyContinue; \
                   Start-Process -FilePath $env:WINC_RESTART_PROGRAM";
-    Command::new(crate::updates::system_powershell())
+    Command::new(system_powershell())
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("WINC_RESTART_PARENT", std::process::id().to_string())
         .env("WINC_RESTART_PROGRAM", program()?)
@@ -89,4 +88,20 @@ fn spawn_waiter() -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(drop)
+}
+
+/// 返回系统内置 `powershell.exe` 的绝对路径，避免按当前工作目录或篡改的 `PATH` 解析。
+#[cfg(windows)]
+fn system_powershell() -> PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let candidate = PathBuf::from(root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from("powershell.exe")
 }
