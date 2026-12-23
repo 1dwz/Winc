@@ -1,0 +1,97 @@
+# Cloud build for the custom `ahk-support` branch: compiles Winc on GitHub's Windows runner and
+# uploads the executables as an artifact, so the fork never has to be built on a local machine.
+#
+# Trigger it by hand with `gh workflow run ahk-build.yml -R <owner>/Winc --ref ahk-support`.
+# There is deliberately no `push` trigger: a push and a dispatch of the same commit would run
+# twice and spend the minutes twice.
+#
+# The toolchain comes from rust-toolchain.toml (installed by rustup), and the dependency cache
+# from Swatinem/rust-cache (restored on every run, saved on success).
+
+name: AHK build
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Cargo profile to build"
+        type: choice
+        options: [release, debug]
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ahk-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the version and components named in rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+  build:
+    name: Build (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      # On Windows, Git converts line endings to CRLF by default, which changes the language
+      # bundles, shell scripts, and test samples; the tests compare LF.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      # Installs the version and components named in rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Build
+        shell: bash
+        run: |
+          if [[ "${{ inputs.profile }}" == "debug" ]]; then
+            cargo build --locked -p winc -p winc-pty
+            echo "PROFILE_DIR=debug" >> "$GITHUB_ENV"
+          else
+            cargo build --release --locked -p winc -p winc-pty
+            echo "PROFILE_DIR=release" >> "$GITHUB_ENV"
+          fi
+
+      # Keeps the generated language metadata in sync with languages/*.syntax, and checks that
+      # the AutoHotkey sample still matches its highlighting snapshot.
+      - name: Check language metadata and highlighting
+        run: cargo test --locked -p winc-syntax -p xtask
+
+      - name: Stage executables
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/$env:PROFILE_DIR/winc.exe" dist/winc.exe
+          Copy-Item "target/$env:PROFILE_DIR/winc-pty.exe" dist/winc-pty.exe
+          Get-FileHash dist/winc.exe, dist/winc-pty.exe | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winc-windows-x64-${{ inputs.profile }}
+          path: dist/
+          retention-days: 3
+          overwrite: true
