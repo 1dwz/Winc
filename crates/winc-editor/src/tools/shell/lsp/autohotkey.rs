@@ -26,6 +26,10 @@ const PACKAGE: &str = "vscode-autohotkey2-lsp";
 const SCRIPT: &str = "server/dist/server.js";
 /// VS Code 扩展目录中扩展包目录名的前缀。
 const EXTENSION_PREFIX: &str = "thqby.vscode-autohotkey2-lsp-";
+/// 运行服务器时给 `node` 的参数。V8 年轻代默认几 MB，`node` 本体 RSS 52 MB，服务器加载
+/// 内置声明后到 82 MB；把年轻代限到 1 MB 降到 69 MB。补全（563 项）与诊断结果不变，
+/// 请求延迟实测 0–3 ms 无差别。
+const NODE_FLAGS: &[&str] = &["--max-semi-space-size=1"];
 
 /// 返回在 Winc 配置目录中安装服务器时应放到的目录；目录不一定已经存在。
 pub(super) fn install_dir() -> Option<PathBuf> {
@@ -71,7 +75,8 @@ fn script_in(install: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     None
 }
 
-/// 解析 AutoHotkey v2 语言服务器的命令：程序为 `PATH` 中的 `node`，参数为服务器脚本与 `--stdio`。
+/// 解析 AutoHotkey v2 语言服务器的命令：程序为 `PATH` 中的 `node`，参数为 [`NODE_FLAGS`]、
+/// 服务器脚本与 `--stdio`。
 pub(super) fn resolve(shell: &Shell, server: &Arc<Server>) -> std::io::Result<Resolved> {
     let Some(script) = script() else {
         let dir = install_dir().map_or_else(String::new, |dir| dir.display().to_string());
@@ -88,7 +93,11 @@ pub(super) fn resolve(shell: &Shell, server: &Arc<Server>) -> std::io::Result<Re
     };
     Ok(Resolved {
         program: node,
-        args: vec![script.display().to_string(), "--stdio".to_owned()],
+        args: NODE_FLAGS
+            .iter()
+            .map(|flag| (*flag).to_owned())
+            .chain([script.display().to_string(), "--stdio".to_owned()])
+            .collect(),
         server: Some(Arc::clone(server)),
     })
 }
@@ -146,8 +155,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// `lsp_command` 把 AutoHotkey v2 解析为：`PATH` 中的 `node` 运行安装目录下的服务器脚本，
-    /// 参数以 `--stdio` 结尾。本机没有安装服务器时跳过。
+    /// `lsp_command` 把 AutoHotkey v2 解析为：`PATH` 中的 `node` 带 [`NODE_FLAGS`] 运行安装目录下的
+    /// 服务器脚本，参数以 `--stdio` 结尾。本机没有安装服务器时跳过。
     #[test]
     fn lsp_command_runs_the_installed_script_with_node() {
         let Some(script) = script() else {
@@ -169,7 +178,14 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(args, [script.display().to_string(), "--stdio".to_owned()]);
+        assert_eq!(
+            args,
+            [
+                NODE_FLAGS[0].to_owned(),
+                script.display().to_string(),
+                "--stdio".to_owned(),
+            ]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
