@@ -64,6 +64,7 @@ tcl
 powershell
 vim
 batch
+autohotkey
 dockerfile
 makefile
 justfile

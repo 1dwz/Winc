@@ -80,6 +80,7 @@ pub(super) static LANGUAGES: &[&Language] = &[
     &POWERSHELL,
     &VIM,
     &BATCH,
+    &AUTOHOTKEY,
     &DOCKERFILE,
     &MAKEFILE,
     &JUSTFILE,

@@ -1,0 +1,10 @@
+# AutoHotkey v2（着色规则来自 limn 的 ahk 语法，同时覆盖 .ahk 的 v1 脚本）
+language autohotkey
+name AutoHotkey
+extensions ahk ah2 ahk2
+comment line ";"
+comment block "/*" "*/"
+ignore-case
+indent-after "{("
+
+limn ahk
