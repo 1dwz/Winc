@@ -67,6 +67,12 @@ impl ServerLists {
         self.other.append(&mut self.official);
         plugin::Servers::new(self.other)
     }
+
+    /// 加入不由插件提供的内置服务器（见 [`plugin::builtin_servers`]，目前只有 AutoHotkey v2 的
+    /// Node.js 脚本服务器）。它们与官方插件的条目一样参与自动选择。
+    pub(super) fn add_builtin(&mut self) {
+        self.official.extend(plugin::builtin_servers());
+    }
 }
 
 /// 一个插件的语言服务器声明加入的列表。

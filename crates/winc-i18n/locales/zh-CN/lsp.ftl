@@ -79,6 +79,8 @@ lsp-rename-unavailable = 语言服务器无法重命名此位置的符号
 lsp-edit-failed = 无法应用语言服务器返回的修改
 
 lsp-missing-local = 在本机登录环境的 PATH 中未找到 { $servers }
+lsp-autohotkey-missing = 未找到 AutoHotkey v2 语言服务器。请把它安装到 { $dir }（见 { $url }），或在 lsp.commands 中为 autohotkey 写出服务器命令。
+lsp-autohotkey-node = AutoHotkey v2 语言服务器由 Node.js 运行：未在 PATH 中找到 node（见 { $url }）。
 lsp-missing-wsl = 在 WSL 发行版「{ $distro }」中未找到 { $servers }
 lsp-missing-ssh = 在 SSH 主机「{ $host }」上未找到 { $servers }
 lsp-status-crashed = { $server } · 已停止

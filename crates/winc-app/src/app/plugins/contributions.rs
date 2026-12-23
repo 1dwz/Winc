@@ -711,6 +711,7 @@ impl Contributions {
                 &mut notes[index],
             );
         }
+        servers.add_builtin();
         out.servers = Arc::new(servers.finish());
         out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
         out.snippets.finish();

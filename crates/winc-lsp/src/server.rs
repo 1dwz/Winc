@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub fn language_id<'a>(language: &'a str, file: &Path) -> &'a str {
     match language {
         "tsx" => "typescriptreact",
+        // thqby 的 AutoHotkey v2 服务器以 `ahk2` 标识这种语言的文档。
+        "autohotkey" => "ahk2",
         "javascript"
             if file
                 .extension()

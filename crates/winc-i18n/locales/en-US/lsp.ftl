@@ -88,6 +88,8 @@ lsp-rename-unavailable = The language server can’t rename the symbol at this p
 lsp-edit-failed = Could not apply the edits from the language server
 
 lsp-missing-local = Not found on this machine’s login PATH · { $servers }
+lsp-autohotkey-missing = The AutoHotkey v2 language server was not found. Install it into { $dir } (see { $url }), or set a server command for autohotkey in lsp.commands.
+lsp-autohotkey-node = The AutoHotkey v2 language server runs on Node.js, but node was not found on PATH (see { $url }).
 lsp-missing-wsl = Not found in WSL distribution “{ $distro }” · { $servers }
 lsp-missing-ssh = Not found on SSH host “{ $host }” · { $servers }
 lsp-status-crashed = { $server } · Stopped

@@ -383,6 +383,40 @@ impl Servers {
     }
 }
 
+/// AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp）的名称。
+///
+/// 服务器是 Node.js 脚本（安装目录下的 `server/dist/server.js`），由 `node` 运行，不由 `PATH` 中的
+/// 同名程序提供：程序与参数由 `winc_editor` 的语言服务器查找解析。
+pub const AHK2_SERVER: &str = "autohotkey2-lsp";
+
+/// 不由插件提供的内置语言服务器。
+///
+/// 只有 AutoHotkey v2 的 Node.js 脚本服务器：它随 Winc 自带，不属于任何插件，在服务器表中与
+/// 官方插件的条目一样参与自动选择（见 [`Servers::automatic`]）。
+pub fn builtin_servers() -> Vec<Arc<Server>> {
+    vec![Arc::new(Server {
+        name: AHK2_SERVER.to_owned(),
+        line: AHK2_SERVER.to_owned(),
+        args: Vec::new(),
+        env: Vec::new(),
+        languages: vec!["autohotkey".to_owned()],
+        platforms: Platforms::ALL,
+        auto: true,
+        official: true,
+        // 实际程序是 node；`--version` 可用来确认它能运行。
+        version: Some(vec!["--version".to_owned()]),
+        section: Some("AutoHotkey2".to_owned()),
+        root_markers: Vec::new(),
+        install: Vec::new(),
+        initialization_options: None,
+        settings: None,
+        switches_header: false,
+        tools: Vec::new(),
+        package: None,
+        companion: None,
+    })]
+}
+
 /// 解析一项语言服务器条目，每种语言得到一个工具，共用同一份声明。
 pub(super) fn parse(
     item: &Json,

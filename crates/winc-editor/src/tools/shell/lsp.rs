@@ -13,6 +13,7 @@ use std::time::Duration;
 use winc_config::plugin::{Server, Servers};
 use winc_i18n::t;
 
+mod autohotkey;
 mod npm;
 mod place;
 mod remote_files;
@@ -308,6 +309,11 @@ impl Shell {
     ) -> std::io::Result<Resolved> {
         let (mut unusable, mut first_failed) = (None, None);
         for server in servers.automatic(language) {
+            // AutoHotkey v2 的服务器是 Node.js 脚本（见 [`autohotkey`]），程序与参数按安装位置
+            // 解析，不按程序名在 PATH 中查找。
+            if server.name == winc_config::plugin::AHK2_SERVER {
+                return autohotkey::resolve(self, server);
+            }
             let package = server.package.as_ref();
             let program = match package.and_then(|p| Some((p, p.without.as_deref()?))) {
                 Some((package, without)) => npm::find_lacking(self, root, server, package, without),
