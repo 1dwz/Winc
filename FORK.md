@@ -23,6 +23,7 @@
 | `build: add the cloud build workflow` | GitHub Actions 云端编译 Windows 可执行文件 | `.github/workflows/ahk-build.yml` |
 | `build: package NSIS and MSI installers in the cloud build` | 云端同时产出未签名的 NSIS 安装包与 MSI | `.github/workflows/ahk-build.yml` |
 | `docs: document the fork workflow` | 本文件与 rebase 脚本 | `FORK.md`、`scripts/upstream-rebase.ps1` |
+| `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
 
 ## 跟随上游
 
@@ -128,3 +129,10 @@ node install.js
 
 服务器由 `PATH` 中的 `node` 运行（`server/dist/server.js --stdio`），需要 Node.js 和 AutoHotkey v2
 （默认从 `C:\Program Files\AutoHotkey\v2\AutoHotkey.exe` 取解释器）。
+
+内存：这 60–80MB 里绝大部分是 `node` 本身——本机实测空跑 `node`（v26）RSS 52MB，thqby 服务器加载
+自带声明后 82MB。本 fork 给 `node` 加了 `--max-semi-space-size=1`（年轻代 1MB），服务器降到 69MB；
+补全（563 项）与诊断结果不变，请求延迟 0–3ms 无差别。换运行时省不掉（`--jitless`/`--single-threaded`
+只省 2MB；deno/bun 同为 V8 系不会更小）。其它已由 Winc 本身保证：只有为项目启用/批准时才启动，
+且最后一个 AHK 文档关掉、无待处理请求后 5 分钟自动优雅退出（`IDLE_SHUTDOWN_AFTER`，
+见 `crates/winc-app/src/app/lsp/hub.rs::stop_idle`）。
