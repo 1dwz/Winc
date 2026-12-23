@@ -143,6 +143,10 @@ fork 在 v3.1.3 上修了三处类型推断（都是上游问题）：
 例：`exec.ahk` 里 `r := Exec.run('ipconfig /all')` 后 `r.st` 现在能补全 `stdout`/`stderr`
 （修之前只有 `HasMethod`）。
 
+跟随上游：语言服务器 fork 自己有一套更新流程（见其 `FORK_NOTES.md`）：在其仓库根目录跑
+`pwsh -File tools/upstream-rebase.ps1`（加 `-Push` 推回），会把三个补丁 rebase 到上游 `main`、
+重新构建并跑 17 项回归探针；`upstream-watch.yml` 每周检查一次，上游有新提交就开 issue，追平自动关。
+
 服务器由 `PATH` 中的 `node` 运行（`server/dist/server.js --stdio`），需要 Node.js 和 AutoHotkey v2
 （默认从 `C:\Program Files\AutoHotkey\v2\AutoHotkey.exe` 取解释器）。
 
