@@ -1,0 +1,44 @@
+  1 | ; 更多语法构造
+    | ^^^^^^^^ comment
+  2 | class Counter {
+    | ^^^^^ keyword
+    |       ^^^^^^^ type
+  3 |     __New(start) {
+    |     ^^^^^ function
+  4 |         this.value := start
+    |         ^^^^ keyword
+    |              ^^^^^ property
+    |                    ^^ operator
+  5 |     }
+  6 | 
+  7 |     Inc() {
+    |     ^^^ function
+  8 |         this.value += 1
+    |         ^^^^ keyword
+    |              ^^^^^ property
+    |                    ^^ operator
+    |                       ^ number
+  9 |         return this.value
+    |         ^^^^^^ keyword
+    |                ^^^^ keyword
+    |                     ^^^^^ property
+ 10 |     }
+ 11 | }
+ 12 | 
+ 13 | c := Counter(1)
+    |   ^^ operator
+    |      ^^^^^^^ function
+    |              ^ number
+ 14 | c.Inc()
+    |   ^^^ function
+ 15 | MsgBox "value: " c.value " screen " A_ScreenWidth
+    |        ^^^^^^^^^ string
+    |                    ^^^^^ property
+    |                          ^^^^^^^^^^ string
+ 16 | ToolTip(Format("{1}", 1.5e3))
+    | ^^^^^^^ function
+    |         ^^^^^^ function
+    |                ^^^^^ string
+    |                       ^^^^^ number
+ 17 | ::btw::by the way
+    | ^^^^^^^ heading

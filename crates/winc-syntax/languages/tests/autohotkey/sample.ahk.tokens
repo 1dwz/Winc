@@ -1,0 +1,52 @@
+  1 | ; AutoHotkey v2 高亮样本：注释、指令、字符串、数字、关键字与内置变量。
+    | ^^^^^^^^ comment
+  2 | #Requires AutoHotkey v2.0
+    | ^^^^^ keyword
+    |       ^^^^^^^ type
+  3 | #SingleInstance Force
+    |     ^^^^^ function
+  4 | 
+    |         ^^^^ keyword
+    |              ^^^^^ property
+    |                    ^^ operator
+  5 | /* 块注释
+  6 |    跨两行 */
+  7 | 
+    |     ^^^ function
+  8 | global Counter := 0
+    |         ^^^^ keyword
+    |              ^^^^^ property
+    |                    ^^ operator
+    |                       ^ number
+  9 | 
+    |         ^^^^^^ keyword
+    |                ^^^^ keyword
+    |                     ^^^^^ property
+ 10 | Greet(name) {
+ 11 |     if (name = "")
+ 12 |         return "hello, world"
+ 13 |     MsgBox("hello, " name, "title", "Icon!")
+    |   ^^ operator
+    |      ^^^^^^^ function
+    |              ^ number
+ 14 | }
+    |   ^^^ function
+ 15 | 
+    |        ^^^^^^^^^ string
+    |                    ^^^^^ property
+    |                          ^^^^^^^^^^ string
+ 16 | ^!a::{
+    | ^^^^^^^ function
+    |         ^^^^^^ function
+    |                ^^^^^ string
+    |                       ^^^^^ number
+ 17 |     Counter += 1
+    | ^^^^^^^ heading
+ 18 |     Sleep 100
+ 19 |     Loop 3 {
+    |     ^^^^ keyword
+    |          ^ number
+ 20 |         Send "abc {Enter}"
+    |              ^^^^^^^^^^^^^ string
+ 21 |     }
+ 22 | }
