@@ -1,5 +1,6 @@
 # Cloud build for the custom `ahk-support` branch: compiles Winc on GitHub's Windows runner and
-# uploads the executables as an artifact, so the fork never has to be built on a local machine.
+# uploads the executables plus the unsigned NSIS and MSI installers as an artifact, so the fork
+# never has to be built or packaged on a local machine.
 #
 # Trigger it by hand with `gh workflow run ahk-build.yml -R <owner>/Winc --ref ahk-support`.
 # There is deliberately no `push` trigger: a push and a dispatch of the same commit would run
@@ -7,6 +8,10 @@
 #
 # The toolchain comes from rust-toolchain.toml (installed by rustup), and the dependency cache
 # from Swatinem/rust-cache (restored on every run, saved on success).
+#
+# The installers are the upstream ones (release/windows/package.ps1) with signing left out: no
+# certificate secret is configured, so sign.ps1 returns without doing anything. The WSL remote
+# server that the installer bundles is taken from the matching upstream release asset.
 
 name: AHK build
 
@@ -14,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "Cargo profile to build"
+        description: "Cargo profile to build; installers are only packaged for release"
         type: choice
         options: [release, debug]
         default: release
@@ -48,7 +53,10 @@ jobs:
   build:
     name: Build (Windows x64)
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 180
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      GH_TOKEN: ${{ github.token }}
     steps:
       # On Windows, Git converts line endings to CRLF by default, which changes the language
       # bundles, shell scripts, and test samples; the tests compare LF.
@@ -69,10 +77,10 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ inputs.profile }}" == "debug" ]]; then
-            cargo build --locked -p winc -p winc-pty
+            cargo build --locked --target "$TARGET" -p winc -p winc-pty
             echo "PROFILE_DIR=debug" >> "$GITHUB_ENV"
           else
-            cargo build --release --locked -p winc -p winc-pty
+            cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
             echo "PROFILE_DIR=release" >> "$GITHUB_ENV"
           fi
 
@@ -81,13 +89,70 @@ jobs:
       - name: Check language metadata and highlighting
         run: cargo test --locked -p winc-syntax -p xtask
 
-      - name: Stage executables
+      # From here on only a release build is packaged into installers.
+      - name: Generate icons
+        if: inputs.profile == 'release'
+        shell: bash
+        run: cargo xtask icons "target/$TARGET/release/bundle/icons"
+
+      - name: Fetch console host
+        if: inputs.profile == 'release'
+        shell: pwsh
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
+
+      # The installer bundles the matching-architecture Linux server for offline WSL support.
+      # It comes from the upstream release of this version (or the latest release when this
+      # version has not been released yet).
+      - name: Fetch the WSL remote server
+        if: inputs.profile == 'release'
+        shell: bash
+        run: |
+          version="$(cat VERSION)"
+          tag="v$version"
+          gh release view "$tag" -R DEEIX-AI/Winc >/dev/null 2>&1 \
+            || tag="$(gh release view -R DEEIX-AI/Winc --json tagName -q .tagName)"
+          echo "remote server from $tag"
+          mkdir -p target/remote-server
+          gh release download "$tag" -R DEEIX-AI/Winc \
+            --pattern "winc-server-*-Linux-x86_64" -D target/remote-server --clobber
+          mv target/remote-server/winc-server-*-Linux-x86_64 target/remote-server/winc-server-Linux-x86_64
+
+      - name: Install packaging tools
+        if: inputs.profile == 'release'
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+
+      # package.ps1 reads the version and the MSI version from this file. Upstream generates it
+      # with config.mjs, which also needs the update signing key; the fork does not have that
+      # key (and has no updater to sign for), so the two versions are written directly.
+      - name: Write the build configuration
+        if: inputs.profile == 'release'
+        shell: pwsh
+        run: |
+          $version = (node release/common/version.mjs).Trim()
+          $msi = (node --input-type=module -e "import { msiVersion } from './release/common/config.mjs'; console.log(msiVersion(process.argv[1]));" $version).Trim()
+          @{ version = $version; msiVersion = $msi } |
+            ConvertTo-Json |
+            Set-Content -Encoding utf8 "$env:RUNNER_TEMP/build-config.json"
+
+      - name: Package the installers
+        if: inputs.profile == 'release'
+        shell: pwsh
+        run: ./release/windows/package.ps1 -Phase installers -Target $env:TARGET
+
+      - name: Stage the artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "target/$env:PROFILE_DIR/winc.exe" dist/winc.exe
-          Copy-Item "target/$env:PROFILE_DIR/winc-pty.exe" dist/winc-pty.exe
-          Get-FileHash dist/winc.exe, dist/winc-pty.exe | Format-Table -AutoSize
+          $release = "target/$env:TARGET/$env:PROFILE_DIR"
+          Copy-Item "$release/winc.exe", "$release/winc-pty.exe" dist/
+          if ($env:PROFILE_DIR -eq 'release') {
+            $bundle = "$release/bundle"
+            Copy-Item "$bundle/nsis/*-setup.exe", "$bundle/msi/*.msi" dist/
+          }
+          Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@v7
         with:
