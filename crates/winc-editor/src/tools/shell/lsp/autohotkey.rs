@@ -1,11 +1,13 @@
-//! AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp）：服务器是 Node.js 脚本。
+//! AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp 的 fork）：服务器是 Node.js 脚本。
 //!
 //! 用 `PATH` 中的 `node` 运行安装目录下的 `server/dist/server.js`，经标准输入输出通信。安装目录
 //! 依次取 Winc 配置目录中的 `lsp/vscode-autohotkey2-lsp`，以及 VS Code 扩展目录（`.vscode`、
 //! `.vscode-insiders`）中安装的扩展包，版本号高的优先。
 //!
-//! 安装方式：在目标目录运行 thqby 的安装脚本，或把扩展包解出的 `server/`、`syntaxes/` 放进
-//! 目标目录。
+//! 安装方式：用 fork（`1dwz/vscode-autohotkey2-lsp`）里的源码构建 —— `npm ci && node esbuild.mjs`，
+//! 再把 `server/dist/server.js`、`server/dist/ahkProvider.ahk` 与 `syntaxes/` 放进目标目录。
+//! 也可以运行 thqby 的安装脚本安装上游版；fork 的改动见其 `FORK_NOTES.md`（`@returns {Object}` 不
+//! 再挡住推断、方法内 `this.field := ...` 的类型并入字段、类调用以被调类为 `this`）。
 
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -18,8 +20,8 @@ use winc_i18n::t;
 use super::Resolved;
 use crate::tools::shell::Shell;
 
-/// thqby/vscode-autohotkey2-lsp 的仓库，供安装说明使用。
-pub(super) const GUIDE: &str = "https://github.com/thqby/vscode-autohotkey2-lsp";
+/// 语言服务器 fork 的仓库，供安装说明使用。
+pub(super) const GUIDE: &str = "https://github.com/1dwz/vscode-autohotkey2-lsp";
 /// 安装包解出的目录名（`<winc 配置目录>/lsp/vscode-autohotkey2-lsp`）。
 const PACKAGE: &str = "vscode-autohotkey2-lsp";
 /// 服务器脚本在安装目录中的位置。
