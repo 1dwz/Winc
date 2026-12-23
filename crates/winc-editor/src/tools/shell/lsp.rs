@@ -11,6 +11,7 @@ use std::time::Duration;
 use winc_i18n::t;
 use winc_lsp::Server;
 
+mod autohotkey;
 mod place;
 mod typescript;
 
@@ -265,6 +266,13 @@ impl Shell {
         root: &Path,
         failed: &[PathBuf],
     ) -> std::io::Result<Resolved> {
+        // AutoHotkey v2 的服务器是 Node.js 脚本（见 [`autohotkey`]），程序与参数按安装位置解析，
+        // 不按程序名在 PATH 中查找。
+        if let Some(server) =
+            winc_lsp::auto_servers(language).find(|server| server.name == winc_lsp::AHK2_SERVER)
+        {
+            return autohotkey::resolve(self, server);
+        }
         let resolved = |program, server: &'static Server| Resolved {
             program,
             args: server.args.iter().map(|&arg| arg.to_owned()).collect(),

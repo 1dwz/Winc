@@ -44,6 +44,12 @@ pub const TYPESCRIPT_SERVER: &str = "typescript-language-server";
 /// TypeScript 5、6 的同名程序不支持这两个参数。
 pub const TYPESCRIPT_NATIVE: &str = "tsc";
 
+/// AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp）的名称。
+///
+/// 服务器是 Node.js 脚本（安装目录下的 `server/dist/server.js`），由 `node` 运行，不由 `PATH`
+/// 中的同名程序提供：程序与参数由 `winc_editor` 的语言服务器查找解析。
+pub const AHK2_SERVER: &str = "autohotkey2-lsp";
+
 /// 内置服务器（项，14）。未配置命令时，同一语言按表中顺序选取第一个已安装且参与自动选择的
 /// 命令。
 ///
@@ -195,6 +201,15 @@ pub const SERVERS: &[Server] = &[
         auto: true,
         section: None,
     },
+    // Node.js 脚本服务器：程序与参数由 winc-editor 按安装位置解析（见 `AHK2_SERVER`）。
+    Server {
+        name: AHK2_SERVER,
+        args: &["--stdio"],
+        languages: &["autohotkey"],
+        version: Some(&["--version"]),
+        auto: true,
+        section: Some("AutoHotkey2"),
+    },
 ];
 
 /// 返回名为 `server` 的内置服务器的设置节（见 [`Server::section`]）。不是内置服务器或没有已知
@@ -225,6 +240,8 @@ pub fn server_with_command(language: &str, configured: &str) -> Option<&'static 
 pub fn language_id<'a>(language: &'a str, file: &Path) -> &'a str {
     match language {
         "tsx" => "typescriptreact",
+        // thqby 的 AutoHotkey v2 服务器以 `ahk2` 标识这种语言的文档。
+        "autohotkey" => "ahk2",
         "javascript"
             if file
                 .extension()
