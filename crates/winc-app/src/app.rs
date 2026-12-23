@@ -4,6 +4,7 @@
 //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
 //! [`Action`](winc_keymap::Action)，或直接修改状态。
 
+pub(crate) mod ai;
 pub(crate) mod animation;
 pub(crate) mod bar_buttons;
 pub(crate) mod debug;
@@ -488,6 +489,8 @@ pub enum UserEvent {
     RemoteShells,
     /// 后台的文件操作（新建、改名、移动、删除）已完成。
     FileWorked,
+    /// 后台的行内 AI 编辑请求有了回答。
+    AiInline,
     /// 后台为一次格式化选好了工具。
     FormatPlanned,
     /// 后台为设置的格式化页算出了工具选择。
@@ -1038,6 +1041,8 @@ pub struct App {
 
     /// 保存时格式化和修复的状态。
     pub format: FormatState,
+    /// 行内 AI 编辑与在内置终端中运行的 AI 会话的状态。
+    pub(crate) ai: ai::AiState,
     /// `.http` 请求文件中正在发送的请求和各文档的请求行。
     pub(crate) http: editor::http::HttpState,
     /// 远端文件的十六进制视图在后台读取的要复制的字节。
@@ -1182,6 +1187,7 @@ impl App {
             UserEvent::LinkFolderListed => self.poll_link_folders(),
             UserEvent::WatcherStarted => self.poll_watchers(),
             UserEvent::FormatPlanned => self.poll_formatting(),
+            UserEvent::AiInline => self.poll_ai(),
             UserEvent::ToolsPlanned => self.poll_tool_plans(),
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::FontSamplesRead => self.request_redraw(),

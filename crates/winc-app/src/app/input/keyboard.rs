@@ -583,6 +583,22 @@ impl App {
         if self.page_key(event.key) {
             return;
         }
+        // AI 提案的差异标签：Enter 接受、Esc 拒绝；其余按键照常（可在两侧移动光标、复制）。
+        if self.inline_proposal_active()
+            && self.inline_proposal_view() == self.editor.active().map(|doc| doc.id)
+        {
+            match event.key {
+                Key::Named(NamedKey::Enter) => {
+                    self.accept_inline_ai();
+                    return;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.reject_inline_ai();
+                    return;
+                }
+                _ => {}
+            }
+        }
         // 面板模式下日志在 Git 面板中，按键经 `Focus::GitPanel` 交给它。
         if !self.git.panel.docked && self.log_active() {
             self.log_key(event.key);

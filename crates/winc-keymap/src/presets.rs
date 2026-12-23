@@ -161,6 +161,8 @@ use When::*;
 /// 不少键盘布局用 `AltGr` 加数字输入 `~`、`^` 等字符。
 pub(super) const COMMON: &[PresetRow] = &[
     row(ShowPreviewSource, Editor, &["alt+cmd+1"], &["shift+alt+1"]),
+    // `⌃I` / `⌘I` 在所有方案中用于 AI 行内编辑（原先的补全和 Markdown 斜体让出这个键）。
+    row(InlineAi, Editor, &["cmd+i"], &["ctrl+i"]),
     row(ShowPreviewSplit, Editor, &["alt+cmd+2"], &["shift+alt+2"]),
     row(ShowPreviewOnly, Editor, &["alt+cmd+3"], &["shift+alt+3"]),
     row(NewTerminal, Terminal, &["cmd+t"], &["ctrl+shift+t"]),
@@ -319,7 +321,6 @@ pub(super) const COMMON_LINUX: &[PresetRow] = &[
 pub(super) const IDEA: &[PresetRow] = &[
     row(MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]),
     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
-    row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(MarkdownCode, Markdown, &["shift+cmd+c"], &["ctrl+shift+c"]),
     row(
         MarkdownStrikethrough,
@@ -486,12 +487,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     ),
     row(HighlightWord, Editor, &["shift+cmd+f7"], &["ctrl+shift+f7"]),
     row(LspHover, Editor, &["f1", "ctrl+j"], &["ctrl+q"]),
-    row(
-        LspComplete,
-        Editor,
-        &["ctrl+space", "cmd+i"],
-        &["ctrl+space", "ctrl+i"],
-    ),
+    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
     // 排在下一处差异之前：程序停下时 F7 单步进入，其余时候转到下一处差异。
     row(StepInto, Global, &["f7"], &["f7"]),
     row(NextDifference, Editor, &["f7"], &["f7"]),
@@ -828,7 +824,6 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(RevealInFinder, NotEditor, &["alt+cmd+r"], &["shift+alt+r"]),
     // 与侧栏开关同键：没有选区时让给侧栏开关。
     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
-    row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(CopyActivePath, Global, &["cmd+k p"], &["ctrl+k p"]),
     row(RevealActiveFile, Global, &["cmd+k r"], &["ctrl+k r"]),
     row(OpenInTerminal, Global, &["shift+cmd+c"], &["ctrl+shift+c"]),
@@ -942,12 +937,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
     row(LspNextProblem, Editor, &["f8"], &["f8"]),
     row(LspPreviousProblem, Editor, &["shift+f8"], &["shift+f8"]),
     row(LspHover, Editor, &["cmd+k cmd+i"], &["ctrl+k ctrl+i"]),
-    row(
-        LspComplete,
-        Editor,
-        &["ctrl+space", "cmd+i"],
-        &["ctrl+space", "ctrl+i"],
-    ),
+    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
     row(NextDifference, Editor, &["f7", "alt+f5"], &["f7", "alt+f5"]),
     row(
         PreviousDifference,

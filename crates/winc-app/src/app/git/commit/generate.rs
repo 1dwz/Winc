@@ -5,9 +5,8 @@
 
 use std::fmt::Write;
 
-use winc_editor::ai::{self, AiError, Endpoint};
+use winc_editor::ai::{self, Endpoint};
 use winc_editor::git::{FilePatch, Head, PatchLimits, PendingPatch};
-use winc_editor::http::SendError;
 use winc_editor::shell::Cancel;
 
 use super::compose::PendingScope;
@@ -217,7 +216,10 @@ impl App {
                 // 可能等待用户解锁钥匙串，只在这个后台线程中读取。
                 endpoint.api_key = ai_key::effective(endpoint.api_key.take());
                 let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
-                reply.map_err(|error| describe(error, endpoint.verify_certificate))
+                let empty = t!("git-generate-empty").to_owned();
+                reply.map_err(|error| {
+                    crate::app::ai::describe(error, endpoint.verify_certificate, &empty)
+                })
             });
             let _ = sender.send(Outcome::Generated(id, result.map(|r| message_from(&r))));
         });
@@ -457,24 +459,4 @@ fn message_from(reply: &str) -> String {
     }
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     lines.join("\n")
-}
-
-/// 返回调用模型失败的原因，以及提示中是否给出证书设置的入口：只在验证开着、失败于验证服务器
-/// 证书时给出。`curl` 以退出码 60 报告证书无法验证，7.62 以前的版本对主机名不符报告 51。
-fn describe(error: AiError, verify: bool) -> (String, bool) {
-    let certificate = verify
-        && matches!(
-            &error,
-            AiError::Send(SendError::Curl {
-                code: Some(51 | 60),
-                ..
-            })
-        );
-    let message = match error {
-        AiError::Send(e) => crate::app::editor::http::send_error(&e),
-        AiError::Status(status, Some(message)) => format!("HTTP {status}: {message}"),
-        AiError::Status(status, None) => format!("HTTP {status}"),
-        AiError::Empty => t!("git-generate-empty").to_owned(),
-    };
-    (message, certificate)
 }

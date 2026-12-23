@@ -232,6 +232,13 @@ impl App {
         if let Some(hint) = self.chord_hint() {
             return Some(Cow::Owned(hint));
         }
+        // AI 提案在差异标签中等待确认，或正在等模型回答。
+        if self.inline_proposal_active() {
+            return Some(Cow::Borrowed(t!("ai-inline-review")));
+        }
+        if self.inline_requesting() {
+            return Some(Cow::Borrowed(t!("ai-inline-requesting")));
+        }
         // 就地重命名期间显示确认与取消的按键，确认之后显示正在等待服务器应答。
         if let Some(committed) = self.lsp_rename_state() {
             return Some(Cow::Borrowed(match committed {

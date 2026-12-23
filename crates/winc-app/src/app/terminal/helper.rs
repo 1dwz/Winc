@@ -5,9 +5,10 @@ pub(super) mod host_env;
 mod launch;
 
 pub(crate) use launch::TERMINAL_ENV;
+pub(in crate::app) use launch::os_bytes;
 pub(super) use launch::{
-    Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
-    posix_dir, remote_command_launch,
+    Integration, Launch, bytes_path, default_shell_applies, environment, launch, posix_dir,
+    remote_command_launch,
 };
 use launch::{apply_agent, helper_path, integration_dir, local_cwd};
 #[cfg(all(test, unix))]
@@ -343,6 +344,7 @@ impl App {
             t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
             // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
             t.want_outputs.clear();
+            t.want_env.clear();
             t.want_into.clear();
             t.want_editor.clear();
             t.want_groups = if t.groups.is_empty() {
@@ -646,6 +648,7 @@ impl App {
         if let Some((cwd, shell, integration, python)) = spawn.filter(|_| t.error.is_none()) {
             let names = std::mem::take(&mut t.want_names);
             let shells = std::mem::take(&mut t.want_shells);
+            let envs = std::mem::take(&mut t.want_env);
             let intos = std::mem::take(&mut t.want_into);
             let editors = std::mem::take(&mut t.want_editor);
             let columns = std::mem::take(&mut t.want_groups);
@@ -716,6 +719,8 @@ impl App {
                 });
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
+                // 新建这个标签时指定的额外变量（在内置终端中打开 AI 会话的会话目录）。
+                env.extend(envs.get(i).cloned().unwrap_or_default());
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,

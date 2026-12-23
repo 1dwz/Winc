@@ -220,7 +220,8 @@ impl Action {
             | FormatSelection
             | Fix
             | CompareWithClipboard
-            | CompareWithSaved => Group::Edit,
+            | CompareWithSaved
+            | InlineAi => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles
@@ -349,6 +350,7 @@ impl Action {
             | TerminalCopy
             | TerminalPaste
             | NewTerminal
+            | OpenAiTerminal
             | NewEditorTerminal
             | NewSshTerminal
             | CloseTerminal
@@ -456,6 +458,7 @@ impl Action {
             | Action::TerminalCopy
             | Action::TerminalPaste
             | Action::NewTerminal
+            | Action::OpenAiTerminal
             | Action::NewEditorTerminal
             | Action::NewSshTerminal
             | Action::CloseTerminal

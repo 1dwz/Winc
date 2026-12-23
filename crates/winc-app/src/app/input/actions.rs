@@ -505,6 +505,7 @@ impl App {
             Fix => self.fix_active(),
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
+            InlineAi => self.open_inline_ai(),
 
             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
             Find if self.log_find_target() => {
@@ -814,6 +815,7 @@ impl App {
             TerminalCopy => self.terminal_copy(false),
             TerminalPaste => self.terminal_paste(),
             NewTerminal => self.new_default_terminal_tab(),
+            OpenAiTerminal => self.open_ai_terminal(),
             NewEditorTerminal => self.new_editor_terminal(None),
             NewSshTerminal => self.open_terminal_host_picker(),
             CloseTerminal => self.close_terminal_pane(),

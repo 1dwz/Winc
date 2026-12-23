@@ -96,6 +96,8 @@ pub enum PromptKind {
     VimSearch { forward: bool },
     /// Vim 模式的命令行。
     VimCommand,
+    /// 行内 AI 编辑的指示：`doc` 是要修改的文档。
+    AiInline { doc: DocumentId },
 }
 
 impl PromptKind {
@@ -113,6 +115,7 @@ impl PromptKind {
                 | Self::RenameBranch { .. }
                 | Self::NewChangelist { .. }
                 | Self::RenameChangelist { .. }
+                | Self::AiInline { .. }
         )
     }
 }

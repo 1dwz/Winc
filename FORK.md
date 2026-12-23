@@ -25,6 +25,26 @@
 | `docs: document the fork workflow` | 本文件与 rebase 脚本 | `FORK.md`、`scripts/upstream-rebase.ps1` |
 | `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
 | `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
+| `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
+
+## AI：行内编辑与内置终端中的 pi
+
+### 行内 AI 编辑（`Ctrl+I`，macOS 为 `⌘I`）
+
+- 在编辑区按下 `Ctrl+I` 打开输入条，写要怎么改（Enter 发送、Esc 取消）。设置里需已在「AI」页选好模型（沿用提交信息生成的 `ai.*` 配置）。
+- 发给模型的上下文（`winc_editor::ai::inline_request`）：文件名 / 路径 / 语言 / 整篇内容（超 `INLINE_CONTENT_LIMIT` 时只发选区或光标附近 `INLINE_WINDOW_LINES` 行的窗口，并注明总行数与窗口行号）、选中文字（截断时注明）、光标行列、用户指示。不依赖工作区根：没有打开目录、目录外的单个文件、未命名文档都可用。只读文档 / 输出标签 / 大文件（未读入内存）会被拒绝并说明原因。
+- 回答格式：一个 JSON 对象 `{"edits":[{"find":"…","replace":"…"}]}`（允许代码块包装）。每处 `find` 必须在当前全文里**恰好出现一次**，范围不得重叠；`winc_editor::ai::parse_inline_edits` / `apply_inline_edits` 负责解析与应用，失败给出第几处、找不到 / 重复出现 / 重叠的中文原因。一次回答可改多处，全部写进**一个** `Transaction`（一次撤销回退全部修改）。
+- 收到回答后以当前文档为准生成提案：在只读差异标签（标题「AI 编辑：文件名」）里展示「当前 / AI 建议」。状态栏提示「Enter 接受 · Esc 拒绝」。Enter 应用并回到原文档；Esc 丢弃。关闭差异标签、文档在等待确认时被改过（revision 变了）、或再次按 `Ctrl+I`，都会丢弃提案且不动文档。请求进行中再按 `Ctrl+I` 取消。
+- 实现：`crates/winc-editor/src/tools/ai.rs`（上下文、解析、应用，纯函数 + 测试）、`crates/winc-app/src/app/ai.rs`（状态机、请求、确认）、`app/ai/bridge.rs`（下节）。
+- 键位变动：三个预设（IDEA / VS Code / Eclipse）里 `Ctrl+I` / `⌘I` 都改为 `inlineAi`。原先占用它的 `LspComplete` 只保留 `Ctrl+Space`，`MarkdownItalic` 的默认键被移除（仍可在命令面板或自定义键位里绑定）。`winc-keymap` 测试 `ctrl_i_runs_inline_ai_in_every_preset_and_never_completion` 验证 3 预设 × 3 系统。
+
+### 在终端中运行 pi（`openAiTerminal` 命令）
+
+- 命令面板执行「在内置终端中打开 AI（pi）」（`openAiTerminal`；无默认快捷键）。在新终端标签里按回车键运行 `pi`，标签带着环境变量 `WINC_AI_DIR`（会话目录）与 `WINC_AI_ROOT`（工作区根，若存在）。`winc-pty` 的白名单放行 `WINC_AI_*` 前缀（其余 `WINC_*` 仍过滤）。
+- 会话目录：`%TEMP%/winc-ai/<pid>-<序号>/`（每个窗口一个）。Winc 在后台每 ≥200ms 检查一次上下文指纹，变化时写 `context.json`（临时文件 + 改名）：`workspace`（无目录时为 `null`）、`folders`、`active`（`path` / `name` / `language` / `dirty` / `revision` / `cursor{line,column}` / `selection{text,start,end}|null`，都从 1 起）、`open`（打开的文本文件 / 未命名标签，含 `dirty`、`active`）。
+- 提案通道：pi 插件往 `proposals/<id>.json` 写 `{"id":…, "file":"可选，绝对路径或相对工作区根", "edits":[{"find","replace"}]}`；Winc 扫描（≥200ms 一次）后走与行内编辑**同一条**确认流程（`file` 省略则用当前文档，未打开的文档报错），并把结果写入 `results/<id>.json`：`previewing` → `applied` / `rejected` / `error`（含说明）。同一时刻只允许一份提案，冲突时报 `ai-inline-busy`。
+- pi 端插件在 `~/.pi/agent/extensions/winc-bridge.ts`（全局扩展；由 pi 的会话插件机制加载）。**没有 `WINC_AI_DIR` 时不注册任何东西**，普通终端里的 pi 行为不变。功能：`before_agent_start` 把上下文快照附到系统提示，并提供 `winc_context`（实时读 `context.json`）与 `winc_propose_edits`（写提案并等待确认结果，最长等 60 秒）两个工具，以及 `/winc` 命令显示上下文。
+- 边界情况：没有打开工作区（`workspace: null`，终端 cwd 取当前文件所在目录，否则主目录）；未命名文档（`path: null`）；目录外的单个文件照常工作；远端主机上的目录不做 AI 终端的 cwd（回退到本机目录）。
 
 ## 跟随上游
 

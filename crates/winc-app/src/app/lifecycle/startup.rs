@@ -255,6 +255,7 @@ impl App {
             setup: Default::default(),
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
+            ai: Default::default(),
             http: Default::default(),
             hex_copy: Default::default(),
             git: {

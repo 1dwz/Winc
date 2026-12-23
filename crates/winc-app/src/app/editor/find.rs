@@ -829,6 +829,7 @@ impl App {
             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
                 self.vim_prompt_submit(&input);
             }
+            PromptKind::AiInline { doc } => self.start_inline_ai(doc, &input),
         }
         self.relayout();
         self.request_redraw();

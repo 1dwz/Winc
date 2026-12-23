@@ -14,6 +14,7 @@ mod editor;
 mod find;
 pub(crate) mod groups;
 mod helper;
+pub(in crate::app) use helper::os_bytes;
 pub(in crate::app) use helper::reported_path;
 pub(crate) mod images;
 mod keys;
@@ -250,6 +251,9 @@ pub(crate) struct TerminalPanel {
     want_names: Vec<String>,
     /// `want` 里各标签的 shell，和 `want` 一一对应；`None` 或数量不足的部分用默认 shell。
     pub want_shells: Vec<Option<String>>,
+    /// `want` 里各标签启动时额外的环境变量（在内置终端中打开 AI 会话时注入会话目录），和
+    /// `want` 一一对应；数量不足的部分没有额外的变量。
+    pub want_env: Vec<Vec<(Vec<u8>, Vec<u8>)>>,
     /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
     want_outputs: Vec<String>,
@@ -675,6 +679,7 @@ impl App {
         t.want.clear();
         t.want_names.clear();
         t.want_shells.clear();
+        t.want_env.clear();
         t.want_outputs.clear();
         t.want_into.clear();
         t.want_editor.clear();
@@ -840,6 +845,17 @@ impl App {
 
     /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。
     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
+        self.new_terminal_tab_env(cwd, shell, Vec::new());
+    }
+
+    /// 在 `cwd` 用 `shell` 新建一个终端标签，启动时带上额外的环境变量 `env`（`None` 的 shell 是
+    /// 默认 shell）。
+    pub(super) fn new_terminal_tab_env(
+        &mut self,
+        cwd: Vec<u8>,
+        shell: Option<String>,
+        env: Vec<(Vec<u8>, Vec<u8>)>,
+    ) {
         // 辅助进程退出了：先恢复原有标签，否则新标签会被当作已退出的标签显示。
         if self.terminal.crashed {
             self.restart_terminal_tab();
@@ -871,6 +887,8 @@ impl App {
         t.want_editor.push(None);
         t.want_groups.resize(t.want.len(), t.group_at);
         t.want_groups.push(t.group_at);
+        t.want_env.resize(t.want.len(), Vec::new());
+        t.want_env.push(env);
         t.want.push(cwd);
         // 新建的这一个就是要看的，不再切回恢复时记着的那一个。
         self.terminal.want_active = None;

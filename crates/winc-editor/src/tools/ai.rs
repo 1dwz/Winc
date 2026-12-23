@@ -4,6 +4,7 @@
 //! 请求头和正文以 `curl` 配置的形式从标准输入传入，密钥和正文不出现在进程的命令行参数中。
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -282,6 +283,239 @@ fn error_message(reply: &Json) -> Option<String> {
         .as_str()?
         .trim();
     (!message.is_empty()).then(|| message.to_owned())
+}
+
+/// 行内编辑发给模型的文件内容最多保留的字符数：文件不长于此时整篇发送。
+pub const INLINE_CONTENT_LIMIT: usize = 48 * 1024;
+
+/// 文件超过 [`INLINE_CONTENT_LIMIT`] 时，发送光标所在处附近合计这么多行的内容。
+pub const INLINE_WINDOW_LINES: usize = 200;
+
+/// 选区文字最多发送的字符数：更大的选区只发送开头这一段，并附一行说明。
+pub const INLINE_SELECTION_LIMIT: usize = 16 * 1024;
+
+/// 行内编辑的一条修改：把 `find` 换成 `replace`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineEdit {
+    /// 被替换的原文，必须在文件中恰好出现一次。
+    pub find: String,
+    /// 替换后的文字。
+    pub replace: String,
+}
+
+/// 行内编辑请求的上下文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineContext {
+    /// 文件的显示名。
+    pub name: String,
+    /// 文件的完整路径；未命名的文档为 `None`。
+    pub path: Option<String>,
+    /// 语言标识（如 `rust`）；识别不出语言时为空。
+    pub language: String,
+    /// 发给模型的文件内容：整篇，或 `excerpt` 行范围内的内容。
+    pub content: String,
+    /// `content` 在文件中的行范围（从 1 起，含两端）；发送整篇时为 `None`。
+    pub excerpt: Option<(usize, usize)>,
+    /// 文件的总行数。
+    pub total_lines: usize,
+    /// 选中的文字；没有选区时为空。
+    pub selection: String,
+    /// 选区覆盖的行（从 1 起，含两端）；没有选区时为 `None`。
+    pub selection_lines: Option<(usize, usize)>,
+    /// 光标所在的行（从 1 起）。
+    pub cursor_line: usize,
+    /// 光标所在的列（从 1 起）。
+    pub cursor_col: usize,
+    /// 用户的指示。
+    pub instruction: String,
+}
+
+/// 行内编辑的回答无法使用的原因。序号均从 1 起。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InlineError {
+    /// 回答不是要求的 JSON 对象，或没有 `edits` 数组。
+    Format,
+    /// 第 n 条修改缺少 `find` 或 `replace`。
+    Missing(usize),
+    /// 第 n 条修改的 `find` 为空。
+    EmptyFind(usize),
+    /// 第 n 条修改的原文在文件中没有出现。
+    NotFound(usize),
+    /// 第 n 条修改的原文在文件中出现不止一次（附出现次数）。
+    Ambiguous(usize, usize),
+    /// 两处修改的原文范围重叠。
+    Overlap,
+}
+
+/// 行内编辑的系统指示：要求模型只回一个 JSON 对象，`edits` 中每项给出原文 `find` 和替换
+/// 文字 `replace`。
+const INLINE_INSTRUCTIONS: &str = "\
+You edit an existing source file in place according to the user's instruction.
+Reply with one JSON object and nothing else, without code fences or commentary:
+{\"edits\":[{\"find\":\"...\",\"replace\":\"...\"}]}
+
+Rules:
+- \"find\" must be an exact substring of the file content, copied verbatim (whitespace,
+  indentation and newlines included), and must occur exactly once in the whole file. Add enough
+  nearby lines to make it unique.
+- \"replace\" is the text that takes the place of \"find\".
+- Use several edits to change several places; their \"find\" ranges must not overlap. All edits
+  are applied to the original text.
+- Change only what the instruction asks for. Keep the file's indentation and line endings.
+- When no change is needed, reply {\"edits\":[]}.";
+
+/// 返回行内编辑请求的系统指示和用户内容。
+///
+/// 用户内容依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。
+pub fn inline_request(context: &InlineContext) -> (String, String) {
+    let mut input = String::new();
+    match &context.path {
+        Some(path) if !path.is_empty() => {
+            let _ = writeln!(input, "File: {} ({path})", context.name);
+        }
+        _ => {
+            let _ = writeln!(input, "File: {}", context.name);
+        }
+    }
+    if !context.language.is_empty() {
+        let _ = writeln!(input, "Language: {}", context.language);
+    }
+    match context.excerpt {
+        Some((first, last)) => {
+            let _ = writeln!(
+                input,
+                "The file has {} lines; only lines {first}-{last} are shown below.",
+                context.total_lines
+            );
+        }
+        None => {
+            let _ = writeln!(input, "Lines: {}", context.total_lines);
+        }
+    }
+    input.push('\n');
+    input.push_str("<content>\n");
+    input.push_str(&context.content);
+    if !context.content.ends_with('\n') {
+        input.push('\n');
+    }
+    input.push_str("</content>\n\n");
+    if !context.selection.is_empty() {
+        match context.selection_lines {
+            Some((first, last)) if first == last => {
+                let _ = writeln!(input, "Selected text (line {first}):");
+            }
+            Some((first, last)) => {
+                let _ = writeln!(input, "Selected text (lines {first}-{last}):");
+            }
+            None => input.push_str("Selected text:\n"),
+        }
+        input.push_str("<selection>\n");
+        input.push_str(&context.selection);
+        if !context.selection.ends_with('\n') {
+            input.push('\n');
+        }
+        input.push_str("</selection>\n\n");
+    } else {
+        input.push_str("No text is selected.\n\n");
+    }
+    let _ = writeln!(
+        input,
+        "Cursor: line {}, column {}",
+        context.cursor_line, context.cursor_col
+    );
+    input.push_str("\nInstruction:\n");
+    input.push_str(context.instruction.trim());
+    input.push('\n');
+    (INLINE_INSTRUCTIONS.to_owned(), input)
+}
+
+/// 解析行内编辑的回答：取出 `edits` 数组中的每一项。
+///
+/// 回答可以带代码块标记或几句说明：先按全文解析，不行再取第一个 `{` 到最后一个 `}` 之间的
+/// 内容。
+///
+/// # Errors
+///
+/// 不是要求的 JSON、缺少 `find`/`replace` 或 `find` 为空时返回 [`InlineError`]。
+pub fn parse_inline_edits(reply: &str) -> Result<Vec<InlineEdit>, InlineError> {
+    let text = strip_reply(reply);
+    let json = Json::parse(text).or_else(|| {
+        let start = text.find('{')?;
+        let end = text.rfind('}')?;
+        (end > start)
+            .then(|| Json::parse(&text[start..=end]))
+            .flatten()
+    });
+    let json = json.ok_or(InlineError::Format)?;
+    let items = json
+        .get("edits")
+        .and_then(Json::as_array)
+        .ok_or(InlineError::Format)?;
+    let mut edits = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let n = i + 1;
+        let field = |name: &str| item.get(name).and_then(Json::as_str);
+        let find = field("find").ok_or(InlineError::Missing(n))?;
+        let replace = field("replace").ok_or(InlineError::Missing(n))?;
+        if find.is_empty() {
+            return Err(InlineError::EmptyFind(n));
+        }
+        edits.push(InlineEdit {
+            find: find.to_owned(),
+            replace: replace.to_owned(),
+        });
+    }
+    Ok(edits)
+}
+
+/// 去掉回答首尾的空白和包在外面的代码块标记。
+fn strip_reply(reply: &str) -> &str {
+    let mut text = reply.trim();
+    if let Some(rest) = text.strip_prefix("```") {
+        // 代码块的首行可能带有语言名，如 ```json。
+        if let Some((_, body)) = rest.split_once('\n') {
+            text = body.trim_end();
+            if let Some(body) = text.strip_suffix("```") {
+                text = body.trim();
+            }
+        }
+    }
+    text
+}
+
+/// 把 `edits` 依次应用到 `text`，返回新文本；按原文顺序替换，各处的范围不得重叠。
+///
+/// # Errors
+///
+/// 某条修改的原文没有出现、出现不止一次，或两处修改的范围重叠时返回 [`InlineError`]。
+pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, InlineError> {
+    let mut found: Vec<(usize, usize, &InlineEdit)> = Vec::with_capacity(edits.len());
+    for (i, edit) in edits.iter().enumerate() {
+        let n = i + 1;
+        let mut at = text.match_indices(edit.find.as_str());
+        let Some((start, _)) = at.next() else {
+            return Err(InlineError::NotFound(n));
+        };
+        if at.next().is_some() {
+            let count = text.match_indices(edit.find.as_str()).count();
+            return Err(InlineError::Ambiguous(n, count));
+        }
+        found.push((start, start + edit.find.len(), edit));
+    }
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_key(|&i| found[i].0);
+    for pair in order.windows(2) {
+        if found[pair[1]].0 < found[pair[0]].1 {
+            return Err(InlineError::Overlap);
+        }
+    }
+    // 从后往前替换，前面各处的偏移不受影响。
+    let mut out = text.to_owned();
+    for &i in order.iter().rev() {
+        let (start, end, edit) = found[i];
+        out.replace_range(start..end, &edit.replace);
+    }
+    Ok(out)
 }
 
 /// 去掉推理模型写在正文开头的 `<think>…</think>` 段。

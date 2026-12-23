@@ -629,14 +629,14 @@ fn editor_command() -> Option<String> {
 
 /// 路径、环境变量按原样的字节传给辅助进程（它们不一定是 UTF-8）。
 #[cfg(unix)]
-pub(in crate::app::terminal) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+pub(in crate::app) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     s.as_bytes().to_vec()
 }
 
 /// 路径、环境变量按原样的字节传给辅助进程；非 Unix 平台只能先按 UTF-8 有损转换。
 #[cfg(not(unix))]
-pub(in crate::app::terminal) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+pub(in crate::app) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
     s.to_string_lossy().into_owned().into_bytes()
 }
 
