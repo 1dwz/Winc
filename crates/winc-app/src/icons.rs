@@ -438,30 +438,6 @@ pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制进度环，直径 11，和「刷新」图标的圆一样大：淡色 `track` 的整圆上，从 12 点钟起顺时针
-/// 画出占整圈 `fraction`（0 到 1）的一段 `color`。
-pub fn progress_ring(
-    frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
-    fraction: f32,
-    color: Color,
-    track: Color,
-    clip: Rect,
-) {
-    frame.stroke(
-        &[Stroke::Arc(cx, cy, RING, -PI, PI)],
-        RING_STROKE,
-        track,
-        clip,
-    );
-    let fraction = fraction.clamp(0.0, 1.0);
-    if fraction > 0.0 {
-        let start = -FRAC_PI_2;
-        let arc = Stroke::Arc(cx, cy, RING, start, start + fraction * 2.0 * PI);
-        frame.stroke(&[arc], RING_STROKE, color, clip);
-    }
-}
-
 /// 返回加载图标当前旋转到的圈数，按进程启动以来的时间计算，各处的加载图标转速一致。
 pub fn spin_turn() -> f32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();

@@ -35,8 +35,6 @@ pub enum StatusItem {
     Branch,
     /// 调试会话活跃或构建中时的状态入口：点击重新呼出调试面板。
     Debug,
-    /// 后台检查找到了新版本：点击打开更新窗口。
-    Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
 }
@@ -71,13 +69,6 @@ impl App {
         if item == StatusItem::Position {
             return self.open_goto();
         }
-        if item == StatusItem::Update {
-            #[cfg(target_os = "macos")]
-            crate::macos::check_for_updates(true);
-            #[cfg(not(target_os = "macos"))]
-            self.update_now();
-            return;
-        }
         // 服务器尚未启动时，点击重新弹出启用提示，其他状态弹出服务器菜单。
         if item == StatusItem::Lsp
             && let Some(id) = self.editor.active().map(|d| d.id)
@@ -98,10 +89,7 @@ impl App {
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::Lsp, Some(id)) => MenuTarget::Lsp(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
-            (
-                StatusItem::Position | StatusItem::Branch | StatusItem::Debug | StatusItem::Update,
-                _,
-            ) => return,
+            (StatusItem::Position | StatusItem::Branch | StatusItem::Debug, _) => return,
         };
         self.open_button_menu(
             MenuButton::Status(item),

@@ -1,6 +1,7 @@
 //! 「系统集成」在 Windows 上的实现：读写注册表，改完通知资源管理器。
 
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -201,9 +202,21 @@ fn notify() {
 }
 
 /// 是否由安装程序装在当前用户之下（NSIS 安装包）；进程内只判断一次。
+///
+/// 安装包在主程序旁写入 `winc-installation`：`nsis` 为当前用户的安装，`msi` 为计算机级安装，
+/// 便携版没有这个文件。
 pub(super) fn per_user() -> bool {
     static PER_USER: OnceLock<bool> = OnceLock::new();
-    *PER_USER.get_or_init(crate::updates::installed_per_user)
+    *PER_USER.get_or_init(|| {
+        let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        else {
+            return false;
+        };
+        std::fs::read_to_string(dir.join("winc-installation"))
+            .is_ok_and(|marker| marker.trim() == "nsis")
+    })
 }
 
 pub(super) fn read() -> Integration {
