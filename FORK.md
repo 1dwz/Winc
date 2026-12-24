@@ -15,8 +15,8 @@
 
 - 基线是上游的 `dev`（上游发布流向 `dev` → `main`，功能都先进 `dev`）。
 - remote：`upstream` = `https://github.com/DEEIX-AI/Winc.git`（只读），`origin` = 自己的 fork（推 `ahk-support`、跑云端构建）。
-- `ahk-support` 分支只承载 `patches/`、`scripts/` 与本文件；分支早先的 19 个源码提交保留作历史，
-  之后的源码以 `upstream-src/patched` 为准。
+- `ahk-support` 分支的树与 `upstream-src/patched` 相同（上游最新 + 补丁），只多 `patches/` 这一个目录；
+  分支早先的 19 个源码提交保留在历史里。
 
 ## 补丁
 
