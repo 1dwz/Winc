@@ -87,7 +87,7 @@ fn group_reserve(
     let widest = widest_digit(frame, size);
     entries
         .iter()
-        .map(|(key, text, item)| entry_width(frame, size, widest, *key, text, *item).1 + STATUS_GAP)
+        .map(|(_, text, item)| entry_width(frame, size, widest, text, *item).1 + STATUS_GAP)
         .sum()
 }
 
@@ -107,7 +107,6 @@ fn entry_width(
     frame: &mut Frame<'_>,
     size: f32,
     widest: char,
-    key: StatusKey,
     text: &str,
     item: Option<StatusItem>,
 ) -> (f32, f32) {
@@ -149,7 +148,7 @@ fn draw_group(
     let entries = entries
         .into_iter()
         .map(|(key, text, item)| {
-            let (content, width) = entry_width(frame, size, widest, key, &text, item);
+            let (content, width) = entry_width(frame, size, widest, &text, item);
             StatusEntry {
                 key,
                 content,
