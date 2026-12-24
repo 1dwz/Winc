@@ -27,6 +27,8 @@
 | `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
 | `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
 | `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
+| `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
+
 
 ## AI：行内编辑与内置终端中的 pi
 
