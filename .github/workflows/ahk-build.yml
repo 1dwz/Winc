@@ -43,6 +43,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 云端构建的是「上游最新 + 补丁集」：拉上游 dev、检出它，再把 patches/ 里的补丁按序打上。
+      # 补丁和上游冲突时这一步就失败，报错里是卡住的补丁；本地按 FORK.md「冲突时」处理。
+      - name: Apply the patch series to the latest upstream source
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          cp patches/*.patch "$RUNNER_TEMP/patches/"
+          git config user.email "winc-patches@localhost"
+          git config user.name "winc patches"
+          git fetch --no-tags --depth=1 https://github.com/DEEIX-AI/Winc.git dev
+          git checkout --detach FETCH_HEAD
+          git am --3way --whitespace=nowarn "$RUNNER_TEMP"/patches/*.patch
+
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust
         run: rustup toolchain install
@@ -64,6 +77,18 @@ jobs:
         run: git config --global core.autocrlf false
 
       - uses: actions/checkout@v7
+
+      # 与 Format job 相同：先取上游最新 dev，再打上 patches/ 补丁集。
+      - name: Apply the patch series to the latest upstream source
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          cp patches/*.patch "$RUNNER_TEMP/patches/"
+          git config user.email "winc-patches@localhost"
+          git config user.name "winc patches"
+          git fetch --no-tags --depth=1 https://github.com/DEEIX-AI/Winc.git dev
+          git checkout --detach FETCH_HEAD
+          git am --3way --whitespace=nowarn "$RUNNER_TEMP"/patches/*.patch
 
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust

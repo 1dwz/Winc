@@ -1,4 +1,9 @@
 /target/
+
+# 本 fork 的补丁集工作模式（见 FORK.md）：上游源码快照 + 已打补丁的工作树，由
+# scripts/sync-upstream.ps1 生成，不进版本库。
+/upstream-src/
+
 samples/
 .DS_Store
 release/out/
