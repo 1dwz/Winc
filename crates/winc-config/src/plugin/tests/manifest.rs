@@ -93,3 +93,27 @@ fn a_language_extends_a_built_in_language() {
     let unknown = messages(r#"{"id":"p","name":"P","extends":"nonesuch"}"#);
     assert!(unknown.len() == 1 && unknown[0].contains("nonesuch"));
 }
+
+#[test]
+fn file_icons_are_not_capped_by_entry_count() {
+    let entries: Vec<String> = (0..300)
+        .map(|index| format!(r#"{{"icon":"icons/i{index}.svg","extensions":["x{index}"]}}"#))
+        .collect();
+    let text = manifest(&format!(r#"{{"fileIcons":[{}]}}"#, entries.join(",")));
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.file_icons.len(), 300);
+    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
+}
+
+#[test]
+fn a_file_icon_entry_keeps_the_name_limit() {
+    let extensions: Vec<String> = (0..129).map(|index| format!(r#""x{index}""#)).collect();
+    let text = manifest(&format!(
+        r#"{{"fileIcons":[{{"icon":"icons/one.svg","extensions":[{}]}}]}}"#,
+        extensions.join(",")
+    ));
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert!(plugin.file_icons.is_empty());
+    assert_eq!(plugin.problems.len(), 1);
+    assert!(plugin.problems[0].contains("128"), "{:?}", plugin.problems);
+}
