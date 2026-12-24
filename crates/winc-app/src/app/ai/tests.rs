@@ -61,6 +61,7 @@ fn context_sends_the_whole_small_file_with_selection_and_cursor() {
     assert_eq!(context.selection_lines, Some((2, 2)));
     assert_eq!((context.cursor_line, context.cursor_col), (2, 11));
     assert_eq!(context.instruction, "  rename b  ");
+    assert!(context.references.is_empty());
     let (system, input) = ai::inline_request(&context);
     assert!(system.contains("\"edits\""), "{system}");
     assert!(
@@ -414,6 +415,7 @@ fn context_json_wire_shape_matches_the_pi_extension() {
         "\"open\": [",
         "\"active\": true",
         "\"version\": 1",
+        "\"includes\": []",
     ] {
         assert!(text.contains(expected), "{expected} 不在 {text} 中");
     }
@@ -746,6 +748,103 @@ fn unusable_reply_is_retried_once_with_the_reason() {
 
     app.accept_inline_ai();
     assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
+}
+
+/// 在临时目录 `files` 里建一个项目，打开其中的 `main.ahk`；返回目录、文档编号与应用。
+fn ahk_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, DocumentId, App) {
+    let dir = std::env::temp_dir().join(format!("winc-ai-includes-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let mut editor = Editor::default();
+    editor.open_folder(&dir).unwrap();
+    let index = editor.open(&dir.join("main.ahk"));
+    let id = editor.documents[index].id;
+    (dir, id, App::for_test(editor, Config::default()))
+}
+
+/// AutoHotkey 文件：`#Include` 的库文件内容随系统指示一起发送；库文件在磁盘上变了，下一次
+/// 请求发送新内容（缓存按文件戳失效）。
+#[test]
+fn ahk_document_sends_the_included_library_content_in_the_system_prompt() {
+    let (dir, id, mut app) = ahk_project(
+        "basic",
+        &[
+            ("lib.ahk", "class Json {\n  static Doc(text) => text\n}\n"),
+            (
+                "main.ahk",
+                "#Include *i lib.ahk\n#Include missing.ahk\nMsgBox Json.Doc('x')\n",
+            ),
+        ],
+    );
+    let context = app.inline_context(id, "x").unwrap();
+    assert_eq!(context.language, "autohotkey");
+    assert_eq!(context.references.len(), 1, "{:?}", context.references);
+    assert_eq!(context.references[0].name, "lib.ahk");
+    assert!(context.references[0].path.ends_with("lib.ahk"));
+    assert_eq!(
+        context.references[0].content,
+        "class Json {\n  static Doc(text) => text\n}\n"
+    );
+    let (system, _) = ai::inline_request(&context);
+    assert!(
+        system.contains("<included_file name=\"lib.ahk\""),
+        "{system}"
+    );
+    assert!(system.contains("static Doc(text) => text"), "{system}");
+
+    // 改了库文件（长度也变，不依赖修改时间的精度）：下一次请求发送新内容。
+    std::fs::write(
+        dir.join("lib.ahk"),
+        "class Json {\n  static Doc(text) => text\n  static Parse() => 1\n}\n",
+    )
+    .unwrap();
+    let context = app.inline_context(id, "x").unwrap();
+    assert!(
+        context.references[0].content.contains("static Parse"),
+        "{:?}",
+        context.references[0].content
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 引用文件自己的 `#Include` 也展开；循环引用不重复、不死循环，同一文件只发送一次。
+#[test]
+fn ahk_includes_are_followed_recursively_and_once() {
+    let (dir, id, mut app) = ahk_project(
+        "recursive",
+        &[
+            ("a.ahk", "#Include b.ahk\nexec_a()\n"),
+            ("b.ahk", "#Include a.ahk\n#Include c.ahk\nexec_b()\n"),
+            ("c.ahk", "exec_c()\n"),
+            ("main.ahk", "#Include a.ahk\n#Include c.ahk\nmain()\n"),
+        ],
+    );
+    let context = app.inline_context(id, "x").unwrap();
+    let names: Vec<&str> = context
+        .references
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["a.ahk", "c.ahk", "b.ahk"], "{names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 非 AutoHotkey 文件不会因为正文里有 `#Include` 字样就去读那些文件。
+#[test]
+fn non_ahk_documents_do_not_resolve_includes() {
+    let (dir, id, mut app) = ahk_project("other", &[("main.ahk", "x\n"), ("lib.ahk", "y\n")]);
+    // 同一个目录里打开一个 .rs 文件，正文写着 `#Include lib.ahk`。
+    std::fs::write(dir.join("other.rs"), "#Include lib.ahk\n").unwrap();
+    let index = app.editor.open(&dir.join("other.rs"));
+    let rust = app.editor.documents[index].id;
+    let _ = id;
+    let context = app.inline_context(rust, "x").unwrap();
+    assert_eq!(context.language, "rust");
+    assert!(context.references.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 有路径的文件：绘制差异时每帧都会调用 `sync_diff_source`，右侧是提案快照，不能被当成工作区

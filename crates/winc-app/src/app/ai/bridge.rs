@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use winc_config::Json;
 use winc_core::Lines;
 use winc_editor::Document;
+use winc_editor::ai;
 use winc_i18n::t;
 
 use super::super::terminal::os_bytes;
@@ -281,6 +282,15 @@ impl App {
         } else {
             Json::Null
         };
+        let language = doc.highlighter.language().id;
+        // AutoHotkey 的 `#Include` 指令：原样的路径，pi 需要时自己读取。
+        let includes: Vec<Json> = match language == "autohotkey" {
+            true => ai::ahk_includes(&text.substring(0, text.end_pos()))
+                .into_iter()
+                .map(|include| Json::String(include.path))
+                .collect(),
+            false => Vec::new(),
+        };
         Json::object([
             (
                 "path",
@@ -289,10 +299,7 @@ impl App {
                     .map_or(Json::Null, |p| Json::String(p.display().to_string())),
             ),
             ("name", Json::String(doc.name().into_owned())),
-            (
-                "language",
-                Json::String(doc.highlighter.language().id.to_owned()),
-            ),
+            ("language", Json::String(language.to_owned())),
             ("dirty", Json::Bool(doc.is_dirty())),
             ("revision", Json::Number(doc.revision as f64)),
             (
@@ -303,6 +310,7 @@ impl App {
                 ]),
             ),
             ("selection", selection),
+            ("includes", Json::Array(includes)),
         ])
     }
 

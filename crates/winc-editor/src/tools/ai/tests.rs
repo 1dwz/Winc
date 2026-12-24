@@ -101,6 +101,7 @@ fn inline_request_carries_file_selection_cursor_and_instruction() {
         cursor_line: 2,
         cursor_col: 1,
         instruction: "  rename b to c  ".into(),
+        references: Vec::new(),
     };
     let (system, input) = inline_request(&context);
     assert!(system.contains("\"edits\"") && system.contains("exactly once"));
@@ -249,4 +250,103 @@ fn repair_input_appends_the_rejected_reply_and_reason() {
         out.ends_with("Reply again with one corrected JSON object following the rules above."),
         "{out}"
     );
+}
+
+#[test]
+fn inline_request_puts_referenced_files_in_the_system_prompt() {
+    let context = InlineContext {
+        name: "main.ahk".into(),
+        path: Some("C:\\Scripts\\main.ahk".into()),
+        language: "autohotkey".into(),
+        content: "#Include json.ahk\n".into(),
+        excerpt: None,
+        total_lines: 1,
+        selection: String::new(),
+        selection_lines: None,
+        cursor_line: 1,
+        cursor_col: 1,
+        instruction: "x".into(),
+        references: vec![
+            InlineReference {
+                name: "json.ahk".into(),
+                path: "C:\\Scripts\\json.ahk".into(),
+                content: "class Json {\n}\n".into(),
+                truncated: false,
+            },
+            InlineReference {
+                name: "big.ahk".into(),
+                path: "C:\\Scripts\\big.ahk".into(),
+                content: "part".into(),
+                truncated: true,
+            },
+        ],
+    };
+    let (system, input) = inline_request(&context);
+    assert!(
+        system.contains(
+            "<included_file name=\"json.ahk\" path=\"C:\\Scripts\\json.ahk\">\nclass Json {\n}\n</included_file>"
+        ),
+        "{system}"
+    );
+    assert!(
+        system.contains("part\n[rest of this file omitted]\n</included_file>"),
+        "{system}"
+    );
+    // 引用文件只在系统指示里，用户消息只讲当前文件。
+    assert!(!input.contains("class Json"), "{input}");
+    // 没有引用文件时系统指示就是规则本身。
+    let plain = InlineContext {
+        references: Vec::new(),
+        ..context
+    };
+    assert_eq!(inline_request(&plain).0, INLINE_INSTRUCTIONS);
+}
+
+#[test]
+fn ahk_includes_reads_the_directive_forms_and_skips_comments() {
+    let script = "\
+; #Include in-comment.ahk
+#Requires AutoHotkey v2.0
+#Include json.ahk   ; 行尾注释
+#include *i optional\\lib.ahk
+#IncludeAgain \"quoted.ahk\"
+#Include <Array>
+/*
+#Include in-block.ahk
+*/
+#Includefake fake.ahk
+";
+    let include = |path: &str, library: bool, optional: bool| AhkInclude {
+        path: path.into(),
+        library,
+        optional,
+    };
+    assert_eq!(
+        ahk_includes(script),
+        [
+            include("json.ahk", false, false),
+            include("optional\\lib.ahk", false, true),
+            include("quoted.ahk", false, false),
+            include("Array", true, false),
+        ]
+    );
+}
+
+#[test]
+fn messages_protocol_caches_a_long_system_prompt() {
+    let long = "r".repeat(CACHE_MIN_CHARS);
+    let body = request(&endpoint(AiProtocol::Messages), &long, "U")
+        .1
+        .compact();
+    assert!(body.contains("\"system\":[{"), "{body}");
+    assert!(
+        body.contains("\"cache_control\":{\"type\":\"ephemeral\"}"),
+        "{body}"
+    );
+    assert!(body.contains("\"type\":\"text\""), "{body}");
+    // 短的系统指示保持原来的字符串形式。
+    let short = request(&endpoint(AiProtocol::Messages), "S", "U")
+        .1
+        .compact();
+    assert!(short.contains("\"system\":\"S\""), "{short}");
 }
