@@ -109,6 +109,58 @@ fn proposal_opens_a_diff_tab_and_accept_applies_every_edit_at_once() {
     );
 }
 
+/// 多标签时接受提案后应回到被修改的标签：差异标签排在最后，关闭它时活动标签会先落到相邻的
+/// 标签上，不能把它留在那里。
+#[test]
+fn accepting_a_proposal_returns_to_the_edited_tab_among_others() {
+    let (mut app, id) = app_with("main.rs", TWO_LINES);
+    app.editor.open_untitled_with("other.rs", "fn other() {}\n");
+    app.editor.open_untitled_with("third.rs", "fn third() {}\n");
+    // 用户回到要编辑的标签（第一个）再按 Ctrl+I。
+    let target = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.id == id)
+        .unwrap();
+    app.activate_tab(target);
+    reply(
+        &mut app,
+        id,
+        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
+    );
+    assert!(app.inline_proposal_active());
+    app.accept_inline_ai();
+    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
+    assert_eq!(
+        app.editor.active().map(|doc| doc.id),
+        Some(id),
+        "接受后应回到被修改的文档"
+    );
+}
+
+/// 拒绝提案同样回到被修改的标签。
+#[test]
+fn rejecting_a_proposal_returns_to_the_edited_tab_among_others() {
+    let (mut app, id) = app_with("main.rs", TWO_LINES);
+    app.editor.open_untitled_with("other.rs", "fn other() {}\n");
+    let target = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.id == id)
+        .unwrap();
+    app.activate_tab(target);
+    reply(
+        &mut app,
+        id,
+        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
+    );
+    app.reject_inline_ai();
+    assert_eq!(text(&app, id), TWO_LINES);
+    assert_eq!(app.editor.active().map(|doc| doc.id), Some(id));
+}
+
 #[test]
 fn acceptance_is_a_single_undoable_edit() {
     use winc_editor::Command;

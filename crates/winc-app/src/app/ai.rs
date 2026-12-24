@@ -478,14 +478,15 @@ impl App {
     /// 关闭提案的差异标签，回到要修改的文档；来自终端会话的提案把结果写回结果文件。
     fn finish_proposal(&mut self, proposal: &Proposal, verdict: Rejection) {
         self.close_inline_view(proposal);
-        // 回到被修改的文档（差异标签通常开在它旁边，不一定是关闭后的活动标签）。
+        // 回到被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签（返回标签序号），不切换
+        // 活动标签；平着关闭排在最后的差异标签时，活动标签会先落到相邻的标签上。
         if let Some(index) = self
             .editor
             .documents
             .iter()
             .position(|doc| doc.id == proposal.doc)
         {
-            self.editor.bring(index);
+            self.activate_tab(index);
         }
         self.report_bridge(proposal, verdict);
         self.relayout();
