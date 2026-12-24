@@ -340,9 +340,12 @@ impl App {
             document.path.clone(),
         );
         let before = DiffSide::new(t!("ai-inline-side-before"), &old, None, language);
-        let after = DiffSide::new(t!("ai-inline-side-after"), &new, path.clone(), language);
+        // 右侧是收到的回答时的快照，不是工作区里的文件：`path` 必须为空，否则绘制时每帧的
+        // `sync_diff_source` 会把右侧换成当前文档内容（显示成「无差异」），而确认时应用的仍是
+        // 提案里的修改。`snapshot_path` 只用于标签图标与「打开文件」。
+        let after = DiffSide::new(t!("ai-inline-side-after"), &new, None, language);
         let mut view = DiffView::new_with(before, after, self.editor.diff_indent_heuristic);
-        // 提案是收到回答时的快照，不随文档的编辑重新比较。
+        // 提案不随文档的编辑重新比较。
         view.source = None;
         if path.is_some() {
             view.snapshot_path = path;

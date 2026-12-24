@@ -747,3 +747,46 @@ fn unusable_reply_is_retried_once_with_the_reason() {
     app.accept_inline_ai();
     assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
 }
+
+/// 有路径的文件：绘制差异时每帧都会调用 `sync_diff_source`，右侧是提案快照，不能被当成工作区
+/// 文件换成当前内容（否则界面显示「无差异」，确认后却真地改了文档）。
+#[test]
+fn proposal_diff_keeps_the_change_for_a_file_on_disk() {
+    let dir = std::env::temp_dir().join(format!("winc-ai-diff-sync-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.rs");
+    std::fs::write(&file, TWO_LINES).unwrap();
+    let mut editor = Editor::default();
+    editor.open_folder(&dir).unwrap();
+    let index = editor.open(&file);
+    let id = editor.documents[index].id;
+    let mut app = App::for_test(editor, Config::default());
+
+    reply(
+        &mut app,
+        id,
+        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
+    );
+    let view = app.inline_proposal_view().unwrap();
+    let index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.id == view)
+        .unwrap();
+    app.sync_diff_source(index);
+
+    {
+        let doc = app.editor.document(view).unwrap();
+        let diff = doc.diff.as_deref().unwrap();
+        assert!(!diff.is_identical(), "提案的修改应仍在差异里");
+        assert_eq!(diff.new.title, "AI 建议");
+        assert_eq!(diff.new.path, None);
+        assert!(diff.new.text.to_string().contains("let a = 10;"));
+    }
+
+    app.accept_inline_ai();
+    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
