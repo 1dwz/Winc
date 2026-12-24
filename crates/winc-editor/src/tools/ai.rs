@@ -485,22 +485,23 @@ fn strip_reply(reply: &str) -> &str {
 
 /// 把 `edits` 依次应用到 `text`，返回新文本；按原文顺序替换，各处的范围不得重叠。
 ///
+/// 原文 `find` 里的换行先按原样找，找不到或找到多处时再试另一种换行（模型常把文件里的
+/// CRLF 写成 LF，反之亦然）；替换文字里的换行改成与实际匹配的文字一致的风格。
+///
 /// # Errors
 ///
 /// 某条修改的原文没有出现、出现不止一次，或两处修改的范围重叠时返回 [`InlineError`]。
 pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, InlineError> {
-    let mut found: Vec<(usize, usize, &InlineEdit)> = Vec::with_capacity(edits.len());
+    let mut found: Vec<(usize, usize, String)> = Vec::with_capacity(edits.len());
     for (i, edit) in edits.iter().enumerate() {
         let n = i + 1;
-        let mut at = text.match_indices(edit.find.as_str());
-        let Some((start, _)) = at.next() else {
-            return Err(InlineError::NotFound(n));
+        let (start, end) = match locate(text, &edit.find) {
+            Location::Unique(start, end) => (start, end),
+            Location::Several(count) => return Err(InlineError::Ambiguous(n, count)),
+            Location::None => return Err(InlineError::NotFound(n)),
         };
-        if at.next().is_some() {
-            let count = text.match_indices(edit.find.as_str()).count();
-            return Err(InlineError::Ambiguous(n, count));
-        }
-        found.push((start, start + edit.find.len(), edit));
+        let inserted = with_ending(&text[start..end], &edit.replace, text);
+        found.push((start, end, inserted));
     }
     let mut order: Vec<usize> = (0..found.len()).collect();
     order.sort_by_key(|&i| found[i].0);
@@ -512,10 +513,78 @@ pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, In
     // 从后往前替换，前面各处的偏移不受影响。
     let mut out = text.to_owned();
     for &i in order.iter().rev() {
-        let (start, end, edit) = found[i];
-        out.replace_range(start..end, &edit.replace);
+        let (start, end, inserted) = &found[i];
+        out.replace_range(*start..*end, inserted);
     }
     Ok(out)
+}
+
+/// [`locate`] 的结果。
+enum Location {
+    /// 只出现一次：起止字节偏移。
+    Unique(usize, usize),
+    /// 出现不止一次（附次数）。
+    Several(usize),
+    /// 一种换行写法都找不到。
+    None,
+}
+
+/// 在 `text` 中定位 `find`：依次尝试原样、把 CRLF 换成 LF、把 LF 换成 CRLF 的写法，取第一个
+/// 恰好出现一次的；都没有恰好一次时，有出现多处的报多处的次数，否则是找不到。
+fn locate(text: &str, find: &str) -> Location {
+    let mut several = None;
+    let lf = find.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    let mut candidates: Vec<&str> = vec![find];
+    for candidate in [lf.as_str(), crlf.as_str()] {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    for candidate in candidates {
+        let count = text.match_indices(candidate).count();
+        if count == 1
+            && let Some(start) = text.find(candidate)
+        {
+            return Location::Unique(start, start + candidate.len());
+        }
+        if count > 1 && several.is_none() {
+            several = Some(count);
+        }
+    }
+    match several {
+        Some(count) => Location::Several(count),
+        None => Location::None,
+    }
+}
+
+/// 返回把 `replace` 插入到 `matched` 位置时该用的文字：换行换成与 `matched` 一致的风格；
+/// `matched` 没有换行时按整篇文档的主要换行风格（`text` 里哪一种多就用哪一种）。
+fn with_ending(matched: &str, replace: &str, text: &str) -> String {
+    let crlf = if matched.contains("\r\n") {
+        true
+    } else if matched.contains('\n') {
+        false
+    } else {
+        let lf = text.matches('\n').count();
+        let crlf = text.matches("\r\n").count();
+        crlf > 0 && crlf * 2 >= lf
+    };
+    let lf = replace.replace("\r\n", "\n");
+    match crlf {
+        true => lf.replace('\n', "\r\n"),
+        false => lf,
+    }
+}
+
+/// 返回让模型重答一次的输入：原输入后附上被拒的回答和拒因，要求给出改正后的 JSON。
+pub fn inline_repair(input: &str, reply: &str, reason: &str) -> String {
+    format!(
+        "{}\n\n---\nYour previous reply was rejected and NOT applied:\n{}\n\nReason: {}\nReply again with one corrected JSON object following the rules above.",
+        input.trim_end(),
+        reply.trim(),
+        reason.trim()
+    )
 }
 
 /// 去掉推理模型写在正文开头的 `<think>…</think>` 段。

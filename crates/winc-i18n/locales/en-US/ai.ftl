@@ -34,7 +34,7 @@ ai-inline-document-closed = The document to edit was closed
 ai-inline-error-format = the reply is not the requested JSON
 ai-inline-error-missing = edit { $n } lacks find or replace
 ai-inline-error-empty-find = edit { $n } has an empty find
-ai-inline-error-not-found = edit { $n }: the original text was not found in the file (it may have changed)
+ai-inline-error-not-found = edit { $n }: the original text was not found in the file (the text the model quoted does not match)
 ai-inline-error-ambiguous = edit { $n }: the original text occurs { $count } times in the file
 ai-inline-error-overlap = the proposed edits overlap
 

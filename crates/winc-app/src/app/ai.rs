@@ -55,6 +55,10 @@ enum Inline {
         doc: DocumentId,
         /// 取消正在运行的 `curl`。
         cancel: Cancel,
+        /// 用户提交的指示；回答不能用时要带回去让模型重答。
+        instruction: String,
+        /// 是第几次尝试（从 0 起）：第一次的回答不能用时带拒因重答一次。
+        attempt: u8,
     },
     /// 已有提案，差异标签打开着等待确认。
     Proposal(Proposal),
@@ -128,6 +132,20 @@ impl App {
             self.flash(t!("ai-inline-need-instruction"));
             return;
         }
+        self.begin_inline_request(doc, instruction, None, 0);
+    }
+
+    /// 向模型发送一次行内编辑请求（`attempt` 为第几次尝试）。
+    ///
+    /// `repair` 是上一次回答及其不能用的原因：附在输入后面让模型重答一次。未设置模型、文档
+    /// 已不可编辑或文档已关闭时说明原因并返回。
+    fn begin_inline_request(
+        &mut self,
+        doc: DocumentId,
+        instruction: &str,
+        repair: Option<(&str, &str)>,
+        attempt: u8,
+    ) {
         let Some(endpoint) = Endpoint::from_config(&self.config) else {
             let action = NoticeAction::ShowSetting(Setting::AiModel);
             self.notify_with(NoticeKind::Warning, t!("ai-inline-unset"), action);
@@ -136,7 +154,10 @@ impl App {
         let Some(context) = self.inline_context(doc, instruction) else {
             return;
         };
-        let (system, input) = ai::inline_request(&context);
+        let (system, mut input) = ai::inline_request(&context);
+        if let Some((reply, reason)) = repair {
+            input = ai::inline_repair(&input, reply, reason);
+        }
         let id = self.ai.next;
         self.ai.next += 1;
         let cancel = Cancel::default();
@@ -144,6 +165,8 @@ impl App {
             id,
             doc,
             cancel: cancel.clone(),
+            instruction: instruction.to_owned(),
+            attempt,
         });
         let sender = self.ai.results.0.clone();
         self.spawn_blocking_then(UserEvent::AiInline, move || {
@@ -176,7 +199,8 @@ impl App {
             if take < to - from {
                 text.push_str("\n[selection truncated]");
             }
-            text
+            // 发给模型的文字统一用 LF：模型在 JSON 里通常只写 `\n`。
+            text.replace("\r\n", "\n")
         } else {
             String::new()
         };
@@ -185,8 +209,9 @@ impl App {
             let (last, _) = text.pos_to_line_col(to.saturating_sub(1).max(from));
             (first + 1, last + 1)
         });
+        let normalize = |text: String| text.replace("\r\n", "\n");
         let (content, excerpt) = if end <= ai::INLINE_CONTENT_LIMIT {
-            (text.substring(0, end), None)
+            (normalize(text.substring(0, end)), None)
         } else {
             // 长文件只发送选区起点或光标附近的窗口。
             let anchor = selection_lines.map_or(cursor_line, |(first, _)| first - 1);
@@ -200,7 +225,10 @@ impl App {
             } else {
                 text.line_start(last)
             };
-            (text.substring(start, stop), Some((first + 1, last)))
+            (
+                normalize(text.substring(start, stop)),
+                Some((first + 1, last)),
+            )
         };
         Some(InlineContext {
             name: document.name().into_owned(),
@@ -229,12 +257,17 @@ impl App {
         }
     }
 
-    /// 处理第 `id` 次请求的回答：已取消或已有新请求时丢弃；否则打开差异标签等待确认。
+    /// 处理第 `id` 次请求的回答：已取消或已有新请求时丢弃；回答不能用时带拒因重答一次；
+    /// 否则打开差异标签等待确认。
     fn inline_replied(&mut self, id: u64, result: Result<String, (String, bool)>) {
-        let doc = match &self.ai.inline {
+        let (doc, instruction, attempt) = match &self.ai.inline {
             Some(Inline::Requesting {
-                id: current, doc, ..
-            }) if *current == id => *doc,
+                id: current,
+                doc,
+                instruction,
+                attempt,
+                ..
+            }) if *current == id => (*doc, instruction.clone(), *attempt),
             _ => return,
         };
         self.ai.inline = None;
@@ -255,6 +288,11 @@ impl App {
         };
         match self.propose_inline(doc, &reply) {
             Ok(()) => {}
+            // 第一次的回答不能用：把回答和拒因告诉模型，让它重答一次。
+            Err(message) if attempt == 0 => {
+                self.begin_inline_request(doc, &instruction, Some((&reply, &message)), 1);
+                return;
+            }
             Err(message) => self.notify(NoticeKind::Warning, message),
         }
         self.relayout();

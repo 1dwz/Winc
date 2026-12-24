@@ -192,3 +192,61 @@ fn inline_edits_report_missing_ambiguous_and_overlapping_find() {
         Err(InlineError::Overlap)
     );
 }
+
+#[test]
+fn inline_edits_match_across_line_ending_styles() {
+    // 文件是 CRLF，模型在 JSON 里写的是 LF（常见）：仍然找到，并把替换文字写成 CRLF。
+    let crlf = "let a = 1;\r\nlet b = 2;\r\n";
+    let edits = [edit("let a = 1;\nlet b = 2;", "let a = 10;\nlet b = 20;")];
+    assert_eq!(
+        apply_inline_edits(crlf, &edits).unwrap(),
+        "let a = 10;\r\nlet b = 20;\r\n"
+    );
+
+    // 反过来：文件是 LF，模型写的是 CRLF。
+    let lf = "let a = 1;\nlet b = 2;\n";
+    let edits = [edit(
+        "let a = 1;\r\nlet b = 2;",
+        "let a = 10;\r\nlet b = 20;",
+    )];
+    assert_eq!(
+        apply_inline_edits(lf, &edits).unwrap(),
+        "let a = 10;\nlet b = 20;\n"
+    );
+
+    // 原文不跨行、文档是 CRLF：插入的多行文字按文档风格补成 CRLF。
+    let edits = [edit("let b = 2;", "let b = 2;\r\nlet c = 3;")];
+    assert_eq!(
+        apply_inline_edits(crlf, &edits).unwrap(),
+        "let a = 1;\r\nlet b = 2;\r\nlet c = 3;\r\n"
+    );
+
+    // 换行风格转换以后仍出现多处：报出现次数。
+    let twice = "a\r\na\r\na\r\na\r\n";
+    assert_eq!(
+        apply_inline_edits(twice, &[edit("a\na", "b")]),
+        Err(InlineError::Ambiguous(1, 2))
+    );
+}
+
+#[test]
+fn repair_input_appends_the_rejected_reply_and_reason() {
+    let out = inline_repair(
+        "<content>x</content>\nInstruction:\nfix\n",
+        " {\"edits\":[]} ",
+        "edit 1: not found",
+    );
+    assert!(
+        out.starts_with("<content>x</content>\nInstruction:\nfix"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Your previous reply was rejected and NOT applied:\n{\"edits\":[]}"),
+        "{out}"
+    );
+    assert!(out.contains("Reason: edit 1: not found"), "{out}");
+    assert!(
+        out.ends_with("Reply again with one corrected JSON object following the rules above."),
+        "{out}"
+    );
+}
