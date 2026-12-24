@@ -583,7 +583,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
     right -= CRUMB_PAD;
 
-
     // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
     // 提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡入淡出
     // （`App::track_modules`），消失途中用最后绘制的分支名。排在文档信息右侧：光标位置、选区和字数
