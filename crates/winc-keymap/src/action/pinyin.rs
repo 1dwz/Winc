@@ -502,6 +502,8 @@ impl Action {
             GoToSource => "zhuandaoyuandaima zdydm",
             ToggleReadOnly => "qiehuanzhidu qhzd",
             ToggleReadOnlyAll => "qiehuanquanbuzhidu qhqbzd",
+            InlineAi => "hangneibianji hnbj",
+            OpenAiTerminal => "zaineizhongduanzhongdakai znzdzdk",
         }
     }
 }
