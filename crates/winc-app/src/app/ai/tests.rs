@@ -605,11 +605,11 @@ fn pi_extension() -> Option<(PathBuf, PathBuf)> {
     (extension.is_file() && loader.is_file()).then_some((extension, loader))
 }
 
-/// 在内置终端中打开 AI 会话：`want_env` 与 `want` 一一对应，只有 AI 那个标签的位置带
-/// `WINC_AI_DIR` / `WINC_AI_ROOT`，并且它起来以后先输入 `pi` 回车；先前排队或之后新建的普通
-/// 标签都没有这些变量（注入只作用于这一个标签）。
+/// 每个新建的终端标签都带会话目录的环境变量（`WINC_AI_DIR`，有本地工作区时还有
+/// `WINC_AI_ROOT`），所以在任意内置终端里启动的 pi 都能读到上下文；「在内置终端中打开 AI（pi）」
+/// 只是额外把 `pi` 敲进去。先前已经排队的标签不改。
 #[test]
-fn ai_terminal_env_is_queued_for_its_own_tab_only() {
+fn every_terminal_tab_carries_the_bridge_environment() {
     // 有工作区时：终端进入工作区根，并注入 WINC_AI_ROOT。
     let dir = std::env::temp_dir().join(format!("winc-ai-terminal-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -626,25 +626,23 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
     // 先有一个普通的待建标签（例如恢复现场时排队的）。
     app.terminal.want.push(Vec::new());
 
+    let env_of = |env: &[(Vec<u8>, Vec<u8>)], key: &[u8]| -> Option<String> {
+        env.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+    };
+
     app.open_ai_terminal();
-    let has = |env: &[(Vec<u8>, Vec<u8>)], key: &[u8]| env.iter().any(|(k, _)| k == key);
     {
         let t = &app.terminal;
         assert_eq!(t.want.len(), 2);
         assert_eq!(t.want_env.len(), 2, "want_env 与 want 一一对应");
-        assert!(t.want_env[0].is_empty(), "先排队的普通标签没有 AI 变量");
-        let env = &t.want_env[1];
-        let dir = env
-            .iter()
-            .find(|(k, _)| k == b"WINC_AI_DIR")
-            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
-            .expect("AI 标签应带 WINC_AI_DIR");
+        assert!(t.want_env[0].is_empty(), "先前排队的标签不改");
+        let dir = env_of(&t.want_env[1], b"WINC_AI_DIR").expect("终端标签应带 WINC_AI_DIR");
         assert!(dir.contains("winc-ai"), "{dir}");
         assert_eq!(
-            env.iter()
-                .find(|(k, _)| k == b"WINC_AI_ROOT")
-                .map(|(_, v)| v.clone()),
-            Some(root.to_str().unwrap().as_bytes().to_vec()),
+            env_of(&t.want_env[1], b"WINC_AI_ROOT"),
+            Some(root.to_str().unwrap().to_owned()),
             "WINC_AI_ROOT 应是工作区根"
         );
         assert_eq!(
@@ -655,19 +653,16 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
         assert_eq!(t.pending_input.as_deref(), Some(&b"pi\r"[..]));
     }
 
-    // 再新建一个普通标签：want_env 补空，AI 变量仍只在第 2 个位置。
+    // 普通的终端标签（按 Ctrl+`、拆分终端等）也带同样的环境变量。
     app.new_terminal_tab();
     let t = &app.terminal;
     assert_eq!(t.want_env.len(), 3);
-    assert!(t.want_env[2].is_empty(), "之后新建的普通标签没有 AI 变量");
-    assert!(has(&t.want_env[1], b"WINC_AI_DIR"));
-    assert!(
-        t.want_env
-            .iter()
-            .filter(|env| has(env, b"WINC_AI_DIR"))
-            .count()
-            == 1
+    assert_eq!(
+        env_of(&t.want_env[2], b"WINC_AI_DIR"),
+        env_of(&t.want_env[1], b"WINC_AI_DIR"),
+        "普通标签与 AI 标签用同一个会话目录"
     );
+    assert!(env_of(&t.want_env[2], b"WINC_AI_ROOT").is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

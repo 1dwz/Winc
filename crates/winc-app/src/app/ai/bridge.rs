@@ -54,16 +54,30 @@ pub(in crate::app) struct Bridge {
 }
 
 impl App {
-    /// 打开内置终端并运行 pi：新标签带着会话目录的环境变量，起来以后输入 `pi` 回车。
+    /// 打开内置终端并运行 pi：在新标签里自动输入 `pi` 回车。
     ///
-    /// 没有打开目录时在新标签的默认目录中运行；有当前文件时以它所在的目录为工作目录。
+    /// 会话目录的环境变量由每个终端标签都带上（见 [`App::bridge_env`]），这个命令只是额外
+    /// 把 `pi` 敲进去。没有打开目录时在新标签的默认目录中运行；有当前文件时以它所在的目录
+    /// 为工作目录。
     pub(in crate::app) fn open_ai_terminal(&mut self) {
         if !self.terminal_enabled() {
             self.flash(t!("terminal-module-disabled"));
             return;
         }
         let dir = self.bridge_dir();
-        self.ai.bridge.dir = Some(dir.clone());
+        let cwd = self.ai_terminal_cwd(&dir);
+        // 标签起来以后先写给它的输入：运行 `pi` 并回车。
+        self.terminal.pending_input = Some(b"pi\r".to_vec());
+        self.new_terminal_tab_in(os_bytes(cwd.as_os_str()));
+    }
+
+    /// 返回新终端标签要带的会话环境变量：确保窗口的会话目录存在，并设好 `WINC_AI_DIR`（打开的
+    /// 目录在本机时还有 `WINC_AI_ROOT`）。
+    ///
+    /// 每个内置终端标签都带上它：无论在哪个终端里启动 pi，扩展都能读到上下文并提出修改；
+    /// 没有运行 pi 的终端只是多了两个环境变量。
+    pub(in crate::app) fn bridge_env(&mut self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let dir = self.bridge_dir();
         self.write_bridge_context();
         let mut env = vec![(b"WINC_AI_DIR".to_vec(), os_bytes(dir.as_os_str()))];
         if let Some(root) = self
@@ -73,10 +87,7 @@ impl App {
         {
             env.push((b"WINC_AI_ROOT".to_vec(), os_bytes(root.as_os_str())));
         }
-        let cwd = self.ai_terminal_cwd(&dir);
-        // 标签起来以后先写给它的输入：运行 `pi` 并回车。
-        self.terminal.pending_input = Some(b"pi\r".to_vec());
-        self.new_terminal_tab_env(os_bytes(cwd.as_os_str()), None, env);
+        env
     }
 
     /// 返回窗口的会话目录，没有时创建（连同 `proposals/` 与 `results/`）。
