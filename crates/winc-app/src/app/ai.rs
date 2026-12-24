@@ -2,8 +2,9 @@
 //! 差异标签里预览，`Enter` 接受、`Esc` 拒绝。
 //!
 //! 上下文只发送当前文档：文件名、路径、语言、整篇内容（长文件则发送光标附近的窗口）、选中
-//! 的文字和光标位置。没有打开工作区或文档未命名时同样可用。同一时间只保留一个请求或一份
-//! 提案；文档在等待确认时被修改过则放弃提案，不把差异里没看到的改动写进文档。
+//! 的文字和光标位置。AutoHotkey 文件还附带它 `#Include` 的库文件内容（只读参考，另有缓存）。
+//! 没有打开工作区或文档未命名时同样可用。同一时间只保留一个请求或一份提案；文档在等待确认时
+//! 被修改过则放弃提案，不把差异里没看到的改动写进文档。
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -21,6 +22,7 @@ use super::editor::PromptKind;
 use super::{App, Focus, NoticeAction, NoticeKind, UserEvent};
 
 pub(super) mod bridge;
+mod includes;
 
 /// 行内 AI 编辑与终端 AI 会话的状态。
 pub(crate) struct AiState {
@@ -32,6 +34,8 @@ pub(crate) struct AiState {
     results: (Sender<Outcome>, Receiver<Outcome>),
     /// 与在内置终端中运行的 pi 交换上下文（见 `ai/bridge.rs`）。
     pub(super) bridge: bridge::Bridge,
+    /// 引用文件（AutoHotkey 的 `#Include`）内容的缓存。
+    includes: includes::Includes,
 }
 
 impl Default for AiState {
@@ -41,6 +45,7 @@ impl Default for AiState {
             inline: None,
             results: channel(),
             bridge: Default::default(),
+            includes: Default::default(),
         }
     }
 }
@@ -183,7 +188,7 @@ impl App {
     }
 
     /// 收集本次行内编辑发给模型的上下文；文档已关闭、只读或文件太大时返回 `None`。
-    fn inline_context(&self, doc: DocumentId, instruction: &str) -> Option<InlineContext> {
+    fn inline_context(&mut self, doc: DocumentId, instruction: &str) -> Option<InlineContext> {
         let document = self.editor.document(doc)?;
         if document.readonly_reason().is_some() || document.text().rope().is_none() {
             return None;
@@ -230,13 +235,21 @@ impl App {
                 Some((first + 1, last)),
             )
         };
+        let language = document.highlighter.language().id.to_owned();
+        // AutoHotkey 文件：把 `#Include` 的库文件连同内容一起发送，模型才能按真实 API 修改。
+        let references = match (language.as_str(), document.path.as_deref()) {
+            ("autohotkey", Some(path)) if !winc_backend::is_remote(path) => {
+                self.ai.includes.collect(path, &text.substring(0, end))
+            }
+            _ => Vec::new(),
+        };
         Some(InlineContext {
             name: document.name().into_owned(),
             path: document
                 .path
                 .as_ref()
                 .map(|path| path.display().to_string()),
-            language: document.highlighter.language().id.to_owned(),
+            language,
             content,
             excerpt,
             total_lines,
@@ -245,6 +258,7 @@ impl App {
             cursor_line: cursor_line + 1,
             cursor_col: cursor_col + 1,
             instruction: instruction.to_owned(),
+            references,
         })
     }
 

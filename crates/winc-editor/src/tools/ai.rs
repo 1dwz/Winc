@@ -199,7 +199,9 @@ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Jso
             ("/responses", Json::object(fields))
         }
         AiProtocol::Messages => {
-            let system = instructed.then(|| ("system", text(system)));
+            // Anthropic 协议不自动缓存前缀：长的系统指示（行内编辑附带的引用文件）标成可
+            // 缓存，同一文件的后续请求命中前缀缓存；短的系统指示保持字符串不变。
+            let system = instructed.then(|| ("system", system_field(system)));
             let fields = [
                 model,
                 ("max_tokens", Json::Number(MAX_TOKENS)),
@@ -217,6 +219,24 @@ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Jso
             ("/interactions", Json::object(fields))
         }
     }
+}
+
+/// Messages 协议的 `system` 字段达到这么多字符时发送成带 `cache_control` 的内容块：只有长的
+/// 稳定前缀（行内编辑附带的引用文件）值得缓存，短提示保持字符串不变。
+const CACHE_MIN_CHARS: usize = 2048;
+
+/// 返回 Messages 协议的 `system` 字段：达到 [`CACHE_MIN_CHARS`] 字符时为一个标了
+/// `cache_control` 的内容块，否则为字符串。
+fn system_field(system: &str) -> Json {
+    let text = |s: &str| Json::String(s.to_owned());
+    if system.chars().count() < CACHE_MIN_CHARS {
+        return text(system);
+    }
+    Json::Array(vec![Json::object([
+        ("type", text("text")),
+        ("text", text(system)),
+        ("cache_control", Json::object([("type", text("ephemeral"))])),
+    ])])
 }
 
 /// 返回随协议而定的请求头；没有密钥时不包含认证请求头。
@@ -328,6 +348,106 @@ pub struct InlineContext {
     pub cursor_col: usize,
     /// 用户的指示。
     pub instruction: String,
+    /// 当前文件引用的其他文件（AutoHotkey 的 `#Include`），连同内容一起发给模型作为只读
+    /// 参考；没有时为空。放在系统指示中：同一文件的多次请求前缀不变，可命中模型服务的上下文
+    /// 缓存。
+    pub references: Vec<InlineReference>,
+}
+
+/// 行内编辑的引用文件：只供模型查阅其 API，不提出修改。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineReference {
+    /// 文件的显示名。
+    pub name: String,
+    /// 文件的完整路径。
+    pub path: String,
+    /// 文件内容（LF 换行）；超过总预算时只含开头部分。
+    pub content: String,
+    /// `content` 是否被截断。
+    pub truncated: bool,
+}
+
+/// `AutoHotkey` 源码中的一条 `#Include`（或 `#IncludeAgain`）指令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AhkInclude {
+    /// 指令给出的路径，可能含有 `%A_ScriptDir%` 这类变量；`<库名>` 形式时为库名。
+    pub path: String,
+    /// 是 `<库名>` 形式：从 `Lib` 目录加载。
+    pub library: bool,
+    /// 带 `*i`：文件不存在时不报错。
+    pub optional: bool,
+}
+
+/// 返回 `AutoHotkey` 源码中的 `#Include` / `#IncludeAgain` 指令，按出现顺序。
+///
+/// 只取不在 `;` 行注释和 `/* */` 块注释里的指令行；路径后面同一行的 `;` 注释去掉。
+pub fn ahk_includes(text: &str) -> Vec<AhkInclude> {
+    let mut includes = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if in_block {
+            in_block = !trimmed.contains("*/");
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            in_block = !trimmed.contains("*/");
+            continue;
+        }
+        let Some(rest) =
+            directive_arg(trimmed, "#includeagain").or_else(|| directive_arg(trimmed, "#include"))
+        else {
+            continue;
+        };
+        let arg = strip_comment(rest).trim();
+        let (optional, arg) = match arg.strip_prefix("*i") {
+            Some(rest) if rest.chars().next().is_some_and(char::is_whitespace) => {
+                (true, rest.trim_start())
+            }
+            _ => (false, arg),
+        };
+        let arg = arg.trim_matches('"').trim();
+        if arg.is_empty() {
+            continue;
+        }
+        let (path, library) = match arg.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
+            Some(name) => (name.trim().to_owned(), true),
+            None => (arg.to_owned(), false),
+        };
+        includes.push(AhkInclude {
+            path,
+            library,
+            optional,
+        });
+    }
+    includes
+}
+
+/// 返回 `line` 以 `keyword`（不分大小写）开头且后面跟着空白时的参数部分。
+fn directive_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+    let head = line.get(..keyword.len())?;
+    if !head.eq_ignore_ascii_case(keyword) {
+        return None;
+    }
+    let rest = &line[keyword.len()..];
+    rest.starts_with(char::is_whitespace)
+        .then(|| rest.trim_start())
+}
+
+/// 去掉行尾注释：从行首或跟在空白之后的第一个 `;` 起是注释。
+fn strip_comment(arg: &str) -> &str {
+    for (i, c) in arg.char_indices() {
+        if c == ';'
+            && (i == 0
+                || arg[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace))
+        {
+            return &arg[..i];
+        }
+    }
+    arg
 }
 
 /// 行内编辑的回答无法使用的原因。序号均从 1 起。
@@ -364,10 +484,37 @@ Rules:
 - Change only what the instruction asks for. Keep the file's indentation and line endings.
 - When no change is needed, reply {\"edits\":[]}.";
 
+/// 系统指示中引用文件的说明：出现在各引用文件之前。
+const REFERENCES_NOTE: &str = "\
+The current file includes the files below (read-only reference). Use the functions and classes
+they define exactly as declared; do not propose edits to these files.";
+
 /// 返回行内编辑请求的系统指示和用户内容。
 ///
-/// 用户内容依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。
+/// 系统指示为固定的规则，加上当前文件引用的其他文件（如 `AutoHotkey` 的 `#Include`）；用户内容
+/// 依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。引用文件放在
+/// 系统指示里，同一文件的多次请求前缀相同，便于模型服务命中上下文缓存。
 pub fn inline_request(context: &InlineContext) -> (String, String) {
+    let mut system = INLINE_INSTRUCTIONS.to_owned();
+    if !context.references.is_empty() {
+        system.push_str("\n\n");
+        system.push_str(REFERENCES_NOTE);
+        for reference in &context.references {
+            let _ = write!(
+                system,
+                "\n\n<included_file name=\"{}\" path=\"{}\">\n",
+                reference.name, reference.path
+            );
+            system.push_str(&reference.content);
+            if !reference.content.ends_with('\n') {
+                system.push('\n');
+            }
+            if reference.truncated {
+                system.push_str("[rest of this file omitted]\n");
+            }
+            system.push_str("</included_file>");
+        }
+    }
     let mut input = String::new();
     match &context.path {
         Some(path) if !path.is_empty() => {
@@ -426,7 +573,7 @@ pub fn inline_request(context: &InlineContext) -> (String, String) {
     input.push_str("\nInstruction:\n");
     input.push_str(context.instruction.trim());
     input.push('\n');
-    (INLINE_INSTRUCTIONS.to_owned(), input)
+    (system, input)
 }
 
 /// 解析行内编辑的回答：取出 `edits` 数组中的每一项。
