@@ -18,6 +18,8 @@ pub(in crate::app) struct DeferredPress {
     pub(in crate::app) at: (f32, f32),
     target: Target,
     page: Option<(cpui_render::Rect, crate::app::plugins::page_input::PageHit)>,
+    /// 按在页面的树形列表上时所按的项。
+    row: Option<crate::app::plugins::page_input::PageItem>,
 }
 
 use std::time::Instant;

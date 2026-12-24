@@ -508,6 +508,7 @@ impl App {
             return;
         };
         page.sync_view();
+        let moved = page.sync_trees();
         if let Some(Reveal::Field(id, _)) = &page.view.reveal
             && page.action_of(id) != Some(PageAction::Field)
         {
@@ -522,6 +523,9 @@ impl App {
         }
         if typing && page.focused_input().is_none() && !self.ink_typing(doc) {
             self.leave_page_field(doc);
+        }
+        for (id, item) in moved {
+            self.report_tree_selection(doc, id, item);
         }
     }
 }

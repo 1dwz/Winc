@@ -103,6 +103,10 @@ fn limits() -> Json {
         ("tooltip", number(nodes::MAX_TOOLTIP)),
         ("listItems", number(nodes::MAX_LIST_ITEMS)),
         ("tabs", number(nodes::MAX_TABS)),
+        ("treeItems", number(pages::MAX_TREE_ITEMS)),
+        ("treeDepth", number(pages::MAX_TREE_DEPTH)),
+        ("treeItemId", number(nodes::item_tree::MAX_ITEM_ID)),
+        ("treeItemText", number(nodes::item_tree::MAX_ITEM_TEXT)),
         ("gap", Json::Number(nodes::MAX_GAP)),
         ("options", number(nodes::controls::MAX_OPTIONS)),
         ("dropdown", number(nodes::controls::MAX_DROPDOWN)),
@@ -226,7 +230,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(43.0)),
+        ("revision", Json::Number(44.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -353,6 +357,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop",
                 ),
                 ("tabs", "id kind titles children selected"),
+                (
+                    "tree",
+                    "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
+                ),
             ]),
         ),
         (
@@ -363,6 +371,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("slider", "value"),
                 ("play", "value playing repeat"),
                 ("tabs", "selected"),
+                ("tree", "selected expanded"),
             ]),
         ),
         (
@@ -383,7 +392,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageOpened", "tab path remote preview width height"),
                 ("winc/pageClosed", "tab"),
                 ("winc/pageMoved", "page tab path remote width height"),
-                ("winc/click", "tab id url version view snapshot position"),
+                (
+                    "winc/click",
+                    "tab id item url version view snapshot position",
+                ),
                 ("winc/activate", "page tab id version"),
                 ("winc/submit", "tab version"),
                 ("winc/key", "page tab id key"),
@@ -395,7 +407,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "document revision edits edits.start edits.end edits.text edits.snippet",
                 ),
                 ("winc/input", "tab version"),
-                ("winc/change", "tab version"),
+                ("winc/change", "tab item version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),
                 (
                     "winc/viewTile",

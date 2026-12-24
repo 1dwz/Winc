@@ -6,6 +6,7 @@
 mod code_cell;
 mod controls;
 mod document;
+mod item_tree;
 mod media;
 mod rich;
 mod tabs;
@@ -27,9 +28,9 @@ use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
 use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::plugin_page::{
-    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageBars,
-    PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line,
-    heading_size, page_column, text_line,
+    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey, ListItem, PROGRESS_H,
+    PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size,
+    heading_line, heading_size, page_column, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -334,7 +335,7 @@ struct RowPaint {
     doc: DocumentId,
     stamp: (u64, u64, u64, u32),
     controls: crate::app::plugins::pages::controls::Controls,
-    labels: HashMap<u32, HashMap<String, String>>,
+    labels: Labels,
     readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 正文列的左边。
     left: f32,
@@ -357,6 +358,8 @@ struct RowPaint {
     background: bool,
     /// 页面的底色。
     base: Color,
+    /// 页面是否停靠在侧栏、面板等处。这样的页面中，占满正文列的树形列表铺到页面两侧。
+    docked: bool,
     bars: PageBars,
     selecting: bool,
     mark: Option<std::ops::Range<usize>>,
@@ -369,21 +372,33 @@ struct RowPaint {
 
 /// 同一布局的字号固定，截短后保留结果，避免滚动时重复分割字素。
 fn clipped<'a>(
-    labels: &'a mut HashMap<u32, HashMap<String, String>>,
+    labels: &'a mut Labels,
     frame: &mut Frame<'_>,
     text: &'a str,
     size: f32,
     width: f32,
 ) -> &'a str {
+    clipped_with(labels, frame, text, (size, width), false)
+}
+
+/// 与 [`clipped`] 相同，`end` 为真时从末尾截短，否则从中间截短。同一种截法的字号须相同。
+fn clipped_with<'a>(
+    labels: &'a mut Labels,
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    (size, width): (f32, f32),
+    end: bool,
+) -> &'a str {
     if text.is_empty() || frame.measure(Font::ui(size), text) <= width {
         return text;
     }
-    let at_width = labels.entry(width.to_bits()).or_default();
+    let at_width = labels.entry((width.to_bits(), end)).or_default();
     if !at_width.contains_key(text) {
-        at_width.insert(
-            text.to_owned(),
-            ellipsize(frame, text, size, width).into_owned(),
-        );
+        let short = match end {
+            true => truncate_end(frame, text, size, width),
+            false => ellipsize(frame, text, size, width),
+        };
+        at_width.insert(text.to_owned(), short.into_owned());
     }
     &at_width[text]
 }
@@ -462,6 +477,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         return;
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
+    let docked = page.docked();
     let (left, width, pad) = page_column(area, tree.wide);
     let mut bars = cached
         .as_mut()
@@ -729,6 +745,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         editing_room,
         background: background.is_some(),
         base,
+        docked,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
     };
@@ -840,6 +857,7 @@ fn draw_row(
             click,
             drop,
             selected,
+            full,
             ..
         } => {
             let base = paint.base;
@@ -873,7 +891,11 @@ fn draw_row(
                     true,
                 );
             }
-            let track = rect.inset(0.0, *pad);
+            let mut track = rect.inset(0.0, *pad);
+            // 树形列表铺到页面两侧，所在容器的裁剪范围和滚动条随之放宽。
+            if *full && paint.docked {
+                (track.x, track.w) = (area.x, area.w);
+            }
             let max = (content.h - track.h).max(0.0);
             let offset = key
                 .as_ref()
@@ -1156,6 +1178,7 @@ fn draw_row(
             let line = Rect::new(x, y.round(), row.w, 1.0).intersect(area);
             frame.rect(line, app.palette.separator);
         }
+        RowKind::Tree(id, rows) => item_tree::draw(app, frame, paint, (id, rows), rect),
         RowKind::TabStrip { key, titles, open } => {
             tabs::draw_strip(app, frame, paint, (key, titles, *open), rect);
         }
