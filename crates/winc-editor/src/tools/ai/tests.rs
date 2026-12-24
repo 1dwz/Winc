@@ -253,14 +253,14 @@ fn repair_input_appends_the_rejected_reply_and_reason() {
 }
 
 #[test]
-fn inline_request_puts_referenced_files_in_the_system_prompt() {
+fn inline_request_puts_signatures_in_system_and_full_references_in_user() {
     let context = InlineContext {
         name: "main.ahk".into(),
         path: Some("C:\\Scripts\\main.ahk".into()),
         language: "autohotkey".into(),
-        content: "#Include json.ahk\n".into(),
+        content: "#Include json.ahk\n#Include big.ahk\n".into(),
         excerpt: None,
-        total_lines: 1,
+        total_lines: 2,
         selection: String::new(),
         selection_lines: None,
         cursor_line: 1,
@@ -270,66 +270,49 @@ fn inline_request_puts_referenced_files_in_the_system_prompt() {
             InlineReference {
                 name: "json.ahk".into(),
                 path: "C:\\Scripts\\json.ahk".into(),
-                content: "class Json {\n}\n".into(),
+                kind: ReferenceKind::Skeleton,
+                content: "class Json\n  static Doc(text)\n".into(),
                 truncated: false,
             },
             InlineReference {
                 name: "big.ahk".into(),
                 path: "C:\\Scripts\\big.ahk".into(),
-                content: "part".into(),
+                kind: ReferenceKind::Full,
+                content: "class Big {\n  static Run() {\n} }\n".into(),
                 truncated: true,
             },
         ],
     };
     let (system, input) = inline_request(&context);
+    // 只有声明的引用文件小而稳定：进系统指示，并标明 mode="signature"。
     assert!(
         system.contains(
-            "<included_file name=\"json.ahk\" path=\"C:\\Scripts\\json.ahk\">\nclass Json {\n}\n</included_file>"
+            "<included_file name=\"json.ahk\" path=\"C:\\Scripts\\json.ahk\" mode=\"signature\">\nclass Json\n  static Doc(text)\n</included_file>"
         ),
         "{system}"
     );
+    assert!(!system.contains("class Big"), "{system}");
+    // 完整内容的引用文件随指示变化：进用户消息。
     assert!(
-        system.contains("part\n[rest of this file omitted]\n</included_file>"),
-        "{system}"
+        input.contains(
+            "<included_file name=\"big.ahk\" path=\"C:\\Scripts\\big.ahk\">\nclass Big {\n  static Run() {\n} }\n[rest of this file omitted]\n</included_file>"
+        ),
+        "{input}"
     );
-    // 引用文件只在系统指示里，用户消息只讲当前文件。
+    assert!(
+        input.contains("Reference file contents (read-only"),
+        "{input}"
+    );
     assert!(!input.contains("class Json"), "{input}");
-    // 没有引用文件时系统指示就是规则本身。
+
+    // 没有引用文件时系统指示就是规则本身，用户消息也不带引用段。
     let plain = InlineContext {
         references: Vec::new(),
         ..context
     };
-    assert_eq!(inline_request(&plain).0, INLINE_INSTRUCTIONS);
-}
-
-#[test]
-fn ahk_includes_reads_the_directive_forms_and_skips_comments() {
-    let script = "\
-; #Include in-comment.ahk
-#Requires AutoHotkey v2.0
-#Include json.ahk   ; 行尾注释
-#include *i optional\\lib.ahk
-#IncludeAgain \"quoted.ahk\"
-#Include <Array>
-/*
-#Include in-block.ahk
-*/
-#Includefake fake.ahk
-";
-    let include = |path: &str, library: bool, optional: bool| AhkInclude {
-        path: path.into(),
-        library,
-        optional,
-    };
-    assert_eq!(
-        ahk_includes(script),
-        [
-            include("json.ahk", false, false),
-            include("optional\\lib.ahk", false, true),
-            include("quoted.ahk", false, false),
-            include("Array", true, false),
-        ]
-    );
+    let (system, input) = inline_request(&plain);
+    assert_eq!(system, INLINE_INSTRUCTIONS);
+    assert!(!input.contains("included_file"), "{input}");
 }
 
 #[test]

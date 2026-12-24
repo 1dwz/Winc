@@ -236,11 +236,13 @@ impl App {
             )
         };
         let language = document.highlighter.language().id.to_owned();
-        // AutoHotkey 文件：把 `#Include` 的库文件连同内容一起发送，模型才能按真实 API 修改。
+        // AutoHotkey 文件：把 `#Include` 的库文件发给模型作只读参考（用到的库发完整内容，其余
+        // 只发声明骨架），模型才能按真实 API 修改。
         let references = match (language.as_str(), document.path.as_deref()) {
-            ("autohotkey", Some(path)) if !winc_backend::is_remote(path) => {
-                self.ai.includes.collect(path, &text.substring(0, end))
-            }
+            ("autohotkey", Some(path)) if !winc_backend::is_remote(path) => self
+                .ai
+                .includes
+                .collect(path, &text.substring(0, end), instruction),
             _ => Vec::new(),
         };
         Some(InlineContext {

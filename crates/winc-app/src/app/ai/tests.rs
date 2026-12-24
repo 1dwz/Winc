@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use winc_config::{Config, Json};
 use winc_core::Selection;
 use winc_editor::Editor;
+use winc_editor::ai::ReferenceKind;
 use winc_editor::format::Cancel;
 
 /// 返回打开了未命名文档 `title`（内容为 `text`）的应用和文档编号。
@@ -756,7 +757,11 @@ fn ahk_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, DocumentId, App)
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
+        let path = dir.join(file);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, text).unwrap();
     }
     let mut editor = Editor::default();
     editor.open_folder(&dir).unwrap();
@@ -765,48 +770,74 @@ fn ahk_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, DocumentId, App)
     (dir, id, App::for_test(editor, Config::default()))
 }
 
-/// AutoHotkey 文件：`#Include` 的库文件内容随系统指示一起发送；库文件在磁盘上变了，下一次
-/// 请求发送新内容（缓存按文件戳失效）。
+/// AutoHotkey 文件：正文用到的库（出现 `Json.`）发完整内容并放在用户消息里，没用到的库只发
+/// 声明骨架并放在系统指示里（`mode="signature"`）；库文件在磁盘上变了，下一次请求发送新
+/// 内容（缓存按文件戳失效）。
 #[test]
-fn ahk_document_sends_the_included_library_content_in_the_system_prompt() {
+fn ahk_document_sends_the_used_library_in_full_and_others_as_signatures() {
     let (dir, id, mut app) = ahk_project(
         "basic",
         &[
-            ("lib.ahk", "class Json {\n  static Doc(text) => text\n}\n"),
+            ("json.ahk", "class Json {\n  static Doc(text) => text\n}\n"),
+            (
+                "other.ahk",
+                "class Other {\n  static Big() {\n    return 1\n  }\n}\n",
+            ),
             (
                 "main.ahk",
-                "#Include *i lib.ahk\n#Include missing.ahk\nMsgBox Json.Doc('x')\n",
+                "; 中文注释：Json.Doc 的用法\n#Include *i json.ahk\n#Include other.ahk\n#Include missing.ahk\nMsgBox Json.Doc('x')\n",
             ),
         ],
     );
     let context = app.inline_context(id, "x").unwrap();
     assert_eq!(context.language, "autohotkey");
-    assert_eq!(context.references.len(), 1, "{:?}", context.references);
-    assert_eq!(context.references[0].name, "lib.ahk");
-    assert!(context.references[0].path.ends_with("lib.ahk"));
+    assert_eq!(context.references.len(), 2, "{:?}", context.references);
+    let json = context
+        .references
+        .iter()
+        .find(|file| file.name == "json.ahk")
+        .unwrap();
+    assert_eq!(json.kind, ReferenceKind::Full);
+    assert!(json.path.ends_with("json.ahk"));
     assert_eq!(
-        context.references[0].content,
+        json.content,
         "class Json {\n  static Doc(text) => text\n}\n"
     );
-    let (system, _) = ai::inline_request(&context);
+    let other = context
+        .references
+        .iter()
+        .find(|file| file.name == "other.ahk")
+        .unwrap();
+    assert_eq!(other.kind, ReferenceKind::Skeleton);
+    assert_eq!(other.content, "class Other\n  static Big()\n");
+
+    let (system, input) = ai::inline_request(&context);
     assert!(
-        system.contains("<included_file name=\"lib.ahk\""),
+        system.contains("<included_file name=\"other.ahk\""),
         "{system}"
     );
-    assert!(system.contains("static Doc(text) => text"), "{system}");
+    assert!(system.contains("mode=\"signature\""), "{system}");
+    assert!(system.contains("static Big()"), "{system}");
+    assert!(!system.contains("return 1"), "{system}");
+    assert!(
+        input.contains("<included_file name=\"json.ahk\""),
+        "{input}"
+    );
+    assert!(input.contains("static Doc(text) => text"), "{input}");
 
     // 改了库文件（长度也变，不依赖修改时间的精度）：下一次请求发送新内容。
     std::fs::write(
-        dir.join("lib.ahk"),
+        dir.join("json.ahk"),
         "class Json {\n  static Doc(text) => text\n  static Parse() => 1\n}\n",
     )
     .unwrap();
     let context = app.inline_context(id, "x").unwrap();
-    assert!(
-        context.references[0].content.contains("static Parse"),
-        "{:?}",
-        context.references[0].content
-    );
+    let json = context
+        .references
+        .iter()
+        .find(|file| file.name == "json.ahk")
+        .unwrap();
+    assert!(json.content.contains("static Parse"), "{:?}", json.content);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -816,10 +847,16 @@ fn ahk_includes_are_followed_recursively_and_once() {
     let (dir, id, mut app) = ahk_project(
         "recursive",
         &[
-            ("a.ahk", "#Include b.ahk\nexec_a()\n"),
-            ("b.ahk", "#Include a.ahk\n#Include c.ahk\nexec_b()\n"),
-            ("c.ahk", "exec_c()\n"),
-            ("main.ahk", "#Include a.ahk\n#Include c.ahk\nmain()\n"),
+            (
+                "a.ahk",
+                "#Include b.ahk\nclass A {\n  static Run() {\n  }\n}\n",
+            ),
+            ("b.ahk", "#Include a.ahk\n#Include c.ahk\nclass B {\n}\n"),
+            ("c.ahk", "class C {\n}\n"),
+            (
+                "main.ahk",
+                "#Include a.ahk\n#IncludeAgain a.ahk\n#Include c.ahk\nmain()\n",
+            ),
         ],
     );
     let context = app.inline_context(id, "x").unwrap();
@@ -829,6 +866,43 @@ fn ahk_includes_are_followed_recursively_and_once() {
         .map(|file| file.name.as_str())
         .collect();
     assert_eq!(names, ["a.ahk", "c.ahk", "b.ahk"], "{names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `#Include <库名>` 在脚本目录的 `Lib` 下找；`#Include <目录>` 改变后续指令的基准目录；
+/// `%A_ScriptDir%` 展开成脚本目录。
+#[test]
+fn ahk_include_paths_follow_the_loader_rules() {
+    let (dir, id, mut app) = ahk_project(
+        "paths",
+        &[
+            ("Lib/Arr.ahk", "class Arr {\n}\n"),
+            ("sub/extra.ahk", "class Extra {\n}\n"),
+            (
+                "main.ahk",
+                "#Include <Arr>\n#Include %A_ScriptDir%\\sub\n#Include extra.ahk\nArr.Foo()\n",
+            ),
+        ],
+    );
+    let context = app.inline_context(id, "x").unwrap();
+    let names: Vec<&str> = context
+        .references
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["Arr.ahk", "extra.ahk"], "{names:?}");
+    let arr = context
+        .references
+        .iter()
+        .find(|file| file.name == "Arr.ahk")
+        .unwrap();
+    assert_eq!(arr.kind, ReferenceKind::Full);
+    let extra = context
+        .references
+        .iter()
+        .find(|file| file.name == "extra.ahk")
+        .unwrap();
+    assert_eq!(extra.kind, ReferenceKind::Skeleton);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
