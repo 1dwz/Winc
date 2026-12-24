@@ -215,7 +215,9 @@ impl App {
                 curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
                 // 可能等待用户解锁钥匙串，只在这个后台线程中读取。
                 endpoint.api_key = ai_key::effective(endpoint.api_key.take());
-                let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
+                // 会话标识用仓库根：同一仓库的指令与系统指示不变时标识不变，缓存才能命中。
+                let scope = root.display().to_string();
+                let reply = ai::complete(&endpoint, &system, &input, &scope, curl, &cancel);
                 let empty = t!("git-generate-empty").to_owned();
                 reply.map_err(|error| {
                     crate::app::ai::describe(error, endpoint.verify_certificate, &empty)

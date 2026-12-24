@@ -29,6 +29,7 @@
 | `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
 | `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
 | `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
+| `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
 
 
 ## AI：行内编辑与内置终端中的 pi
@@ -40,6 +41,7 @@
 - 回答格式：一个 JSON 对象 `{"edits":[{"find":"…","replace":"…"}]}`（允许代码块包装）。每处 `find` 必须在当前全文里**恰好出现一次**，范围不得重叠；`winc_editor::ai::parse_inline_edits` / `apply_inline_edits` 负责解析与应用，失败给出第几处、找不到 / 重复出现 / 重叠的中文原因。一次回答可改多处，全部写进**一个** `Transaction`（一次撤销回退全部修改）。
 - 收到回答后以当前文档为准生成提案：在只读差异标签（标题「AI 编辑：文件名」）里展示「当前 / AI 建议」。状态栏提示「Enter 接受 · Esc 拒绝」。Enter 应用并回到原文档；Esc 丢弃。关闭差异标签、文档在等待确认时被改过（revision 变了）、或再次按 `Ctrl+I`，都会丢弃提案且不动文档。请求进行中再按 `Ctrl+I` 取消。
 - 实现：`crates/winc-editor/src/tools/ai.rs`（上下文、解析、应用，纯函数 + 测试）、`crates/winc-app/src/app/ai.rs`（状态机、请求、确认）、`app/ai/bridge.rs`（下节）。
+- 请求头 `session-id`（命中上游缓存用）：每次请求按 `winc-` + FNV-1a（接口地址、模型、会话作用域、系统指示）的 16 位十六进制算一个会话标识（`winc_editor::ai::session_id`）。行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；同一文件改正文、换选区、换指示都不改变它。网关（manifold 透传、sensenova-gateway 的 `resolveSessionID` 认这个头）据此把请求粘到同一个上游账号，而上游的上下文缓存以（账号, 会话）为作用域，所以稳定前缀（规则 + `#Include` 的库文件全文）能命中。`ai.headers` 里配了同名头则以配置的为准。
 - AutoHotkey 上下文增强（`crates/winc-app/src/app/ai/includes.rs`）：当前文档是 `autohotkey` 且有磁盘路径时，解析正文的 `#Include` / `#IncludeAgain`（跳过 `;` 行注释与 `/* */` 块注释，去掉行尾注释；支持 `*i` 可选、`<库名>` 在 `Lib/` 下找；展开 `%A_ScriptDir%` / `%A_LineFile%` / `%A_MyDocuments%` 与环境变量），递归读取（最多 4 层、16 个文件、合计 192 Ki 字符，超出截断并注 `[rest of this file omitted]`），去重（规范化路径），读不到的文件跳过。内容以 `<included_file name="…" path="…">` 形式放在**系统指示**的规则后面（只读参考、不得修改它们）；同一文件反复请求时这一段逐字节不变，服务端的上下文前缀缓存可命中。读取按（大小, 修改时间）缓存，文件变了才重新读盘；不依赖工作区，未命名文档自然没有引用。OpenAI 系协议自动缓存前缀；Anthropic（Messages）协议的 `system` 达到 2048 字符时发成带 `cache_control: {"type":"ephemeral"}` 的内容块。
 - `context.json` 的 `active` 多了 `includes`：当前 AHK 文件 `#Include` 的路径原文（其他语言为空数组），pi 插件在上下文文字里列出这些文件，需要时自行读取。
 - 键位变动：三个预设（IDEA / VS Code / Eclipse）里 `Ctrl+I` / `⌘I` 都改为 `inlineAi`。原先占用它的 `LspComplete` 只保留 `Ctrl+Space`，`MarkdownItalic` 的默认键被移除（仍可在命令面板或自定义键位里绑定）。`winc-keymap` 测试 `ctrl_i_runs_inline_ai_in_every_preset_and_never_completion` 验证 3 预设 × 3 系统。

@@ -350,3 +350,36 @@ fn messages_protocol_caches_a_long_system_prompt() {
         .compact();
     assert!(short.contains("\"system\":\"S\""), "{short}");
 }
+
+#[test]
+fn session_id_is_stable_for_the_same_stable_prefix() {
+    let base = endpoint(AiProtocol::ChatCompletions);
+    let scope = "C:\\Scripts\\main.ahk";
+    let system = "规则 + 库文件内容";
+    let id = session_id(&base, scope, system);
+    assert!(id.starts_with("winc-") && id.len() == 21, "{id}");
+    // 接口、模型、文档标识与系统指示都相同：标识不变（改当前文件、换选区、换指示不影响它）。
+    assert_eq!(id, session_id(&base, scope, system));
+    // 换了文档、模型、接口或系统指示（如库文件内容变了）：标识跟着变。
+    assert_ne!(id, session_id(&base, "C:\\Scripts\\other.ahk", system));
+    assert_ne!(id, session_id(&base, scope, "规则 + 新的库文件内容"));
+    let other_model = Endpoint {
+        model: "m2".into(),
+        ..endpoint(AiProtocol::ChatCompletions)
+    };
+    assert_ne!(id, session_id(&other_model, scope, system));
+
+    // 请求头里带上这个标识；配置了同名请求头时以配置的为准。
+    let config = curl_config(&base, system, "U", scope);
+    assert!(
+        config.contains(&format!("header = \"session-id: {id}\"\n")),
+        "{config}"
+    );
+    let custom = Endpoint {
+        headers: BTreeMap::from([("Session-Id".to_owned(), "mine".to_owned())]),
+        ..endpoint(AiProtocol::ChatCompletions)
+    };
+    let config = curl_config(&custom, system, "U", scope);
+    assert!(config.contains("header = \"Session-Id: mine\""), "{config}");
+    assert!(!config.contains("header = \"session-id: winc-"), "{config}");
+}

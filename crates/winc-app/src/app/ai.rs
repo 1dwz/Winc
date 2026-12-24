@@ -174,12 +174,15 @@ impl App {
             attempt,
         });
         let sender = self.ai.results.0.clone();
+        // 会话标识用文档的完整路径（未命名文档用名字）：同一文件的稳定前缀（规则 + `#Include`
+        // 的库文件）不变，标识也不变，网关按它把请求粘到同一个上游账号，上游缓存才能命中。
+        let scope = context.path.clone().unwrap_or_else(|| context.name.clone());
         self.spawn_blocking_then(UserEvent::AiInline, move || {
             // 以本应用的名称和版本表明客户端；`ai.headers` 中的同名请求头优先。
             let mut curl = crate::web::ai_curl();
             curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
             let empty = t!("ai-inline-empty-reply").to_owned();
-            let result = ai::complete(&endpoint, &system, &input, curl, &cancel)
+            let result = ai::complete(&endpoint, &system, &input, &scope, curl, &cancel)
                 .map_err(|error| describe(error, endpoint.verify_certificate, &empty));
             let _ = sender.send(Outcome::Inline(id, result));
         });

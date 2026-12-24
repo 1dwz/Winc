@@ -86,6 +86,8 @@ pub enum AiError {
 /// 以 `system` 为指示、`input` 为用户消息请求一次回答，返回生成的文本，去掉首尾空白和推理
 /// 模型写在正文开头的 `<think>` 段。
 ///
+/// `scope` 是会话作用域的标识（行内编辑用文档的完整路径，提交信息用仓库根）：它和接口地址、
+/// 模型、`system` 一起算出发给服务端的 `session-id` 请求头（见 [`session_id`]）。
 /// `curl` 是已设好代理等选项的命令。会等待网络，应在后台线程调用，最长等待
 /// [`Endpoint::timeout`] 秒，可经 `cancel` 取消。
 ///
@@ -96,10 +98,11 @@ pub fn complete(
     endpoint: &Endpoint,
     system: &str,
     input: &str,
+    scope: &str,
     mut curl: Command,
     cancel: &Cancel,
 ) -> Result<String, AiError> {
-    let config = curl_config(endpoint, system, input);
+    let config = curl_config(endpoint, system, input, scope);
 
     curl.args(RESPONSE_ARGS)
         .args(["--max-time", &endpoint.timeout.to_string()])
@@ -140,7 +143,7 @@ pub fn complete(
 }
 
 /// 构造经标准输入传给 `curl` 的请求选项。配置的请求头代替同名（不分大小写）的内置请求头。
-fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
+fn curl_config(endpoint: &Endpoint, system: &str, input: &str, scope: &str) -> String {
     let (path, body) = request(endpoint, system, input);
     let mut config = String::new();
     if !endpoint.verify_certificate {
@@ -153,9 +156,11 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
             .keys()
             .any(|n| n.eq_ignore_ascii_case(name))
     };
+    let session = ("session-id", session_id(endpoint, scope, system));
     let builtin = [("Content-Type", "application/json".to_owned())]
         .into_iter()
         .chain(headers(endpoint))
+        .chain([session])
         .filter(|(name, _)| !configured(name));
     let custom = (endpoint.headers.iter()).map(|(name, value)| (name.as_str(), value.clone()));
     for (name, value) in builtin.chain(custom) {
@@ -163,6 +168,32 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
     }
     option(&mut config, "data-binary", &body.compact());
     config
+}
+
+/// 返回一次请求的会话标识：`winc-` 加 16 位十六进制的 FNV-1a 哈希，只取决于接口地址、模型、
+/// 会话作用域 `scope`（如文档的完整路径）与系统指示 `system`（行内编辑里是规则和 `#Include`
+/// 的库文件内容）。
+///
+/// 作为 `session-id` 请求头发给网关：网关按它把同一会话的请求粘到同一个上游账号并透传给上游，
+/// 而上游的上下文缓存以（账号, 会话）为作用域——同一文件被编辑、选区或指示变了都不影响这个
+/// 标识，稳定前缀（规则 + 库文件）就能命中缓存。`ai.headers` 里配置了同名请求头时以配置的为准。
+pub fn session_id(endpoint: &Endpoint, scope: &str, system: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in [
+        endpoint.base_url.as_str(),
+        endpoint.model.as_str(),
+        scope,
+        system,
+    ] {
+        for &byte in part.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        // 段之间的分隔，避免两段拼接后相同时哈希也相同。
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("winc-{hash:016x}")
 }
 
 /// 返回请求的路径（接在接口地址之后）和正文；`system` 为空时不带系统指示。
