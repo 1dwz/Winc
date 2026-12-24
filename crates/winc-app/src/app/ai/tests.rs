@@ -39,6 +39,8 @@ fn reply(app: &mut App, doc: DocumentId, reply: &str) {
         id,
         doc,
         cancel: Cancel::default(),
+        instruction: "test".into(),
+        attempt: 0,
     });
     app.inline_replied(id, Ok(reply.to_owned()));
 }
@@ -613,4 +615,135 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
             == 1
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 文件是 CRLF、模型在 JSON 里写 LF（最常见的失败）：照样找到并应用，文档保持 CRLF；
+/// 发给模型的上下文统一是 LF。
+#[test]
+fn crlf_document_accepts_lf_find_and_keeps_its_line_endings() {
+    const CRLF: &str = "let a = 1;\r\nlet b = 2;\r\n";
+    let (mut app, id) = app_with("main.rs", CRLF);
+    let context = app.inline_context(id, "x").unwrap();
+    assert!(!context.content.contains('\r'), "{:?}", context.content);
+    reply(
+        &mut app,
+        id,
+        r#"{"edits":[{"find":"let a = 1;\nlet b = 2;","replace":"let a = 10;\nlet b = 20;"}]}"#,
+    );
+    assert!(app.inline_proposal_active());
+    app.accept_inline_ai();
+    assert_eq!(text(&app, id), "let a = 10;\r\nlet b = 20;\r\n");
+}
+
+/// 用本地假的 Chat Completions 服务器跑完整请求：第一次回答的原文找不到，Winc 把被拒的回答
+/// 与拒因带回让模型重答一次，第二次可用的修改进入差异确认。
+#[test]
+fn unusable_reply_is_retried_once_with_the_reason() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    use winc_config::AiProtocol;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let replies = [
+        r#"{"edits":[{"find":"NOT IN THE FILE","replace":"x"}]}"#,
+        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
+    ];
+    let server = std::thread::spawn(move || {
+        let mut requests: Vec<String> = Vec::new();
+        for reply in replies {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break Some(stream),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            break None;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break None,
+                }
+            };
+            let Some(mut stream) = stream else { break };
+            stream.set_nonblocking(false).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            let mut expect = false;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                if lower.starts_with("expect:") {
+                    expect = true;
+                }
+            }
+            if expect {
+                stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+                stream.flush().unwrap();
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            requests.push(String::from_utf8_lossy(&body).into_owned());
+            let payload = Json::object([(
+                "choices",
+                Json::Array(vec![Json::object([(
+                    "message",
+                    Json::object([("content", Json::String(reply.to_owned()))]),
+                )])]),
+            )])
+            .compact();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        }
+        requests
+    });
+
+    let config = Config {
+        ai_protocol: Some(AiProtocol::ChatCompletions),
+        ai_base_url: Some(format!("http://127.0.0.1:{port}")),
+        ai_model: Some("m".into()),
+        ai_timeout: Some(10),
+        ..Config::default()
+    };
+    let mut editor = Editor::default();
+    let index = editor.open_untitled_with("main.rs", TWO_LINES);
+    let id = editor.documents[index].id;
+    let mut app = App::for_test(editor, config);
+
+    // 测试里后台任务同步执行：重答完成后提案已经打开。
+    app.start_inline_ai(id, "rename a");
+    assert!(app.inline_proposal_active(), "重答成功后应打开差异标签");
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2, "应发出两次请求");
+    assert!(
+        !requests[0].contains("rejected and NOT applied"),
+        "第一次是原始请求：{}",
+        requests[0]
+    );
+    assert!(
+        requests[1].contains("rejected and NOT applied")
+            && requests[1].contains("Reason: ")
+            && requests[1].contains("NOT IN THE FILE"),
+        "第二次应带上被拒的回答和拒因：{}",
+        requests[1]
+    );
+
+    app.accept_inline_ai();
+    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
 }

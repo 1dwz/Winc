@@ -34,7 +34,7 @@ ai-inline-document-closed = 要修改的文档已关闭
 ai-inline-error-format = 回答不是要求的 JSON
 ai-inline-error-missing = 第 { $n } 处修改缺少 find 或 replace
 ai-inline-error-empty-find = 第 { $n } 处修改的原文为空
-ai-inline-error-not-found = 第 { $n } 处修改的原文在文件中找不到（文档可能已改动）
+ai-inline-error-not-found = 第 { $n } 处修改的原文在文件中找不到（模型引用的文字与文件不一致）
 ai-inline-error-ambiguous = 第 { $n } 处修改的原文在文件中出现 { $count } 次，无法确定改哪一处
 ai-inline-error-overlap = 模型给出的修改范围互相重叠
 
