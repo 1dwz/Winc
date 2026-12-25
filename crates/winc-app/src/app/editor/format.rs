@@ -687,7 +687,8 @@ impl App {
             if configured.is_none() {
                 server = has_signs(task, language.id);
                 let step = lsp::task_step(task);
-                if !server && self.start_lsp_task(step, id, sent.clone(), save, range.is_some()) {
+                let selected = range.as_ref().map(FormatRange::chars);
+                if !server && self.start_lsp_task(step, id, sent.clone(), save, selected, None) {
                     return Ok(());
                 }
             }

@@ -5,10 +5,12 @@
 //! 整理导入只由语言服务器执行。
 //! 请求、超时与结果应用接入统一的 [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
 
+use std::ops::Range;
+
 use winc_core::Indent;
 use winc_lsp::{
     Capabilities, CodeAction, Formatting, InteractiveRequest, InteractiveResponse,
-    PositionEncoding, Range, Request, RequestError, Response, SyncKind, WorkspaceEdit,
+    PositionEncoding, Request, RequestError, Response, SyncKind, WorkspaceEdit,
 };
 
 use super::*;
@@ -61,7 +63,8 @@ impl App {
         let switch = |config: &Config| config.organize_imports_on_save;
         project.and_then(switch).or(switch(&self.config)) == Some(true)
             && !self.excluded_on_save(project, doc.highlighter.language().id)
-            && (self.lsp_task_tool(LspTaskStep::Source(ORGANIZE_IMPORTS), id, false)).is_some()
+            && (self.lsp_task_server(LspTaskStep::Source(ORGANIZE_IMPORTS), id, false, |_| true))
+                .is_some()
     }
 
     /// 保存前整理文档 `id` 的导入，返回保存流程是否由此任务（或文档已有的任务）继续。
@@ -76,7 +79,8 @@ impl App {
         }
         let source = (self.editor.document(id)).and_then(|doc| doc.format_source().ok());
         source.is_some_and(|sent| {
-            self.start_lsp_task(LspTaskStep::Source(ORGANIZE_IMPORTS), id, sent, true, false)
+            let step = LspTaskStep::Source(ORGANIZE_IMPORTS);
+            self.start_lsp_task(step, id, sent, true, None, None)
         })
     }
 
@@ -103,31 +107,42 @@ impl App {
         self.format_or_save(id);
     }
 
-    /// 返回可以对文档 `id` 执行 `step` 的已就绪服务器的显示名，没有时返回 `None`。
+    /// 返回第一个可以对文档 `id` 执行 `step`、且名称符合 `fits` 的已就绪服务器，没有时返回 `None`。
     /// `selection` 为 `true` 时只格式化选中部分。
-    fn lsp_task_tool(&self, step: LspTaskStep, id: DocumentId, selection: bool) -> Option<String> {
+    fn lsp_task_server(
+        &self,
+        step: LspTaskStep,
+        id: DocumentId,
+        selection: bool,
+        fits: impl Fn(&str) -> bool,
+    ) -> Option<ServerKey> {
         let doc = self.editor.document(id)?;
         if doc.in_provisional() || (step != LspTaskStep::Format && selection) {
             return None;
         }
         let dirty = doc.is_dirty();
         self.lsp_find_in(id, |key, caps| {
-            supports(caps, step, selection, dirty).then(|| key.name())
+            (supports(caps, step, selection, dirty) && fits(&key.name())).then(|| key.clone())
         })
     }
 
     /// 尝试把文档 `id`（原快照为 `sent`）的 `step`（格式化，或查询全文修复、整理导入的操作）交给
     /// 已就绪且声明了对应能力的语言服务器处理。返回 `true` 表示已入队并发出请求，`false` 表示无可用
     /// 服务器。
+    ///
+    /// `selected` 是只格式化的部分的字符偏移，给出 `only` 时只交给该服务器。
     pub(super) fn start_lsp_task(
         &mut self,
         step: LspTaskStep,
         id: DocumentId,
         sent: Rope,
         save: bool,
-        selection: bool,
+        selected: Option<Range<usize>>,
+        only: Option<ServerKey>,
     ) -> bool {
-        let Some(tool) = self.lsp_task_tool(step, id, selection) else {
+        let selection = selected.is_some();
+        let server = (only.clone()).or_else(|| self.lsp_task_server(step, id, selection, |_| true));
+        let Some(tool) = server.map(|key| key.name()) else {
             return false;
         };
         let dirty = self.editor.document(id).is_some_and(|doc| doc.is_dirty());
@@ -138,16 +153,15 @@ impl App {
         let sent_ok = match step {
             LspTaskStep::Format => {
                 let tab_size = self.editor.tab_width;
-                self.request_lsp_format_task(id, token, step, move |doc, caps| {
+                self.send_lsp_task(only, id, token, step, move |doc, caps| {
                     supported(caps).then_some(())?;
                     let rope = doc.text().rope()?;
-                    let range = if selection {
-                        Some(Range {
-                            start: caps.encoding.position(rope, doc.selection.from())?,
-                            end: caps.encoding.position(rope, doc.selection.to())?,
-                        })
-                    } else {
-                        None
+                    let range = match &selected {
+                        Some(chars) => Some(winc_lsp::Range {
+                            start: caps.encoding.position(rope, chars.start)?,
+                            end: caps.encoding.position(rope, chars.end)?,
+                        }),
+                        None => None,
                     };
                     let options = Formatting {
                         range,
@@ -157,12 +171,13 @@ impl App {
                     Some(Request::Interactive(InteractiveRequest::Format(options)))
                 })
             }
-            LspTaskStep::Source(kind) | LspTaskStep::ResolveSource(kind) => self
-                .request_lsp_format_task(id, token, step, move |doc, caps| {
+            LspTaskStep::Source(kind) | LspTaskStep::ResolveSource(kind) => {
+                self.send_lsp_task(only, id, token, step, move |doc, caps| {
                     supported(caps).then_some(())?;
                     let rope = doc.text().rope()?;
                     actions_request(doc, caps, 0..rope.len_chars(), Some(kind), save)
-                }),
+                })
+            }
         };
         if !sent_ok {
             return false;
@@ -192,31 +207,60 @@ impl App {
         true
     }
 
-    /// 后台选择工具之后，尝试把任务 `launch` 交给已就绪的语言服务器，返回是否已交给它。
+    /// 发出任务 `token` 的请求：给出 `only` 时只交给该服务器，否则交给第一个能处理的。
+    fn send_lsp_task(
+        &mut self,
+        only: Option<ServerKey>,
+        id: DocumentId,
+        token: u64,
+        step: LspTaskStep,
+        make: impl Fn(&winc_editor::Document, &Capabilities) -> Option<Request> + 'static,
+    ) -> bool {
+        match only {
+            Some(key) => self.request_lsp_format_task_to(id, key, token, step, make),
+            None => self.request_lsp_format_task(id, token, step, make),
+        }
+    }
+
+    /// 后台选择工具之后，尝试由已就绪的语言服务器执行任务 `launch`，返回任务是否已处理。
     ///
-    /// 项目中有使用工具 `plan` 的迹象（如 `.prettierrc`），且它不是该服务器自己的工具时返回
-    /// `false`。
+    /// 项目中有使用工具 `plan` 的迹象（如 `.prettierrc`）时，只交给以它为自己工具的服务器，没有这样
+    /// 的服务器时返回 `false`。
     pub(super) fn launch_lsp(&mut self, launch: &Launch, plan: Option<&Plan>) -> bool {
         let (id, step) = (launch.id, task_step(launch.task));
-        let selection = launch.range.is_some();
-        let Some(server) = self.lsp_task_tool(step, id, selection) else {
+        let selected = launch.range.as_ref().map(FormatRange::chars);
+        let sign = plan.filter(|plan| plan.has_sign()).map(Plan::tool);
+        // Windows 上程序的文件名带扩展名，如 `eslint.cmd`。
+        let sign = sign
+            .as_deref()
+            .map(|tool| Path::new(tool).with_extension(""));
+        let sign = sign.as_deref().and_then(Path::to_str);
+        let server = self.lsp_task_server(step, id, selected.is_some(), |server| {
+            sign.is_none_or(|tool| runs_tool(server, tool))
+        });
+        let Some(server) = server else {
             return false;
         };
-        if plan.is_some_and(|plan| plan.has_sign() && !runs_tool(&server, &plan.tool())) {
-            return false;
-        }
-        // 选择工具期间文档可能已修改，请求针对当前内容。选区已改变时不再处理。
+        // 选择工具期间文档可能已修改，请求针对当前内容。
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
         let Ok(sent) = doc.format_source() else {
             return false;
         };
-        let (from, to) = (doc.selection.from(), doc.selection.to());
-        if (launch.range.as_ref()).is_some_and(|r| *r != FormatRange::new(&sent, from, to)) {
-            return false;
+        // 选中的部分按修改前的内容记录，修改后不再对应。
+        if selected.is_some()
+            && !matches!(&launch.source, LaunchSource::Rope(before) if *before == sent)
+        {
+            if launch.save {
+                self.save_step_done(launch.task, id, None);
+            } else {
+                self.flash(t!("format-modified-during", task = launch.task.key()));
+            }
+            return true;
         }
-        self.start_lsp_task(step, id, sent, launch.save, selection)
+        let only = sign.is_some().then_some(server);
+        self.start_lsp_task(step, id, sent, launch.save, selected, only)
     }
 
     /// 处理语言服务器对格式化或全文修复任务 `token` 的应答。
