@@ -1450,7 +1450,7 @@ fn a_declarative_grant_does_not_activate_a_new_main_process() {
     app.state
         .approve_plugin(approval.key(), &approval.version, &approval.permissions);
     app.receive_plugins(Some(loaded));
-    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust"));
+    assert!(app.plugins.as_ref().unwrap().active.code["test.activation"].follows("rust", None));
 }
 
 #[cfg(test)]

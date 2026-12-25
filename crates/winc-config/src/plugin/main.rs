@@ -31,7 +31,7 @@ pub const MAX_DOCUMENT_LANGUAGES: usize = 64;
 /// `main.completion.triggerCharacters` 最多列出的字符数。
 pub const MAX_COMPLETION_TRIGGERS: usize = 16;
 
-/// 单个页面的 `opens` 最多列出的文件名模式数。
+/// 单个页面的 `opens` 和 `main.documentPatterns` 各自最多列出的文件名模式数。
 pub const MAX_PAGE_OPENS: usize = 32;
 
 /// 插件的主进程。
@@ -45,8 +45,10 @@ pub struct MainProcess {
     pub files: Vec<PathBuf>,
     /// 进程可运行的系统。
     pub platforms: Platforms,
-    /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
+    /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不按语言跟踪文档。
     pub documents: Vec<String>,
+    /// 限定所跟踪文档的文件名模式。`documents` 为空时跟踪符合模式的所有文档，为空时不限文件名。
+    pub document_patterns: Vec<String>,
     /// 按系统与架构声明的预编译程序，没有声明时为空。
     pub binaries: Vec<BinaryEntry>,
     /// 进程参与补全列表的声明，没有声明时为 `None`。
@@ -177,6 +179,9 @@ impl MainProcess {
             ("commands", Json::object(commands)),
             ("documents", patterns(&self.documents)),
         ];
+        if !self.document_patterns.is_empty() {
+            fields.push(("documentPatterns", patterns(&self.document_patterns)));
+        }
         if let Some(completion) = &self.completion {
             fields.push((
                 "completion",
@@ -260,12 +265,15 @@ impl MainProcess {
             line
         };
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
+        let document_patterns =
+            read_patterns(item, "documentPatterns").map_err(|i| i.at("documentPatterns"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
         let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
         let messages = optional_bool(item, "messages")?.unwrap_or_default();
         if let Some(spec) = &completion
+            && (!documents.is_empty() || document_patterns.is_empty())
             && !documents.iter().any(|lang| lang == "*")
             && let Some((index, missing)) = spec
                 .languages
@@ -284,6 +292,7 @@ impl MainProcess {
             files: read_files(item).map_err(|issue| issue.at("files"))?,
             platforms,
             documents,
+            document_patterns,
             binaries,
             completion,
             formatting,

@@ -398,6 +398,7 @@ pub const MAIN_FIELDS: &[&str] = &[
     "files",
     "platforms",
     "documents",
+    "documentPatterns",
     "binaries",
     "completion",
     "formatting",

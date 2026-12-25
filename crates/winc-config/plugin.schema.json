@@ -1413,7 +1413,7 @@
           "$ref": "#/$defs/platforms"
         },
         "documents": {
-          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. The languages in formatting.languages are followed as well. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, with winc/setLineMarks to mark changed lines in its gutter and with winc/setDecorations to show text and icons beside its lines.",
+          "description": "Languages of the text documents the process follows, by language id, or \"*\" for every language. documentPatterns limits them to certain file names. The languages in formatting.languages are followed as well. Winc starts the process for matching in-memory text documents of up to 16 MiB and keeps it running while it follows them. It sends winc/documentOpened with the fields winc/getEditor returns without selections, path and remote included, and the whole text, winc/documentChanged with baseRevision and the changes since the last message (each change has a start and an end, 1-based lines and columns counted in characters in the text before that change, and the new text, applied in order) or with the whole text again, and winc/documentClosed. A change of language or path closes the old subscription and opens a new one if it still matches. The process may answer with winc/setColors to color ranges of the document, with winc/setLineMarks to mark changed lines in its gutter and with winc/setDecorations to show text and icons beside its lines.",
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,
@@ -1422,8 +1422,20 @@
             "minLength": 1
           }
         },
+        "documentPatterns": {
+          "description": "File name patterns, such as *.http or Taskfile.*, that limit documents to files whose name matches one of them. Without documents, documents in every language are followed if their name matches. * matches any run of characters and ? matches one character. Names are compared without regard to case on Windows. Documents without a file don't match. The languages in formatting.languages are followed whatever the file name is.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\\\:]+$"
+          }
+        },
         "completion": {
-          "description": "Lets the process add candidates to Winc's completion list, and with transform also filter and reorder those of the language servers. Winc asks only for documents the process follows through documents whose language is in languages. See winc/completion.",
+          "description": "Lets the process add candidates to Winc's completion list, and with transform also filter and reorder those of the language servers. Winc asks only for documents the process follows through documents or documentPatterns whose language is in languages. See winc/completion.",
           "type": "object",
           "required": [
             "languages"

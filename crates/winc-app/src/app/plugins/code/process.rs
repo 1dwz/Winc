@@ -466,7 +466,7 @@ impl App {
 
                 if self.plugins.as_ref().is_some_and(|p| {
                     p.active.code.get(&plugin).is_some_and(|c| {
-                        !c.documents.is_empty()
+                        c.follows_any()
                             || p.pages
                                 .of_plugin(&plugin)
                                 .any(|page| page.preview.is_some())

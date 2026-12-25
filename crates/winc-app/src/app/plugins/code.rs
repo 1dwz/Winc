@@ -963,6 +963,7 @@ impl App {
                     settings: Json::Object(BTreeMap::new()),
                     secrets: Vec::new(),
                     documents: Vec::new(),
+                    patterns: Vec::new(),
                     completion: None,
                     formatting: None,
                     worktrees: false,
