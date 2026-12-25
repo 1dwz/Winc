@@ -94,13 +94,13 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
             send(&batch.into_iter().collect::<Vec<_>>().concat());
         }
     });
-    // 浅层监视符号链接目录（如远端 `/tmp` → `/private/tmp`）时在 Unix 上监视真实路径，并把报告的
-    // 路径换回链接路径，避免与调用方记录的文档路径失配。
+    // `root` 是符号链接（如远端 `/tmp` → `/private/tmp`）时在 Unix 上监视真实路径，并把报告的
+    // 路径换回链接路径，避免与调用方记录的路径失配。
     #[allow(
         clippy::disallowed_methods,
         reason = "仅在 Unix 上解析符号链接目录，不涉及 Windows \\\\?\\\\ 前缀且不增加 winc-watch 依赖"
     )]
-    let real = (!recursive && cfg!(unix))
+    let real = cfg!(unix)
         .then(|| std::fs::canonicalize(root).ok())
         .flatten()
         .filter(|real| real != root);
