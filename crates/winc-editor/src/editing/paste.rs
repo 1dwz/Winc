@@ -24,6 +24,9 @@ const IMAGE_NAME: &str = "image.png";
 
 /// 图片目录和图片名设置中表示文档主名的占位符。
 const FILENAME: &str = "${filename}";
+/// 图片目录设置中表示当前项目根目录的占位符（同时兼容小写 `${projectRoot}`）。
+const PROJECT_ROOT: &str = "${ProjectRoot}";
+const PROJECT_ROOT_LOWER: &str = "${projectRoot}";
 /// 图片名设置中表示粘贴时刻的占位符。
 const DATE: &str = "${date}";
 
@@ -102,13 +105,41 @@ fn free_path(dir: &Path, name: &OsStr, is_dir: bool, naming: Naming) -> PathBuf 
 
 /// 按设置 `folder`（`markdown.imageFolder`）返回文档 `doc` 的图片目录。
 ///
-/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名；未设置时为文档所在的目录。
-pub fn image_folder(doc: &Path, folder: Option<&str>) -> PathBuf {
+/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名，`${ProjectRoot}`（及
+/// `${projectRoot}`）替换为文档所属的项目根目录 `root`；未设置时为文档所在的目录。
+/// 设置中引用了项目根变量但 `root` 为 `None`（未打开工作区或文档不在项目内）时返回 `None`，
+/// 由调用方提示错误而不落到意外位置。
+pub fn image_folder(doc: &Path, root: Option<&Path>, folder: Option<&str>) -> Option<PathBuf> {
     let dir = doc.parent().unwrap_or(Path::new(""));
-    match folder.map(str::trim).filter(|f| !f.is_empty()) {
-        Some(folder) => dir.join(folder.replace(FILENAME, &doc_stem(doc))),
-        None => dir.to_path_buf(),
+    let Some(folder) = folder.map(str::trim).filter(|f| !f.is_empty()) else {
+        return Some(dir.to_path_buf());
+    };
+    let expanded = folder.replace(FILENAME, &doc_stem(doc));
+    if let Some(rest) = expanded
+        .strip_prefix(PROJECT_ROOT)
+        .or_else(|| expanded.strip_prefix(PROJECT_ROOT_LOWER))
+    {
+        let root = root?;
+        let rest = rest.trim_start_matches(['/', '\\']);
+        let path = if rest.is_empty() {
+            root.to_path_buf()
+        } else {
+            let mut joined = root.to_path_buf();
+            for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+                joined.push(part);
+            }
+            joined
+        };
+        return Some(path);
     }
+    if expanded.contains(PROJECT_ROOT) || expanded.contains(PROJECT_ROOT_LOWER) {
+        let root = root?.to_string_lossy();
+        let replaced = expanded
+            .replace(PROJECT_ROOT, &root)
+            .replace(PROJECT_ROOT_LOWER, &root);
+        return Some(dir.join(replaced));
+    }
+    Some(dir.join(expanded))
 }
 
 /// 按设置 `name`（`markdown.imageName`）返回粘贴图片的文件名（含扩展名 `.png`）。

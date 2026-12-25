@@ -284,6 +284,7 @@ editor-paste-failed = 无法粘贴「{ $name }」：{ $error }
 editor-paste-image-save-first = 请先保存此文件，图片将保存到其所在的目录中
 editor-paste-image-markdown-only = 图片只能粘贴到 Markdown 文件或文件树中
 editor-paste-image-save-failed = 无法把图片保存到「{ $folder }」：{ $error }
+editor-paste-image-no-project-root = 无法解析 { "${ProjectRoot}" }：当前文件不在已打开的项目目录内
 editor-paste-link-skipped = 粘贴完成前文档已有改动，文件已保存，但未插入链接
 editor-paste-clipboard-empty = 剪贴板为空
 editor-paste-clipboard-unavailable = 无法写入系统剪贴板
