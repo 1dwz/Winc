@@ -17,6 +17,7 @@ mod code;
 mod controls;
 mod flow;
 mod grow;
+mod item_tree;
 mod media;
 mod memory;
 mod rich;
@@ -26,6 +27,7 @@ mod typeset;
 pub(crate) use code::{CodeLines, code_line, code_size};
 pub(crate) use controls::{COMPACT_CHEVRON, COMPACT_GAP, COMPACT_ICON, COMPACT_PAD};
 pub(crate) use flow::TAB_PAD;
+pub(crate) use item_tree::TreeRows;
 pub(crate) use rich::{RichLines, TONE_PAD, rich_font, rich_line};
 pub(crate) use selection::PagePoint;
 pub(crate) use typeset::TypesetRow;
@@ -194,6 +196,8 @@ pub(crate) enum RowKind {
         key: Option<Arc<str>>,
         /// 背景图的来源和显示尺寸（逻辑像素），固定在容器可见区域的正中。
         backdrop: Option<(MediaSource, (f32, f32))>,
+        /// 是否含占满正文列的树形列表，见 [`TreeRows::full`]。
+        full: bool,
         /// 子行及其纵向索引。
         content: Arc<Laid>,
     },
@@ -270,6 +274,8 @@ pub(crate) enum RowKind {
         /// 键盘是否作用于这个子节点，焦点在折叠面板上时它显示焦点。
         cursor: bool,
     },
+    /// 树形列表的标识和各行。
+    Tree(Arc<str>, TreeRows),
 }
 
 /// 页面中的一行，位置相对所在块的左上角。
@@ -312,6 +318,7 @@ impl PageRow {
             }
             RowKind::Activation(own)
             | RowKind::Anim(own, ..)
+            | RowKind::Tree(own, _)
             | RowKind::Link { key: own, .. }
             | RowKind::TabStrip { key: own, .. } => **own == *key,
             RowKind::AccordionHead {
@@ -502,6 +509,9 @@ pub(crate) struct TopBlock {
     pub laid: Arc<Laid>,
 }
 
+/// 截短后的标签：可用宽度的位模式和是否从末尾截短，然后是原文和截短的结果。
+pub(crate) type Labels = HashMap<(u32, bool), HashMap<String, String>>;
+
 /// 决定排版结果的字体参数：正文字号和界面字体的一项度量。字体设置改变时布局随之重排。
 pub(crate) type PageFont = [f32; 2];
 
@@ -599,8 +609,8 @@ pub(crate) struct PageLayout {
     pub placement: (f32, f32, f32),
     /// 各输入框的绘制缓存。
     pub wraps: HashMap<String, FieldPaint>,
-    /// 仅保存当前布局中需要截短的标签，按可用宽度和原文查找。
-    pub labels: HashMap<u32, HashMap<String, String>>,
+    /// 仅保存当前布局中需要截短的标签，按可用宽度、截法和原文查找。
+    pub labels: Labels,
     /// 滑块和播放控件的读数按取值缓存。
     pub readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 绘制时可见项序号的缓冲区。

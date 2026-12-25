@@ -9,6 +9,7 @@ use std::sync::Arc;
 use winc_config::Json;
 
 pub(super) mod controls;
+pub(super) mod item_tree;
 pub(super) mod media;
 mod typeset;
 
@@ -18,8 +19,8 @@ use super::messages::{MAX_TEXT, clip, openable, plain, valid_id};
 use crate::app::plugins::pages::controls::{HIGH, InputKeys, InputKind};
 use crate::app::plugins::pages::{
     LinkTarget, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_FIELD_TEXT, MAX_INPUTS, MAX_METADATA,
-    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
-    SpanStyle, Tone,
+    MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, MAX_TREE_ITEMS, NodeKind, PageNode, RichText, Span,
+    SpanColor, SpanStyle, Tone,
 };
 use winc_theme::ANSI_KEYS;
 
@@ -104,6 +105,8 @@ pub(super) struct Reader<'a> {
     text: usize,
     /// 还可以保留的表格单元格数。
     cells: usize,
+    /// 还可以保留的树形列表的项数。
+    items: usize,
     blocks: usize,
     /// 剩余的元数据字节数。
     metadata: usize,
@@ -130,6 +133,7 @@ impl<'a> Reader<'a> {
             strict: false,
             text: MAX_PAGE_TEXT,
             cells: MAX_PAGE_CELLS,
+            items: MAX_TREE_ITEMS,
             blocks: super::super::pages::MAX_BLOCKS,
             metadata: MAX_METADATA,
             nodes: 0,
@@ -200,7 +204,7 @@ impl<'a> Reader<'a> {
         }
         if matches!(
             kind,
-            NodeKind::Button { .. } | NodeKind::Link { url: None, .. }
+            NodeKind::Button { .. } | NodeKind::Link { url: None, .. } | NodeKind::Tree(_)
         ) && self.ids.contains(id?)
         {
             return None;
@@ -236,6 +240,7 @@ impl<'a> Reader<'a> {
             .checked_sub(kind.metadata() + PageNode::overhead(id))?;
         self.blocks = blocks;
         (self.text, self.cells) = (text, cells);
+        self.items = self.items.saturating_sub(kind.item_count());
         self.inputs += usize::from(plain);
         self.code_inputs += usize::from(code);
         self.controls += usize::from(control);
@@ -400,7 +405,7 @@ fn tone(item: &Json) -> Option<Tone> {
 }
 
 /// 读取一个节点的种类和内容，容器的子节点留空。类型未知或缺少必需的字段时为 `None`。
-fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
+fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> {
     let strict = reader.strict;
     let kind = item.get("type")?.as_str()?;
     let text = || item.get("text")?.as_str().map(|text| clip(text, MAX_TEXT));
@@ -581,6 +586,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &Reader) -> Option<NodeKind> {
                 children: Default::default(),
             })
         }
+        "tree" => item_tree::read(item, reader).map(NodeKind::Tree),
         _ => None,
     }
 }

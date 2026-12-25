@@ -59,6 +59,7 @@ use super::*;
 
 pub(crate) use annotations::{Note, NoteKey, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
+pub(crate) use marks::FileMark;
 pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};
 pub(crate) use saving::PageLimit;
@@ -753,6 +754,20 @@ impl App {
                 self.code_interacted(plugin);
                 let params = with_tab(&[("page", page), ("id", &id)]);
                 self.code_send(plugin, "winc/click", params);
+            }
+            PageEvent::ClickItem { id, item } => {
+                self.code_interacted(plugin);
+                let params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
+                self.code_send(plugin, "winc/click", params);
+            }
+            // 定位选中项时 Winc 也会展开上级，授权由用户操作的入口给出。
+            PageEvent::Expand { id, item, open } => {
+                let mut params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
+                if let Json::Object(fields) = &mut params {
+                    fields.insert("property".into(), Json::String("expanded".into()));
+                    fields.insert("value".into(), Json::Bool(open));
+                }
+                self.code_send(plugin, "winc/change", params);
             }
             PageEvent::ClickUrl(url) => {
                 self.code_interacted(plugin);

@@ -106,6 +106,7 @@ impl NodeKind {
                         _ => 0,
                     }
             }
+            Self::Tree(tree) => tree.bytes(),
             _ => 0,
         }
     }

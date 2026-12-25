@@ -13,6 +13,7 @@ use storage::Index;
 pub(crate) use storage::Nodes;
 
 use super::controls::{Caption, InputKeys, InputKind, Widget};
+use super::item_tree::{ItemTree, MAX_TREE_ITEMS};
 use super::media::{Anim, Media, MediaSource};
 use super::typeset::{MAX_PAGE_CELLS, Typeset};
 use super::{LinkTarget, URL_KEY};
@@ -21,7 +22,7 @@ use super::{LinkTarget, URL_KEY};
 pub(crate) const MAX_NODES: usize = 4096;
 /// 容器（`box` 和 `tabs`）最多嵌套的层数。
 pub(crate) const MAX_DEPTH: usize = 8;
-/// 一个页面最多的控件数，含标识链接、标签组和动画。
+/// 一个页面最多的控件数，含标识链接、标签组、动画和树形列表。
 pub(crate) const MAX_CONTROLS: usize = 4096;
 /// 每页可编辑代码框的数量上限。
 pub(crate) const MAX_CODE_INPUTS: usize = 1024;
@@ -265,6 +266,8 @@ pub(crate) enum NodeKind {
         /// 子节点。
         children: Nodes,
     },
+    /// 树形列表。
+    Tree(ItemTree),
 }
 
 /// 页面中的一个节点。
@@ -433,6 +436,7 @@ impl NodeKind {
                     | Self::Input { .. }
                     | Self::Control(..)
                     | Self::Tabs { .. }
+                    | Self::Tree(_)
                     | Self::Anim(_)
                     | Self::Link { url: None, .. }
             )
@@ -469,6 +473,7 @@ impl NodeKind {
                     }
             }
             NodeKind::Tabs { titles, .. } => titles.iter().map(count).sum(),
+            NodeKind::Tree(tree) => tree.chars(),
             NodeKind::Typeset(typeset) => typeset.chars,
             NodeKind::Media(media) => media.text_len(),
             NodeKind::Anim(anim) => {
@@ -551,6 +556,14 @@ impl NodeKind {
     pub(crate) fn cell_count(&self) -> usize {
         match self {
             NodeKind::Typeset(typeset) => typeset.cells,
+            _ => 0,
+        }
+    }
+
+    /// 树形列表的项数，计入页面的合计项数。
+    pub(crate) fn item_count(&self) -> usize {
+        match self {
+            NodeKind::Tree(tree) => tree.items.len(),
             _ => 0,
         }
     }
@@ -740,6 +753,21 @@ impl PageTree {
             .filter_map(|id| self.find(id).map(|node| (id.as_ref(), &node.kind)))
     }
 
+    /// 按文档顺序返回树形列表和它的标识，包括隐藏的标签页中的。
+    pub(super) fn item_trees(&self) -> Vec<(&Arc<str>, &ItemTree)> {
+        fn collect<'a>(nodes: &'a Nodes, found: &mut Vec<(&'a Arc<str>, &'a ItemTree)>) {
+            for node in nodes.iter().filter(|node| node.totals.controls != 0) {
+                if let (NodeKind::Tree(tree), Some(id)) = (&node.kind, &node.id) {
+                    found.push((id, tree));
+                }
+                collect(node.children(), found);
+            }
+        }
+        let mut found = Vec::new();
+        collect(&self.roots, &mut found);
+        found
+    }
+
     /// 按标识在索引中查找节点。
     pub(crate) fn find(&self, id: &str) -> Option<&PageNode> {
         node_at(&self.roots, self.ids.get(id)?)
@@ -922,6 +950,7 @@ impl PageTree {
             | NodeKind::Control(..)
             | NodeKind::DocumentView(_)
             | NodeKind::Button { .. }
+            | NodeKind::Tree(_)
             | NodeKind::Link { url: None, .. }
                 if own.is_none() =>
             {
@@ -1177,6 +1206,7 @@ struct Totals {
     code_chars: usize,
     blocks: usize,
     cells: usize,
+    items: usize,
     animations: usize,
     views: u16,
     bytes: usize,
@@ -1235,6 +1265,7 @@ impl Totals {
             },
             blocks: kind.blocks(),
             cells: kind.cell_count(),
+            items: kind.item_count(),
             views: u16::from(matches!(kind, NodeKind::DocumentView(_))),
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
@@ -1263,6 +1294,7 @@ impl Totals {
             input_bytes: self.input_bytes - old.input_bytes + new.input_bytes,
             blocks: self.blocks - old.blocks + new.blocks,
             cells: self.cells - old.cells + new.cells,
+            items: self.items - old.items + new.items,
             views: self.views - old.views + new.views,
             animations: self.animations - old.animations + new.animations,
             bytes: self.bytes - old.bytes + new.bytes,
@@ -1276,6 +1308,7 @@ impl Totals {
             && self.text <= MAX_PAGE_TEXT
             && self.blocks <= super::MAX_BLOCKS
             && self.cells <= MAX_PAGE_CELLS
+            && self.items <= MAX_TREE_ITEMS
             && self.controls <= MAX_CONTROLS
             && self.inputs <= MAX_INPUTS
             && self.code_inputs <= MAX_CODE_INPUTS

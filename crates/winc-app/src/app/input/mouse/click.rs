@@ -22,6 +22,9 @@ impl App {
         if button == MouseButton::Left
             && let Some(press) = self.deferred_target(self.pointer.mouse)
         {
+            if let Some(row) = &press.row {
+                self.press_tree_row(row);
+            }
             self.pointer.deferred_press = Some(press);
             return;
         }
@@ -45,10 +48,12 @@ impl App {
             return None;
         }
         let target = self.target_at(at.0, at.1);
+        let mut row = None;
         let page = if let Target::PluginPage(index) = target {
             if self.page_press_immediate(index) {
                 return None;
             }
+            row = self.page_tree_row(index, at);
             Some(self.page_hit_at(index, at)?)
         } else if let Target::BarButton(id) = target {
             if !Self::bar_button_waits(id) {
@@ -74,7 +79,12 @@ impl App {
         } else {
             return None;
         };
-        Some(DeferredPress { at, target, page })
+        Some(DeferredPress {
+            at,
+            target,
+            page,
+            row,
+        })
     }
 
     /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。
@@ -85,7 +95,10 @@ impl App {
         };
         let same = |at| {
             self.deferred_target(at).is_some_and(|now| {
-                if press.page.is_some() {
+                if press.row.is_some() {
+                    // 按下时已选中并告知插件，插件可能随即重绘页面，只核对是否仍为同一项。
+                    now.row == press.row
+                } else if press.page.is_some() {
                     now.page == press.page
                 } else {
                     now.target == press.target
