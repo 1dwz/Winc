@@ -80,13 +80,15 @@ fn wrapped_file_paths_parse_full_location_from_either_row() {
         },
     );
     tab.apply(frame);
+    let target = winc_backend::Target::new("dev@host").unwrap();
+    let root = winc_backend::virtual_path(&target, b"/home/user/project");
     let expected = Target::File {
-        path: PathBuf::from("/home/user/project/src/deep/module/main.rs"),
+        path: winc_backend::virtual_path(&target, b"/home/user/project/src/deep/module/main.rs"),
         line: Some(12),
         col: Some(3),
     };
-    let row0 = link_at(&tab, 0, 5, None, false, &|_, _| true);
-    let row1 = link_at(&tab, 1, 5, None, false, &|_, _| true);
+    let row0 = link_at(&tab, 0, 5, Some(&root), false, &|_, _| true);
+    let row1 = link_at(&tab, 1, 5, Some(&root), false, &|_, _| true);
     assert_eq!(row0, Some((0, 24, expected.clone())));
     assert_eq!(row1, Some((0, 23, expected)));
 }
