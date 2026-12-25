@@ -515,13 +515,17 @@ impl App {
         else {
             return;
         };
+        let (unified, aligned) = (self.editor.diff_unified, self.editor.diff_aligned);
         let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == panes.doc) else {
             return;
         };
         if fits && panes.fallback.is_none() {
             panes.fallback = doc.diff.take();
         } else if !fits && doc.diff.is_none() {
-            doc.diff = panes.fallback.take();
+            doc.diff = panes
+                .fallback
+                .take()
+                .map(|v| sync_review_fallback(v, unified, aligned));
         }
     }
 
@@ -530,10 +534,12 @@ impl App {
         let Some(panes) = (self.git.merge.panes).take_if(|p| p.kind == PanesKind::Review) else {
             return;
         };
+        let (unified, aligned) = (self.editor.diff_unified, self.editor.diff_aligned);
         if let Some(view) = panes.fallback
             && let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == panes.doc)
         {
-            doc.diff.get_or_insert(view);
+            doc.diff
+                .get_or_insert_with(|| sync_review_fallback(view, unified, aligned));
         }
     }
 
@@ -1369,4 +1375,11 @@ pub(crate) fn part_of(conflict: &Conflict, line: usize) -> Option<Part> {
     } else {
         Some(Part::Base)
     }
+}
+
+/// 三栏审阅期间可能切换过单栏或对齐设置，把暂存的两栏差异交还给标签前同步到最新设置。
+fn sync_review_fallback(mut view: Box<DiffView>, unified: bool, aligned: bool) -> Box<DiffView> {
+    view.set_unified(unified);
+    view.aligned = aligned;
+    view
 }
