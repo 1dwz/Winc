@@ -37,6 +37,7 @@ impl App {
         if self.settings.open
             || self.overlays.has_dialog()
             || self.overlays.picker.open
+            || self.search_dialog.open
             || self.popup().is_some()
             || self.lsp_renaming()
             || self.pointer.modifiers.control_key() && cfg!(target_os = "macos")
@@ -97,11 +98,13 @@ impl App {
         }
     }
 
-    /// 这次按下落在 `target` 上，是否在快速打开、名字输入框以外，需要先把它们收尾。
+    /// 收尾落在快速打开、在文件中查找的浮动对话框或名字输入框以外的按下：快速打开与浮动查找
+    /// 对话框关闭，名字照输入的提交。
     ///
-    /// 快速打开和名字输入框自己的部件、先于它们处理的提示与按钮不算在外。
-    fn settles_outside_press(&self, target: &Target) -> bool {
-        let first = matches!(
+    /// 各浮层自己的部件、先于它们处理的提示与按钮不算在外。名字在远端主机上于后台提交，
+    /// 完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
+    fn settle_outside_press(&mut self, target: &Target) {
+        let overlay = matches!(
             target,
             Target::Blocked
                 | Target::Notice(_)
@@ -115,49 +118,58 @@ impl App {
                 | Target::Change(_)
                 | Target::Merge(_)
                 | Target::Conflict(_)
-                | Target::None
         );
-        let picker = matches!(
+        if overlay {
+            return;
+        }
+        if self.overlays.picker.open
+            && !matches!(
+                target,
+                Target::None
+                    | Target::Picker
+                    | Target::Scrollbar(
+                        Scrollbar::Picker | Scrollbar::SearchResults | Scrollbar::SearchPreview,
+                        _,
+                    )
+                    | Target::SearchDialog(_)
+                    | Target::SearchDock(_)
+            )
+        {
+            self.close_picker();
+        }
+        if self.search_dialog.open
+            && !matches!(
+                target,
+                Target::SearchDialog(_)
+                    | Target::Scrollbar(Scrollbar::SearchResults | Scrollbar::SearchPreview, _)
+            )
+        {
+            self.close_search_dialog();
+        }
+        let keeps_name = matches!(
             target,
-            Target::Picker
+            Target::None
+                | Target::Picker
                 | Target::Scrollbar(
-                    Scrollbar::Picker | Scrollbar::SearchResults | Scrollbar::SearchPreview,
+                    Scrollbar::Picker
+                        | Scrollbar::SearchResults
+                        | Scrollbar::SearchPreview
+                        | Scrollbar::Panel
+                        | Scrollbar::Commit
+                        | Scrollbar::Outline
+                        | Scrollbar::CommitHistory
+                        | Scrollbar::GitPanel
+                        | Scrollbar::LogBranches,
                     _,
                 )
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
-        );
-        if first || picker {
-            return false;
-        }
-        if self.overlays.picker.open {
-            return true;
-        }
-        let name = matches!(
-            target,
-            Target::Scrollbar(
-                Scrollbar::Panel
-                    | Scrollbar::Commit
-                    | Scrollbar::Outline
-                    | Scrollbar::CommitHistory
-                    | Scrollbar::GitPanel
-                    | Scrollbar::LogBranches,
-                _
-            ) | Target::Panel(_)
+                | Target::Panel(_)
                 | Target::Prompt
         );
-        self.panels.name_input.is_some() && !name
-    }
-
-    /// 收尾 [`Self::settles_outside_press`] 所说的输入：快速打开关闭，名字照输入的提交。
-    ///
-    /// 名字在远端主机上于后台提交，完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
-    fn settle_outside_press(&mut self) {
-        if self.overlays.picker.open {
-            self.close_picker();
-            return;
+        if self.panels.name_input.is_some() && !keeps_name {
+            self.finish_name_input();
         }
-        self.finish_name_input();
     }
 
     /// [`Self::on_mouse_down`] 中按下本身的处理。
@@ -278,6 +290,9 @@ impl App {
         // 整个标签（如跨文件跳到上一处、下一处更改），同按键。侧键没有别的用途，其余交给那一段，
         // 按差异标签处理。
         if self.combined_takes_pointer(x, y) {
+            if self.search_dialog.open && matches!(button, MouseButton::Left | MouseButton::Right) {
+                self.close_search_dialog();
+            }
             if self.combined_active()
                 && (self.mouse_shortcut(button, x, y)
                     || matches!(button, MouseButton::Back | MouseButton::Forward))
@@ -454,6 +469,9 @@ impl App {
             if self.on_diagram_view(x, y) {
                 return;
             }
+            if self.search_dialog.open && !on_panel {
+                self.close_search_dialog();
+            }
             if !under_panel && !self.overlay_covers(x, y) && self.right_click_table_header(x, y) {
                 return;
             }
@@ -533,9 +551,7 @@ impl App {
         {
             self.page_interaction(Some(doc));
             if !matches!(target, Target::Scrollbar(..)) {
-                if self.overlays.picker.open || self.panels.name_input.is_some() {
-                    self.settle_outside_press();
-                }
+                self.settle_outside_press(&target);
                 if self.press_page_text(doc) {
                     self.report_page_focus();
                     return;
@@ -553,10 +569,8 @@ impl App {
                 return;
             }
         }
-        // 点在快速打开、名字输入框以外：先收尾，再按点到的部件处理这次按下。
-        if self.settles_outside_press(&target) {
-            self.settle_outside_press();
-        }
+        // 点在快速打开、在文件中查找的浮动对话框、名字输入框以外：先收尾，再按点到的部件处理。
+        self.settle_outside_press(&target);
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
