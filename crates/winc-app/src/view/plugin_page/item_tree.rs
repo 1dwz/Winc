@@ -38,7 +38,9 @@ pub(super) fn draw(
     let first = ((area.y - slot.y) / TREE_ROW).floor().max(0.0) as usize;
     let selected =
         (app.plugin_page(paint.doc)).and_then(|page| rows.selected(page.view.trees.get(id)));
-    let focused = paint.focused(id);
+    // 选中行的底色与用鼠标还是键盘操作无关，焦点环只在使用键盘时绘制。
+    let focused = paint.focus.as_deref() == Some(&**id);
+    let ringed = paint.focused(id) && selected.is_none();
 
     for (row, item) in rows.iter_from(first) {
         let y = slot.y + row as f32 * TREE_ROW;
@@ -57,7 +59,7 @@ pub(super) fn draw(
             flush,
             hovered: app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len()),
             // 还没有选中的行时，焦点环标出按方向键将要选中的第一行。
-            ringed: focused && selected.is_none() && row == 0,
+            ringed: ringed && row == 0,
             open: app.plugin_page(paint.doc).is_some_and(|page| {
                 let state = page.view.trees.get(id);
                 state.is_some_and(|state| state.is_open(item))

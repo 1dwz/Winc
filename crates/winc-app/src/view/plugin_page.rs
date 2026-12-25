@@ -30,7 +30,7 @@ use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone}
 use crate::plugin_page::{
     BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey, ListItem, PROGRESS_H,
     PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size,
-    heading_line, heading_size, page_column, text_line,
+    heading_line, heading_size, page_column, page_pad, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -143,7 +143,8 @@ fn draw_failed(
     message: Arc<str>,
     area: Rect,
 ) {
-    let (left, width, pad) = page_column(area, false);
+    let (left, width) = page_column(area, false);
+    let pad = app.plugin_page(doc).map_or(0.0, page_pad);
     let message = failure_label(app, frame, doc, message, width);
     let row = Rect::new(left, area.y + pad, width, 20.0);
     ui_text(
@@ -344,8 +345,10 @@ struct RowPaint {
     /// 焦点环的绘制范围：容器的绘制范围在内容未被滚走的几侧向外扩出 [`FOCUS_BLEED`]，
     /// 使贴着容器边缘的控件的焦点环完整。
     ring: Rect,
-    /// 显示焦点的节点的焦点键。
+    /// 焦点所在节点的焦点键。
     focus: Option<String>,
+    /// 是否绘制焦点环，见 [`App::page_shows_focus`]。
+    keyboard: bool,
     /// 键盘输入所在的输入框。
     typing: Option<String>,
     /// 输入框与绘制缓存。
@@ -435,9 +438,14 @@ impl RowPaint {
         frame.rect(rect.intersect(clip), color);
     }
 
+    /// 显示焦点环的节点的焦点键，不绘制焦点环时为 `None`。
+    fn ring_key(&self) -> Option<&str> {
+        self.focus.as_deref().filter(|_| self.keyboard)
+    }
+
     /// 焦点键为 `key` 的节点是否显示焦点。
     fn focused(&self, key: &str) -> bool {
-        self.focus.as_deref() == Some(key)
+        self.ring_key() == Some(key)
     }
 
     /// 表格 `key` 的横向滚动位置，限制在 `0..=max` 内。
@@ -478,7 +486,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
     let docked = page.docked();
-    let (left, width, pad) = page_column(area, tree.wide);
+    let (left, width) = page_column(area, tree.wide);
+    let pad = page_pad(page);
     let mut bars = cached
         .as_mut()
         .map(|old| std::mem::take(&mut old.bars))
@@ -737,6 +746,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         area,
         ring: area,
         focus,
+        keyboard: background.is_none() && app.page_shows_focus(doc),
         typing,
         inputs,
         wraps,
