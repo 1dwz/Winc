@@ -1235,7 +1235,7 @@
           }
         },
         "fileIcons": {
-          "description": "Icons for files in the file tree, Git changes, editor tabs, quick open and search results, chosen by file name or extension. An icon only replaces the built-in icon of the names it lists. When several enabled plugins list the same name, the first plugin in the installed list wins. The number of entries is not capped; the plugin's 8 MiB file-icon byte budget and the 16 KiB limit per SVG apply.",
+          "description": "Icons for files in the file tree, Git changes, editor tabs, quick open and search results, chosen by file name or extension. An icon only replaces the built-in icon of the names it lists. When several enabled plugins list the same name, the first plugin in the installed list wins. Each SVG file can be up to 16 KiB. The icons of one plugin can use up to 8 MiB of memory, and icons beyond that are not shown.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/fileIcon"
