@@ -146,23 +146,34 @@ impl App {
                     doc.set_selections(selections.clone(), 0);
                 }
             };
-            select(self);
-            let target = self.vim_target().map(|at| self.editor.documents[at].id);
-            if target == Some(id) {
-                self.vim_drop_pending();
-                self.vim_sync();
+            let active = self.editor.active().is_some_and(|doc| doc.id == id);
+            let shown_in: Vec<_> = self
+                .background_panes()
+                .into_iter()
+                .filter(|&pane| {
+                    self.editor
+                        .panes
+                        .other(pane)
+                        .is_some_and(|tabs| tabs.active == Some(id))
+                })
+                .collect();
+            if active || shown_in.is_empty() {
+                select(self);
+                if active {
+                    self.cursors_changed();
+                }
             }
-            if self.editor.active().is_some_and(|doc| doc.id == id) {
-                self.cursors_changed();
-            } else if let Some(pane) = self.background_panes().into_iter().find(|&pane| {
-                let tabs = self.editor.panes.other(pane);
-                tabs.is_some_and(|tabs| tabs.active == Some(id))
-            }) {
-                // 各窗格的选区分开保存，显示着文档的窗格可能不是当前选区所属的窗格。
+            for pane in shown_in {
+                // 各窗格的选区分开保存，更新显示着该文档的背景窗格并滚到主光标。
                 self.with_pane(pane, |app| {
                     select(app);
                     app.cursors_changed();
                 });
+            }
+            let target = self.vim_target().map(|at| self.editor.documents[at].id);
+            if target == Some(id) {
+                self.vim_drop_pending();
+                self.vim_sync();
             }
             self.request_redraw();
         }

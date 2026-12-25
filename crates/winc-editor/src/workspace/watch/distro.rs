@@ -149,6 +149,9 @@ impl Helper {
             && let Some((_, follower)) = all.last_mut()
         {
             follower(b"S");
+            if state == PARTIAL {
+                follower(b"E");
+            }
         }
         drop(followers);
         Ok(Helper {

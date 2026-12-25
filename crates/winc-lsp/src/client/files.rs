@@ -9,8 +9,9 @@ mod remote;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use globset::{GlobBuilder, GlobMatcher};
@@ -27,6 +28,40 @@ use crate::json::{self, Value};
 /// 保存、切换分支、格式化整个项目会在短时间内连续写入，合并后只发一条通知；该值越大，服务器得知
 /// 变化越晚。
 const SETTLE: Duration = Duration::from_millis(100);
+
+/// 等待远端监视发出开始信号的最长时间（5 秒）。
+///
+/// 避免远端连接停滞或超大目录遍历长期阻塞 `client/registerCapability` 应答；超时后仍保留尚未
+/// 失败的远端监视，待其启动完成后继续报告变化。
+const REMOTE_START_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 远端监视启动等待与停机唤醒的共享状态。
+#[derive(Default)]
+struct RemoteWait {
+    stopped: bool,
+    epoch: u64,
+    pending: usize,
+}
+
+/// 远端监视启动完成或提前结束时递减等待计数并标记启动结束。
+struct StartGuard {
+    wait: Arc<(Mutex<RemoteWait>, Condvar)>,
+    epoch: u64,
+    done: Arc<AtomicBool>,
+}
+
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        let mut state = lock(&self.wait.0);
+        if state.epoch == self.epoch && state.pending > 0 {
+            state.pending -= 1;
+            if state.pending == 0 {
+                self.wait.1.notify_all();
+            }
+        }
+    }
+}
 
 /// `WatchKind` 中新建、修改、删除的位，取值依据 LSP 规范。
 const CREATE: u8 = 1;
@@ -251,6 +286,8 @@ pub(super) struct FileWatch {
     shared: Arc<Shared>,
     /// 向监视线程提交工作的通道，首次登记模式时创建。
     worker: Option<mpsc::Sender<Work>>,
+    /// 远端监视启动等待与停机通知，释放时立即唤醒阻塞中的 `adjust_remote`。
+    wait: Arc<(Mutex<RemoteWait>, Condvar)>,
 }
 
 impl FileWatch {
@@ -274,6 +311,7 @@ impl FileWatch {
             send,
             shared,
             worker: None,
+            wait: Arc::default(),
         }
     }
 
@@ -349,6 +387,7 @@ impl FileWatch {
             send: self.send.clone(),
             shared: Arc::clone(&self.shared),
             work: work.clone(),
+            wait: Arc::clone(&self.wait),
             watcher: None,
             far: Vec::new(),
         };
@@ -362,9 +401,25 @@ impl FileWatch {
 
 impl Drop for FileWatch {
     fn drop(&mut self) {
+        lock(&self.wait.0).stopped = true;
+        self.wait.1.notify_all();
         if let Some(worker) = &self.worker {
             let _ = worker.send(Work::Stop);
         }
+    }
+}
+
+/// 远端主机上的一项活跃或启动中的目录监视。
+struct FarWatch {
+    target: (PathBuf, bool),
+    watch: Box<dyn RemoteWatch>,
+    done: Arc<AtomicBool>,
+}
+
+impl FarWatch {
+    /// 监视仍在运行或尚未结束启动阶段时返回 `true`。
+    fn active(&self) -> bool {
+        self.watch.live() || !self.done.load(Ordering::Relaxed)
     }
 }
 
@@ -382,10 +437,12 @@ struct Worker {
     shared: Arc<Shared>,
     /// 本线程的工作通道，交给系统监视器投递通知。
     work: mpsc::Sender<Work>,
+    /// 远端监视启动等待与停机唤醒。
+    wait: Arc<(Mutex<RemoteWait>, Condvar)>,
     /// 系统监视器，有要监视的目录时才创建。
     watcher: Option<RecommendedWatcher>,
-    /// 远端主机上监视的目录及是否递归，与各自的监视。
-    far: Vec<((PathBuf, bool), Box<dyn RemoteWatch>)>,
+    /// 远端主机上监视的目录及是否递归，与各自的监视和启动状态。
+    far: Vec<FarWatch>,
 }
 
 impl Worker {
@@ -397,7 +454,9 @@ impl Worker {
                 Work::Event(event) => batch.add(event),
                 Work::Remote(change) => batch.add_remote(change),
                 Work::Rewatch(reply) => {
-                    self.rewatch(reply);
+                    if !self.rewatch(reply) {
+                        return;
+                    }
                     continue;
                 }
                 Work::Stop => return,
@@ -407,7 +466,11 @@ impl Worker {
                 match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(Work::Event(event)) => batch.add(event),
                     Ok(Work::Remote(change)) => batch.add_remote(change),
-                    Ok(Work::Rewatch(reply)) => self.rewatch(reply),
+                    Ok(Work::Rewatch(reply)) => {
+                        if !self.rewatch(reply) {
+                            return;
+                        }
+                    }
                     Ok(Work::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                     Err(RecvTimeoutError::Timeout) => break,
                 }
@@ -424,22 +487,25 @@ impl Worker {
     }
 
     /// 让系统监视跟上登记的模式：停止多余的目录，开始新增的目录；之后发出应答 `reply`。
-    fn rewatch(&mut self, reply: String) {
-        self.adjust();
+    /// 期间收到停机信号时返回 `false`，由调用方尽快退出并释放监视。
+    fn rewatch(&mut self, reply: String) -> bool {
+        if !self.adjust() {
+            return false;
+        }
         let _ = self.send.send(Input::Reply(reply));
+        true
     }
 
-    /// 停止多余的目录，开始新增的目录。
-    fn adjust(&mut self) {
+    /// 停止多余的目录，开始新增的目录；收到停机信号时返回 `false`。
+    fn adjust(&mut self) -> bool {
         let wanted = plan(&lock(&self.rules).registered, &self.root);
         if let Some(remote) = self.remote.clone() {
-            self.adjust_remote(remote.as_ref(), &wanted);
-            return;
+            return self.adjust_remote(remote.as_ref(), &wanted);
         }
         if wanted.is_empty() {
             self.watcher = None;
             lock(&self.rules).watched.clear();
-            return;
+            return true;
         }
         if self.watcher.is_none() {
             let work = self.work.clone();
@@ -454,7 +520,7 @@ impl Worker {
             self.watcher = watcher.ok();
         }
         let Some(watcher) = &mut self.watcher else {
-            return;
+            return true;
         };
         let old = std::mem::take(&mut lock(&self.rules).watched);
         let mut kept = Vec::new();
@@ -488,36 +554,72 @@ impl Worker {
             }
         }
         lock(&self.rules).watched = kept;
+        true
     }
 
-    /// 让远端主机 `remote` 上的监视跟上 `wanted`，等到新增的目录都开始监视或启动失败后返回。
+    /// 让远端主机 `remote` 上的监视跟上 `wanted`，在时限 [`REMOTE_START_TIMEOUT`] 内等待新增的
+    /// 目录开始监视或启动失败；期间收到停机信号时立即返回 `false`。
     ///
     /// 先开始新增的再停止多余的：启动要往返一次并遍历目录，期间原有的监视继续报告。没能开始或
-    /// 已经结束的监视丢弃，之后再有登记变化时重试。
-    fn adjust_remote(&mut self, remote: &dyn RemoteFiles, wanted: &[(PathBuf, bool)]) {
-        self.far.retain(|(_, watch)| watch.live());
-        // 每项监视持有一个发送端，开始监视或结束时释放，全部释放后接收返回。
-        let (starting, started) = mpsc::channel::<()>();
+    /// 已经结束的监视丢弃，之后再有登记变化时重试；超时后仍在启动中的监视予以保留。
+    fn adjust_remote(&mut self, remote: &dyn RemoteFiles, wanted: &[(PathBuf, bool)]) -> bool {
+        self.far.retain(FarWatch::active);
+        let epoch = {
+            let mut state = lock(&self.wait.0);
+            if state.stopped {
+                return false;
+            }
+            state.epoch += 1;
+            state.pending = 0;
+            state.epoch
+        };
         for item in wanted {
-            if self.far.iter().any(|(kept, _)| kept == item) {
+            if self.far.iter().any(|kept| kept.target == *item) {
                 continue;
             }
+            let done = Arc::new(AtomicBool::new(false));
+            {
+                let mut state = lock(&self.wait.0);
+                if state.stopped {
+                    return false;
+                }
+                state.pending += 1;
+            }
             let work = self.work.clone();
-            let mut starting = Some(starting.clone());
+            let mut guard = Some(StartGuard {
+                wait: Arc::clone(&self.wait),
+                epoch,
+                done: Arc::clone(&done),
+            });
             let report = Box::new(move |change| match change {
-                RemoteChange::Started => drop(starting.take()),
+                RemoteChange::Started => drop(guard.take()),
                 change => {
                     let _ = work.send(Work::Remote(change));
                 }
             });
             if let Ok(watch) = remote.watch(&item.0, item.1, report) {
-                self.far.push((item.clone(), watch));
+                self.far.push(FarWatch {
+                    target: item.clone(),
+                    watch,
+                    done,
+                });
             }
         }
-        drop(starting);
-        let _ = started.recv();
+        let (state, _) = self
+            .wait
+            .1
+            .wait_timeout_while(lock(&self.wait.0), REMOTE_START_TIMEOUT, |state| {
+                !state.stopped && state.pending > 0
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let stopped = state.stopped;
+        drop(state);
+        if stopped {
+            return false;
+        }
         self.far
-            .retain(|(item, watch)| watch.live() && wanted.contains(item));
+            .retain(|entry| wanted.contains(&entry.target) && entry.active());
+        true
     }
 }
 

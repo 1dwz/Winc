@@ -276,6 +276,8 @@ struct Launch {
     missing: Option<Need>,
     /// 项目中没有使用其他工具的迹象时，是否交给语言服务器（见 [`App::launch_lsp`]）。
     server: bool,
+    /// 项目中检测到的预设工具程序名（在 [`fit`] 之前记录，避免区段限制失败后误退回语言服务器）。
+    sign: Option<String>,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -729,6 +731,7 @@ impl App {
             plugin,
             missing: None,
             server,
+            sign: None,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
@@ -746,8 +749,13 @@ impl App {
                     Plan::for_plugin(task, language, &path, root, command, bins.as_deref())
                 }
                 None => Plan::for_task(task, language, &path, root, configured.as_deref()),
-            }
-            .and_then(|plan| fit(plan, &launch, &formatter));
+            };
+            launch.sign = plan
+                .as_ref()
+                .ok()
+                .filter(|plan| plan.has_sign())
+                .map(|plan| plan.tool().into_owned());
+            let plan = plan.and_then(|plan| fit(plan, &launch, &formatter));
             let _ = sender.send((launch, plan));
         });
         Ok(())
@@ -995,7 +1003,7 @@ impl App {
                 Some(need) => self.notify_missing_program(&need),
                 None => {}
             }
-            if launch.server && self.launch_lsp(&launch, plan.as_ref().ok()) {
+            if launch.server && self.launch_lsp(&launch) {
                 continue;
             }
             if let Err(e) = plan.and_then(|plan| self.launch(launch, plan)) {

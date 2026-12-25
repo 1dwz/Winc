@@ -728,6 +728,27 @@ fn set_selection_round_trips_and_only_moves_the_caret_when_commands_may_run() {
     app.code_message("acme.a", &set(revision, point(2.0)));
     app.vim_feed("d");
     assert_eq!(whole_text(&app), before);
+
+    // 仅在背景窗格打开的文档被 `winc/setSelection` 设置选区后，单次光标撤销（⌘U）应直接回到原位置。
+    app.config.vim_enabled = Some(false);
+    app.vim_apply_config();
+    app.run_action(winc_keymap::Action::SplitRight);
+    let bg_pane = app.background_panes()[0];
+    let other_file = dir.join("other.txt");
+    std::fs::write(&other_file, "other\n").unwrap();
+    app.open_path(&other_file);
+    app.editor.close(0);
+    let before_bg = app.with_pane(bg_pane, |app| app.editor.active().unwrap().selection);
+    app.code_message("acme.a", &set(revision, point(3.0)));
+    assert_eq!(applied(&mut app), Some(true));
+    let (after_bg, undone_once) = app.with_pane(bg_pane, |app| {
+        let after = app.editor.active().unwrap().selection;
+        let doc = app.editor.active_mut().unwrap();
+        assert!(doc.undo_cursors());
+        (after, doc.selection)
+    });
+    assert_ne!(after_bg, before_bg);
+    assert_eq!(undone_once, before_bg);
     delete_for_test(&dir).unwrap();
 }
 

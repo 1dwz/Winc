@@ -33,8 +33,10 @@ pub(super) fn task_step(task: Task) -> LspTaskStep {
 
 /// 语言服务器 `server` 是否就是命令行工具 `tool`，或自己会按该工具的配置处理。
 fn runs_tool(server: &str, tool: &str) -> bool {
-    server.contains(tool)
-        || match tool {
+    let server = server.to_ascii_lowercase();
+    let tool = tool.to_ascii_lowercase();
+    server.contains(&tool)
+        || match tool.as_str() {
             "clang-format" => server.starts_with("clangd"),
             "swift-format" => server.starts_with("sourcekit-lsp"),
             _ => false,
@@ -224,14 +226,14 @@ impl App {
 
     /// 后台选择工具之后，尝试由已就绪的语言服务器执行任务 `launch`，返回任务是否已处理。
     ///
-    /// 项目中有使用工具 `plan` 的迹象（如 `.prettierrc`）时，只交给以它为自己工具的服务器，没有这样
-    /// 的服务器时返回 `false`。
-    pub(super) fn launch_lsp(&mut self, launch: &Launch, plan: Option<&Plan>) -> bool {
+    /// 项目中有使用预设工具的迹象（`launch.sign`，如 `.prettierrc`）时，只交给以它为自己工具的
+    /// 服务器，没有这样的服务器时返回 `false`。
+    pub(super) fn launch_lsp(&mut self, launch: &Launch) -> bool {
         let (id, step) = (launch.id, task_step(launch.task));
         let selected = launch.range.as_ref().map(FormatRange::chars);
-        let sign = plan.filter(|plan| plan.has_sign()).map(Plan::tool);
         // Windows 上程序的文件名带扩展名，如 `eslint.cmd`。
-        let sign = sign
+        let sign = launch
+            .sign
             .as_deref()
             .map(|tool| Path::new(tool).with_extension(""));
         let sign = sign.as_deref().and_then(Path::to_str);

@@ -113,3 +113,80 @@ fn changes_on_a_remote_host_follow_the_paths_of_that_host() {
         )
     );
 }
+
+/// 远端监视长时间不发出 `Started` 时，释放 `FileWatch` 须立即中止等待并释放监视句柄。
+#[test]
+fn dropping_file_watch_unblocks_stalled_remote_start() {
+    struct StalledWatch {
+        _report: RemoteReport,
+        dropped: mpsc::Sender<()>,
+    }
+
+    impl RemoteWatch for StalledWatch {
+        fn live(&self) -> bool {
+            false
+        }
+    }
+
+    impl Drop for StalledWatch {
+        fn drop(&mut self) {
+            let _ = self.dropped.send(());
+        }
+    }
+
+    #[derive(Debug)]
+    struct StalledHost {
+        started: mpsc::Sender<()>,
+        dropped: mpsc::Sender<()>,
+    }
+
+    impl RemoteFiles for StalledHost {
+        fn windows(&self) -> bool {
+            false
+        }
+
+        fn watch(
+            &self,
+            _: &Path,
+            _: bool,
+            report: RemoteReport,
+        ) -> std::io::Result<Box<dyn RemoteWatch>> {
+            let _ = self.started.send(());
+            Ok(Box::new(StalledWatch {
+                _report: report,
+                dropped: self.dropped.clone(),
+            }))
+        }
+
+        fn exist(&self, paths: &[&Path]) -> Vec<bool> {
+            vec![true; paths.len()]
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    let host = Arc::new(StalledHost {
+        started: started_tx,
+        dropped: dropped_tx,
+    });
+    let (client, _input) = super::super::Client::channel(|| {}, super::super::INITIALIZE_TIMEOUT);
+    let mut watch = FileWatch::new(
+        PathBuf::from("/work"),
+        "file:///work",
+        Some(host),
+        client.send.clone(),
+        Arc::clone(&client.shared),
+    );
+    let params = Value::parse(
+        r#"{"registrations":[{"id":"w","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.rs"}]}}]}"#,
+    )
+    .unwrap();
+    watch.register(params, r#"{"jsonrpc":"2.0","id":1,"result":null}"#.into());
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("remote watch should start");
+    drop(watch);
+    dropped_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("dropping FileWatch should immediately stop stalled remote watch");
+}
