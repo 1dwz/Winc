@@ -97,13 +97,23 @@ pub(crate) fn format_table(rows: &[Vec<String>]) -> String {
     out
 }
 
-/// 把 `text` 作为 Markdown 正文写进 `out`：ASCII 标点前加反斜杠，原样显示，不被当作标记。
+/// 为 Markdown 块包裹居中或右对齐容器：用空行把 `<div align="...">` 与内容隔开，使内部保持
+/// 完整的 Markdown 解析（反斜杠转义、标题、链接、脚注与公式均可正常生效）。
+pub(crate) fn aligned_block(align: Option<&str>, block: String) -> String {
+    match align {
+        Some("center") => format!("<div align=\"center\">\n\n{block}\n\n</div>"),
+        Some("right") => format!("<div align=\"right\">\n\n{block}\n\n</div>"),
+        _ => block,
+    }
+}
+
+/// 把 `text` 作为 Markdown 正文写进 `out`：对可能构成标记的 ASCII 标点加反斜杠，原样显示。
 ///
-/// `CommonMark` 规定反斜杠后的任意 ASCII 标点都表示该字符本身，因此逐个转义即可，不必判断
-/// 标点在上下文中是否构成标记。
+/// 不对 `(`、`)`、`[` 加反斜杠：Markdown 的 LaTeX 预处理会把 `\(...\)` 与 `\[...\]` 识别为行内或
+/// 块级公式；保留 `]` 转义即可阻断 `[text](url)` 与脚注 `[^id]`，不会误触发公式或链接。
 pub(crate) fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
-        if c.is_ascii_punctuation() {
+        if c.is_ascii_punctuation() && !matches!(c, '(' | ')' | '[') {
             out.push('\\');
         }
         out.push(c);
