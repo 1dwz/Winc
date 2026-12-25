@@ -9,17 +9,28 @@ pub(crate) struct Format {
     pub(crate) bold: bool,
     /// 倾斜。
     pub(crate) italic: bool,
+    /// 下划线。
+    pub(crate) underline: bool,
     /// 删除线（单线、双线）。
     pub(crate) strike: bool,
+    /// 荧光高亮。
+    pub(crate) highlight: bool,
+    /// 等宽代码。
+    pub(crate) code: bool,
     /// 上标。
     pub(crate) sup: bool,
     /// 下标。
     pub(crate) sub: bool,
+    /// 显式强调文字颜色（过滤掉纯黑/纯白等默认色，保持深浅色主题可读性）。
+    pub(crate) color: Option<[u8; 3]>,
 }
 
 impl Format {
     /// 写出开始标签，顺序与 [`Format::close`] 相反。
     pub(crate) fn open(self, out: &mut String) {
+        if let Some([r, g, b]) = self.color {
+            out.push_str(&format!("<span style=\"color: #{r:02x}{g:02x}{b:02x}\">"));
+        }
         for (set, tag) in self.tags() {
             if set {
                 out.push_str(&format!("<{tag}>"));
@@ -34,14 +45,20 @@ impl Format {
                 out.push_str(&format!("</{tag}>"));
             }
         }
+        if self.color.is_some() {
+            out.push_str("</span>");
+        }
     }
 
     /// 各样式是否打开及对应的 HTML 标签。
-    fn tags(self) -> [(bool, &'static str); 5] {
+    fn tags(self) -> [(bool, &'static str); 8] {
         [
+            (self.highlight, "mark"),
             (self.bold, "b"),
             (self.italic, "i"),
+            (self.underline, "u"),
             (self.strike, "s"),
+            (self.code, "code"),
             (self.sup, "sup"),
             (self.sub, "sub"),
         ]

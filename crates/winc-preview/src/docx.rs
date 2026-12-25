@@ -14,8 +14,10 @@ use std::sync::Arc;
 use roxmltree::{Document, Node};
 use winc_i18n::t;
 
-use crate::convert::{Format, escape, flush_runs, format_table, link_target};
-use crate::ooxml::{attr, child, image_markdown, package_target, parse, part, rel_attr, relations};
+use crate::convert::{Format, aligned_block, escape, flush_runs, format_table, link_target};
+use crate::ooxml::{
+    attr, child, image_markdown, package_target, parse, parse_hex_rgb, part, rel_attr, relations,
+};
 use crate::zip::{self, Archive};
 
 /// 包关系中没有主文档时的默认位置。
@@ -184,7 +186,20 @@ fn apply_format(mut format: Format, rpr: Node<'_, '_>) -> Format {
         match n.tag_name().name() {
             "b" => format.bold = on(n),
             "i" => format.italic = on(n),
+            "u" => format.underline = on(n),
             "strike" | "dstrike" => format.strike = on(n),
+            "highlight" => format.highlight = on(n),
+            "rFonts" => {
+                let font = attr(n, "ascii")
+                    .or_else(|| attr(n, "hAnsi"))
+                    .or_else(|| attr(n, "cs"));
+                if font.is_some_and(is_monospace_font) {
+                    format.code = true;
+                }
+            }
+            "color" => {
+                format.color = attr(n, "val").and_then(parse_accent_color);
+            }
             "vertAlign" => {
                 let value = attr(n, "val");
                 format.sup = value == Some("superscript");
@@ -196,6 +211,50 @@ fn apply_format(mut format: Format, rpr: Node<'_, '_>) -> Format {
     format
 }
 
+/// 常见等宽代码字体名（小写子串匹配）。
+fn is_monospace_font(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "consolas",
+        "courier",
+        "menlo",
+        "monaco",
+        "mono",
+        "fira code",
+        "source code",
+        "cascadia",
+        "hack",
+        "inconsolata",
+        "lucida console",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+
+/// 解析 `<w:color w:val="RRGGBB"/>`；过滤 `"auto"`、纯黑/近黑与纯白/近白，仅保留有语义的彩色强调，
+/// 避免写死黑字导致深色主题不可读。
+fn parse_accent_color(val: &str) -> Option<[u8; 3]> {
+    let [r, g, b] = parse_hex_rgb(val)?;
+    // 跳过极深灰/黑与极浅灰/白（近似无彩色的默认正文字色）。
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let sat = max - min;
+    if sat < 28 && (max < 64 || min > 210) {
+        return None;
+    }
+    Some([r, g, b])
+}
+
+/// 解析 `<w:jc w:val="center|right|left"/>`。
+fn parse_jc(ppr: Node<'_, '_>) -> Option<&'static str> {
+    match child(ppr, "jc").and_then(|n| attr(n, "val")) {
+        Some("center") => Some("center"),
+        Some("right" | "end") => Some("right"),
+        Some("left" | "start" | "both") => Some("left"),
+        _ => None,
+    }
+}
+
 /// 样式表中的一个样式。
 #[derive(Debug, Default)]
 struct Style {
@@ -205,6 +264,8 @@ struct Style {
     based: Option<String>,
     /// 大纲级别（0 起）；正文级别（9）记为 `None`。
     outline: Option<u8>,
+    /// 段落对齐（`center` / `right` / `left`）。
+    align: Option<&'static str>,
     /// 段落样式带的编号：编号实例和层级（未写层级时为 `None`）。
     num: Option<(String, Option<usize>)>,
     /// 字符格式。
@@ -245,6 +306,7 @@ impl Styles {
                 .and_then(|p| child(p, "outlineLvl"))
                 .and_then(|n| attr(n, "val")?.parse::<u8>().ok())
                 .filter(|&l| l < 9);
+            let align = ppr.and_then(parse_jc);
             let num = ppr.and_then(|p| child(p, "numPr")).and_then(|n| {
                 let id = child(n, "numId").and_then(|i| attr(i, "val"))?.to_owned();
                 let level = child(n, "ilvl").and_then(|i| attr(i, "val")?.parse::<usize>().ok());
@@ -260,6 +322,7 @@ impl Styles {
                     name: val("name").unwrap_or_default().to_lowercase(),
                     based: val("basedOn").map(str::to_owned),
                     outline,
+                    align,
                     num,
                     format,
                 },
@@ -301,6 +364,11 @@ impl Styles {
     fn quote(&self, id: &str) -> bool {
         self.find(id, |_, s| s.name.ends_with("quote").then_some(()))
             .is_some()
+    }
+
+    /// 段落样式 `id` 继承的对齐方式。
+    fn align(&self, id: &str) -> Option<&'static str> {
+        self.find(id, |_, s| s.align)
     }
 
     /// 段落样式 `id` 带的编号：编号实例、层级（未写时为 `None`）和写明编号的样式编号。
@@ -565,13 +633,24 @@ impl<'a, 'i> Converter<'a, 'i> {
         self.blocks.push(Block { text, list });
     }
 
-    /// 转换一个段落：标题、列表项、引用或普通段落；没有文字的段落不输出。
+    /// 转换一个段落：标题、列表项、引用、分隔线或普通段落；没有文字的段落不输出。
     fn paragraph(&mut self, p: Node<'a, 'i>) {
         let ppr = child(p, "pPr");
         let style = ppr
             .and_then(|n| child(n, "pStyle"))
             .and_then(|n| attr(n, "val"))
             .unwrap_or_default();
+        let align = ppr
+            .and_then(parse_jc)
+            .or_else(|| self.styles.align(style))
+            .filter(|&a| a != "left");
+        let has_bottom_rule = ppr
+            .and_then(|n| child(n, "pBdr"))
+            .and_then(|bdr| child(bdr, "bottom"))
+            .is_some_and(|b| !matches!(attr(b, "val"), Some("none" | "nil")));
+        let has_page_break = p
+            .descendants()
+            .any(|n| n.tag_name().name() == "br" && attr(n, "type") == Some("page"));
         let content = self.inline(p, Format::default());
         let pending = std::mem::take(&mut self.pending);
         let label = self.number_label(ppr, style);
@@ -583,18 +662,24 @@ impl<'a, 'i> Converter<'a, 'i> {
         let heading = outline.or_else(|| self.styles.heading(style));
         let text = content.trim();
         if text.is_empty() && label.is_none() {
+            if (has_bottom_rule || has_page_break)
+                && self.blocks.last().is_some_and(|b| b.text != "---")
+            {
+                self.push("---".to_owned(), None);
+            }
             self.blocks.extend(pending);
             return;
         }
         if let Some(level) = heading {
-            let mut out = "#".repeat(level.min(6));
-            out.push(' ');
+            let lvl = level.min(6);
+            let mut inner = String::new();
             if let Some((label, ..)) = &label {
-                escape(label, &mut out);
-                out.push(' ');
+                escape(label, &mut inner);
+                inner.push(' ');
             }
-            out.push_str(text);
-            self.push(out, None);
+            inner.push_str(&text.replace("<br>", " "));
+            let md = format!("{} {inner}", "#".repeat(lvl));
+            self.push(aligned_block(align, md), None);
         } else if let Some((label, level, bullet, num)) = label {
             let depth = match self.list_depth {
                 Some(prev) => level.min(prev + 1),
@@ -628,7 +713,13 @@ impl<'a, 'i> Converter<'a, 'i> {
         } else if self.styles.quote(style) {
             self.push(format!("> {text}"), None);
         } else {
-            self.push(text.to_owned(), None);
+            self.push(aligned_block(align, text.to_owned()), None);
+        }
+        if has_bottom_rule
+            && heading.is_none()
+            && self.blocks.last().is_some_and(|b| b.text != "---")
+        {
+            self.push("---".to_owned(), None);
         }
         for block in pending {
             self.push(block.text, None);
@@ -758,16 +849,24 @@ impl<'a, 'i> Converter<'a, 'i> {
                         out.push_str(&self.inline(content, format));
                     }
                 }
-                "oMath" | "oMathPara" => {
+                "oMath" => {
                     flush_runs(&mut runs, &mut out);
-                    let math: String = node
-                        .descendants()
-                        .filter(|n| n.tag_name().name() == "t")
-                        .filter_map(|n| n.text())
-                        .collect();
-                    let mut text = String::new();
-                    escape(&math, &mut text);
-                    out.push_str(&format!("<i>{text}</i>"));
+                    let latex = omml_to_latex(node, 0);
+                    let trimmed = latex.trim();
+                    if !trimmed.is_empty() {
+                        out.push_str(&format!("${trimmed}$"));
+                    }
+                }
+                "oMathPara" => {
+                    flush_runs(&mut runs, &mut out);
+                    let latex = omml_to_latex(node, 0);
+                    let trimmed = latex.trim();
+                    if !trimmed.is_empty() {
+                        self.pending.push(Block {
+                            text: format!("$$\n{trimmed}\n$$"),
+                            list: None,
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -1001,5 +1100,217 @@ impl<'a, 'i> Converter<'a, 'i> {
             markdown,
             media: self.media,
         }
+    }
+}
+
+/// Office Math（OMML）转换的最大递归层数，防止恶意嵌套公式耗尽栈空间。
+const MAX_OMML_DEPTH: usize = 32;
+
+/// 将常见 OMML 数学节点（分式、上下标、根号、求和/积分、括号组、矩阵）转换为 LaTeX 源码。
+fn omml_to_latex(node: Node<'_, '_>, depth: usize) -> String {
+    if depth > MAX_OMML_DEPTH {
+        return String::new();
+    }
+    let mut out = String::new();
+    for n in node.children().filter(Node::is_element) {
+        match n.tag_name().name() {
+            "r" => {
+                for t in n
+                    .children()
+                    .filter(|c| c.tag_name().name() == "t")
+                    .filter_map(|c| c.text())
+                {
+                    out.push_str(&t.replace('$', r"\$").replace('%', r"\%"));
+                }
+            }
+            "f" => {
+                let num = child(n, "num").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                let den = child(n, "den").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                out.push_str(&format!(r"\frac{{{num}}}{{{den}}}"));
+            }
+            "sSup" => {
+                let base = child(n, "e").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                let sup = child(n, "sup").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                out.push_str(&format!("{{{base}}}^{{{sup}}}"));
+            }
+            "sSub" => {
+                let base = child(n, "e").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                let sub = child(n, "sub").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                out.push_str(&format!("{{{base}}}_{{{sub}}}"));
+            }
+            "sSubSup" => {
+                let base = child(n, "e").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                let sub = child(n, "sub").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                let sup = child(n, "sup").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                out.push_str(&format!("{{{base}}}_{{{sub}}}^{{{sup}}}"));
+            }
+            "rad" => {
+                let deg = child(n, "deg")
+                    .map(|c| omml_to_latex(c, depth + 1))
+                    .filter(|s| !s.trim().is_empty());
+                let expr = child(n, "e").map_or_else(String::new, |c| omml_to_latex(c, depth + 1));
+                match deg {
+                    Some(d) => out.push_str(&format!(r"\sqrt[{d}]{{{expr}}}")),
+                    None => out.push_str(&format!(r"\sqrt{{{expr}}}")),
+                }
+            }
+            "nary" => {
+                let op = match child(n, "naryPr")
+                    .and_then(|pr| child(pr, "chr"))
+                    .and_then(|c| attr(c, "val"))
+                {
+                    Some("∑") => r"\sum",
+                    Some("∏") => r"\prod",
+                    Some("∮") => r"\oint",
+                    Some("∬") => r"\iint",
+                    _ => r"\int",
+                };
+                out.push_str(op);
+                if let Some(sub) = child(n, "sub")
+                    .map(|c| omml_to_latex(c, depth + 1))
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    out.push_str(&format!("_{{{sub}}}"));
+                }
+                if let Some(sup) = child(n, "sup")
+                    .map(|c| omml_to_latex(c, depth + 1))
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    out.push_str(&format!("^{{{sup}}}"));
+                }
+                if let Some(expr) = child(n, "e") {
+                    out.push(' ');
+                    out.push_str(&omml_to_latex(expr, depth + 1));
+                }
+            }
+            "d" => {
+                let dpr = child(n, "dPr");
+                let beg = dpr
+                    .and_then(|pr| child(pr, "begChr"))
+                    .and_then(|c| attr(c, "val"))
+                    .unwrap_or("(");
+                let end = dpr
+                    .and_then(|pr| child(pr, "endChr"))
+                    .and_then(|c| attr(c, "val"))
+                    .unwrap_or(")");
+                let parts: Vec<String> = n
+                    .children()
+                    .filter(|c| c.tag_name().name() == "e")
+                    .map(|c| omml_to_latex(c, depth + 1))
+                    .collect();
+                fn delim(s: &str) -> &str {
+                    match s {
+                        "" => ".",
+                        "{" => r"\{",
+                        "}" => r"\}",
+                        other => other,
+                    }
+                }
+                let open = delim(beg);
+                let close = delim(end);
+                out.push_str(&format!(r"\left{open}{}\right{close}", parts.join(", ")));
+            }
+            "m" => {
+                let rows: Vec<String> = n
+                    .children()
+                    .filter(|c| c.tag_name().name() == "mr")
+                    .map(|mr| {
+                        mr.children()
+                            .filter(|c| c.tag_name().name() == "e")
+                            .map(|e| omml_to_latex(e, depth + 1))
+                            .collect::<Vec<_>>()
+                            .join(" & ")
+                    })
+                    .collect();
+                out.push_str(&format!(
+                    r"\begin{{matrix}}{}\end{{matrix}}",
+                    rows.join(r" \\ ")
+                ));
+            }
+            "oMath" | "e" | "num" | "den" | "sup" | "sub" | "deg" | "func" | "fName" | "acc"
+            | "bar" | "box" | "borderBox" | "groupChr" | "limLow" | "limUpp" => {
+                out.push_str(&omml_to_latex(n, depth + 1));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_alignment_inline_styles_dividers_and_omml_math() {
+        let rels_root = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+        let styles = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>
+</w:styles>"#;
+
+        let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+
+        let document = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Title"/><w:jc w:val="center"/></w:pPr><w:r><w:t>Jordan Smith</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/></w:pPr>
+      <w:r><w:rPr><w:u w:val="single"/><w:color w:val="2563EB"/></w:rPr><w:t>Rust</w:t></w:r>
+      <w:r><w:t> </w:t></w:r>
+      <w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>Note</w:t></w:r>
+      <w:r><w:t> </w:t></w:r>
+      <w:r><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr><w:t>cargo test</w:t></w:r>
+    </w:p>
+    <w:p><w:pPr><w:pBdr><w:bottom w:val="single"/></w:pBdr></w:pPr></w:p>
+    <w:p>
+      <w:r><w:t>Formula: </w:t></w:r>
+      <m:oMath>
+        <m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>
+        <m:r><m:t>+</m:t></m:r>
+        <m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>
+      </m:oMath>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+        let zip = crate::zip::build(
+            &[
+                ("_rels/.rels", rels_root),
+                ("word/document.xml", document),
+                ("word/_rels/document.xml.rels", doc_rels),
+                ("word/styles.xml", styles),
+            ],
+            false,
+        );
+        let converted = convert(&zip).expect("valid docx");
+        assert!(
+            converted
+                .markdown
+                .contains("<div align=\"center\">\n\n# Jordan Smith\n\n</div>")
+        );
+        assert!(
+            converted
+                .markdown
+                .contains("<span style=\"color: #2563eb\"><u>Rust</u></span>")
+        );
+        assert!(converted.markdown.contains("<mark>Note</mark>"));
+        assert!(converted.markdown.contains("<code>cargo test</code>"));
+        assert!(converted.markdown.contains("\n\n---\n\n"));
+        assert!(converted.markdown.contains(r"$\frac{a}{b}+{x}^{2}$"));
+        let doc = crate::markdown::parse(&converted.markdown);
+        assert!(matches!(
+            doc.blocks.first(),
+            Some(crate::markdown::Block::Heading(1, inl))
+                if inl.align == crate::markdown::Align::Center && inl.text == "Jordan Smith"
+        ));
     }
 }
