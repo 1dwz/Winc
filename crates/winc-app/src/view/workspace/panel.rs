@@ -1193,7 +1193,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 return Some((rect, t!("workspace-tip-git-refresh").to_owned()));
             }
             if target == CommitTarget::CollapseAll {
-                return Some((rect, t!("menu-commit-collapse-all").to_owned()));
+                let label = if app.commit_all_collapsed() {
+                    t!("menu-commit-expand-all")
+                } else {
+                    t!("menu-commit-collapse-all")
+                };
+                return Some((rect, label.to_owned()));
             }
             Some((rect, t!("workspace-tip-more-actions").to_owned()))
         }
