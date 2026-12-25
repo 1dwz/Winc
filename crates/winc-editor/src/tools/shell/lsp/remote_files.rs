@@ -59,6 +59,6 @@ impl RemoteFiles for HostFiles {
 
 impl RemoteWatch for Helper {
     fn live(&self) -> bool {
-        Helper::live(self)
+        self.watching()
     }
 }

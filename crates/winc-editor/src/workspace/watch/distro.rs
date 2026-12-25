@@ -35,6 +35,8 @@ const EXITED: u8 = 2;
 const FAILED: u8 = 3;
 /// 超出系统允许的监视数量，重试也不会成功。
 const LIMITED: u8 = 4;
+/// 开始监视后超出系统允许的监视数量：已有的目录仍在监视，新建的目录不一定。
+const PARTIAL: u8 = 5;
 
 /// 运行中的监视程序。释放时结束它。
 pub(crate) struct Helper {
@@ -111,9 +113,14 @@ impl Helper {
         })
     }
 
-    /// 程序是否正在监视。
-    pub(crate) fn live(&self) -> bool {
+    /// 程序是否正在监视整个目录。
+    pub(super) fn live(&self) -> bool {
         self.state.load(Ordering::Relaxed) == LIVE
+    }
+
+    /// 程序是否正在监视，包括只监视部分目录。
+    pub(crate) fn watching(&self) -> bool {
+        matches!(self.state.load(Ordering::Relaxed), LIVE | PARTIAL)
     }
 
     /// 程序是否在监视过之后退出了：发行版恢复后重新启动可能成功。
@@ -190,31 +197,28 @@ fn read(
     thread::Builder::new()
         .name("winc-watch 读".into())
         .spawn(move || {
+            // 由 `Helper` 释放时状态已经是 `EXITED`，不再改变。
+            let exchange =
+                |from, to| shared.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
             for message in BufReader::new(stdout).split(0).map_while(Result::ok) {
                 match parse(&message, &to_local) {
                     Some(Report::Started) => {
-                        let _ = shared.compare_exchange(
-                            STARTING,
-                            LIVE,
-                            Ordering::Relaxed,
-                            Ordering::Relaxed,
-                        );
+                        let _ = exchange(STARTING, LIVE);
                         record(Report::Started);
                     }
                     Some(Report::Limit) => {
-                        shared.store(LIMITED, Ordering::Relaxed);
+                        if exchange(LIVE, PARTIAL).is_err() {
+                            let _ = exchange(STARTING, LIMITED);
+                        }
                         record(Report::Limit);
                     }
                     Some(report) => record(report),
                     None => {}
                 }
             }
-            // 由 `Helper` 释放时状态已经是 `EXITED`，不再报告。
-            let exchange =
-                |from, to| shared.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
             if exchange(LIVE, EXITED).is_ok() {
                 record(Report::Rescan);
-            } else {
+            } else if exchange(PARTIAL, LIMITED).is_err() {
                 let _ = exchange(STARTING, FAILED);
             }
         })?;
