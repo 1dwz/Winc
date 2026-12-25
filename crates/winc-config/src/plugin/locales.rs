@@ -255,10 +255,8 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
     resolve(&mut plugin.name, REQUIRED, problems);
     resolve(&mut plugin.description, None, problems);
     let message = Some(MAX_REQUIREMENT_MESSAGE_CHARS);
-    let own = plugin
-        .commands
-        .iter_mut()
-        .flat_map(|command| &mut command.requires);
+    let accepts = plugin.pickers.iter_mut().flat_map(|p| &mut p.accept);
+    let own = (plugin.commands.iter_mut().chain(accepts)).flat_map(|command| &mut command.requires);
     for requirement in plugin.requires.iter_mut().chain(own) {
         if let Some(text) = &mut requirement.message {
             resolve(text, message, problems);
