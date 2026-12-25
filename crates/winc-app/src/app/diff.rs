@@ -13,7 +13,10 @@ mod files;
 mod find;
 mod fold;
 mod geometry;
-pub(crate) use geometry::{DiffHScroll, diff_parts, diff_top, replaces_hunks};
+use geometry::diff_entry_in;
+pub(crate) use geometry::{
+    DiffHScroll, DiffLayout, diff_body_height, diff_parts, diff_top, replaces_hunks,
+};
 mod image;
 mod navigate;
 mod open;
@@ -63,17 +66,28 @@ pub(crate) const DIFF_FILES_MIN: f32 = 200.0;
 const DIFF_ARROWS: f32 = 22.0;
 /// 单栏时行号右边放置勾选框的列宽（逻辑像素），用于按块提交时勾选每处改动。
 const DIFF_CHECKS: f32 = 22.0;
-/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_GUTTER_PAD`]），
-/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]），两侧各留 1。
-const DIFF_SPLIT_BUTTONS: f32 = DIFF_GUTTER_PAD + crate::icons::LINE_BUTTON + 2.0;
+/// 并排时两侧行号外侧折叠箭头的列宽，以及无行勾选框时行号内侧留白的最小宽度（逻辑像素）。
+const DIFF_SPLIT_FOLD: f32 = 8.0;
+/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_SPLIT_FOLD`]），
+/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]）。
+const DIFF_SPLIT_BUTTONS: f32 = DIFF_SPLIT_FOLD + crate::icons::LINE_BUTTON;
 /// 并排时行号与外侧按钮之间的空白（逻辑像素）。
-const DIFF_SPLIT_NUMBER_GAP: f32 = 4.0;
-/// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧各 3 的留白。
-const DIFF_LINE_CHECK: f32 = 18.0;
+const DIFF_SPLIT_NUMBER_GAP: f32 = 2.0;
+/// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧留白。
+const DIFF_LINE_CHECK: f32 = 14.0;
 /// 两侧行号之间连接改动的连接带宽度（逻辑像素）。
-const DIFF_RIBBON: f32 = 24.0;
-/// 行号左右各留的空白（逻辑像素）。
-pub(crate) const DIFF_GUTTER_PAD: f32 = 10.0;
+const DIFF_RIBBON: f32 = 18.0;
+/// 单栏时行号左右各留的空白（逻辑像素）。
+const DIFF_GUTTER_PAD: f32 = 10.0;
+
+/// 差异行号栏中折叠与重折叠箭头槽的宽度（逻辑像素）：单栏与并排各自使用对应留白。
+pub(crate) fn diff_fold_pad(unified: bool) -> f32 {
+    if unified {
+        DIFF_GUTTER_PAD
+    } else {
+        DIFF_SPLIT_FOLD
+    }
+}
 /// 单栏时加减号列的宽度（字符宽度的倍数）：一个字符宽度加少量间距。
 const DIFF_SIGN_CELLS: f32 = 1.5;
 /// 文字和文字区边缘之间的空白（逻辑像素）。
@@ -474,13 +488,7 @@ impl App {
 
     /// 返回差异标签在提交视图中对应的条目；不在提交视图中（没有改动、模块关闭）时为 `None`。
     pub(crate) fn diff_entry(&self, view: &DiffView) -> Option<&winc_editor::git::Entry> {
-        let path = view.repo_path.as_deref()?;
-        self.git
-            .status
-            .as_ref()?
-            .entries
-            .iter()
-            .find(|e| e.path == path && !e.is_dir && !e.is_submodule)
+        diff_entry_in(view, self.git.status.as_ref())
     }
 
     /// 暂存或取消暂存第 `hunk` 处改动：已全部暂存时取消暂存，否则暂存其余的部分。
@@ -812,7 +820,15 @@ impl App {
         if resizing && wrap && view.is_wrapping() {
             return true;
         }
-        let parts = diff_parts(editor, view, cell, self.diff.split_share);
+        let layout = DiffLayout::for_view(
+            cell,
+            self.diff.split_share,
+            self.config.line_numbers != Some(false),
+            view,
+            self.git.status.as_ref(),
+            self.git.commit.staging(),
+        );
+        let parts = diff_parts(editor, view, layout);
         let cols = parts.wrap_columns(cell);
 
         // 按屏幕上最上方的显示行定位（见 `top_side`）：两侧在视图中线对齐时，该行不一定是由滚动位置
@@ -1050,7 +1066,7 @@ impl App {
             let Some(view) = doc.diff.as_deref_mut() else {
                 continue;
             };
-            let height = (self.layout.editor.h - diff_top(view)).max(self.fonts.line_height);
+            let height = diff_body_height(self.layout.editor, view).max(self.fonts.line_height);
             let visible = f64::from(height / self.fonts.line_height);
             let pos = doc.scroll_line.max(0.0);
             let side = if aligned || view.is_aligned() {

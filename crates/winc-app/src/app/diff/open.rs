@@ -108,8 +108,8 @@ impl App {
     fn diff_screen(&self, index: usize, side: usize) -> Option<(usize, f64, f64)> {
         let doc = self.editor.documents.get(index)?;
         let view = doc.diff.as_deref()?;
-        let parts = self.diff_parts(view);
-        let visible = f64::from(parts.body.h / self.fonts.line_height).max(1.0);
+        let visible =
+            f64::from(diff_body_height(self.layout.editor, view) / self.fonts.line_height).max(1.0);
         let pos = doc.scroll_line.max(0.0);
         let top = view.side_scroll(side, pos, visible).floor().max(0.0) as usize;
         Some((top, pos, visible))

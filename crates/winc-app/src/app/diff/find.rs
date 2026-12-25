@@ -105,8 +105,15 @@ impl App {
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(start);
         let last_line = text.line_of(end.saturating_sub(1).max(start));
-        let share = self.diff.split_share;
-        let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
+        let layout = DiffLayout::for_view(
+            self.metrics.cell,
+            self.diff.split_share,
+            self.config.line_numbers != Some(false),
+            view,
+            self.git.status.as_ref(),
+            self.git.commit.staging(),
+        );
+        let parts = diff_parts(self.layout.editor, view, layout);
         let pane = parts.panes[side].text;
         let at = |col| {
             self.metrics

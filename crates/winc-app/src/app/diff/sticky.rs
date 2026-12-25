@@ -54,9 +54,8 @@ impl App {
             side,
             range: (pos, pos),
         });
-        let share = self.diff.split_share;
-        let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
-        let visible = f64::from(parts.body.h / self.fonts.line_height);
+        let visible =
+            f64::from(diff_body_height(self.layout.editor, view) / self.fonts.line_height);
         let row = row as f64;
         let top = if view.shares_scroll() {
             view.pos_of(side, row) - depth
@@ -82,14 +81,13 @@ impl App {
         let tab_width = self.editor.active_tab_width();
         let lh = self.fonts.line_height;
         let editor = self.layout.editor;
-        let cell = self.metrics.cell;
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return 0.0;
         };
         if view.collapses() {
             return 0.0;
         }
-        let body = diff_parts(editor, view, cell, self.diff.split_share).body.h / lh;
+        let body = diff_body_height(editor, view) / lh;
         let max = sticky_limit(body as usize);
         let own = view.side_mut(side).scope_depth(line, tab_width).min(max);
         if view.is_unified() {
