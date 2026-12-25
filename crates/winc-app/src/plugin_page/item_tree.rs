@@ -45,14 +45,11 @@ impl TreeRows {
         rows.map(|(row, &at)| (row, &self.tree.items[at as usize]))
     }
 
-    /// 选中的行，见 [`TreeState::row`]。
-    pub(crate) fn selected(&self, state: Option<&TreeState>) -> Option<usize> {
-        state?.row(&self.tree, &self.shown)
-    }
-
     /// 键盘所在行的上沿和高度，相对列表的上沿：选中的行，没有选中时为第一行。列表为空时为 `None`。
     pub(super) fn cursor_box(&self, state: Option<&TreeState>) -> Option<(f32, f32)> {
-        let row = self.selected(state).unwrap_or(0);
+        let row = state
+            .and_then(|state| state.row(&self.tree, &self.shown))
+            .unwrap_or(0);
         (row < self.shown.len()).then_some((row as f32 * TREE_ROW, TREE_ROW))
     }
 

@@ -23,8 +23,19 @@ impl App {
         let HitKind::TreeRow(at) = hit.kind else {
             return None;
         };
-        let item = self.hits.page_items.get(at)?;
+        let (item, _) = self.hits.page_items.get(at)?;
         Some((hit.doc, hit.id, Arc::clone(item)))
+    }
+
+    /// 命中范围 `hit` 所在的行没有完整显示时，返回完整的名称和说明。`at` 是本帧各行中的序号。
+    pub(super) fn tree_row_tip(&self, hit: &PageHit, at: usize) -> Option<Arc<str>> {
+        let (item, _) = self.hits.page_items.get(at).filter(|(_, cut)| *cut)?;
+        let tree = self.plugin_page(hit.doc)?.item_tree(&hit.id)?;
+        let item = &tree.items[tree.find(item)?];
+        Some(match item.detail.is_empty() {
+            true => Arc::from(&*item.text),
+            false => Arc::from(format!("{}\n{}", item.text, item.detail)),
+        })
     }
 
     /// 在列表的一行 `row` 上按下：立即选中，键盘焦点移到列表。松开时才算点击。
@@ -150,8 +161,8 @@ impl App {
 
     /// 键盘焦点在页面 `doc` 的树形列表上时处理按键 `key`，返回是否已处理。
     ///
-    /// `↑` `↓` 移动选中的行，`Home` `End` 选中第一行、最后一行，`PageUp` `PageDown` 翻一屏；`→`
-    /// 展开或进入第一个子项，`←` 收起或回到上级；回车和空格等于点击。列表为空时不处理。
+    /// `↑` `↓` 移动选中的行，`Home` `End` 选中第一行、最后一行，`PageUp` `PageDown` 翻一屏。
+    /// `→` 展开或进入第一个子项，`←` 收起或回到上级。回车和空格等于点击。列表为空时不处理。
     pub(super) fn tree_key(&mut self, doc: DocumentId, key: &Key, space: bool) -> bool {
         let Some(id) = self.plugin_page(doc).and_then(|page| page.focus.clone()) else {
             return false;
@@ -169,7 +180,7 @@ impl App {
         let item = &tree.items[at];
         let open = state.is_open(item);
         // 翻一屏移动的行数为可见整行数减一，翻页后原来的最后一行仍然可见。
-        let page = ((self.page_area(doc).h / TREE_ROW).floor() as usize)
+        let page = ((state.view_h / TREE_ROW).floor() as usize)
             .saturating_sub(1)
             .max(1);
 

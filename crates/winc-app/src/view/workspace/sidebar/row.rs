@@ -11,19 +11,19 @@ pub(super) const GIT_DOT: f32 = 6.0;
 /// `shift`（为负值）。
 ///
 /// 目录和文件的图标同宽。
-pub(super) fn tree_label_x(row: Rect, depth: usize, shift: f32) -> f32 {
+pub(in crate::view) fn tree_label_x(row: Rect, depth: usize, shift: f32) -> f32 {
     row.x + 48.0 + depth as f32 * TREE_INDENT + shift
 }
 
 /// 是否名称末尾 `label_end` 超出了该行圆角底色的右边界。
-pub(super) fn label_overflows(tree: Rect, label_end: f32) -> bool {
+pub(in crate::view) fn label_overflows(tree: Rect, label_end: f32) -> bool {
     label_end > tree.right() - 12.0
 }
 
 /// 返回一行的圆角底色矩形和四个角的半径。
 ///
 /// 名称放不下（`overflows`）时底色铺到侧栏边缘，右侧为直角。
-pub(super) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
+pub(in crate::view) fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
     let (y, h) = (row.y + 1.0, row.h - 2.0);
 
     if overflows {
@@ -80,21 +80,6 @@ pub(in crate::view) enum RowIcon<'a> {
 }
 
 impl TreeRow {
-    /// 名称起点的 x 坐标，见 [`tree_label_x`]。
-    pub(in crate::view) fn label_x(&self) -> f32 {
-        tree_label_x(self.rect, self.depth, self.shift)
-    }
-
-    /// 名称末尾 `label_end` 是否超出圆角底色，见 [`label_overflows`]。
-    pub(in crate::view) fn overflows(&self, label_end: f32) -> bool {
-        label_overflows(self.rect, label_end)
-    }
-
-    /// 圆角底色的矩形和半径，见 [`tree_row_pill`]。
-    pub(in crate::view) fn pill(&self, overflows: bool) -> (Rect, [f32; 4]) {
-        tree_row_pill(self.rect, overflows)
-    }
-
     /// 第一层箭头所在列的左边。
     fn indent(&self) -> f32 {
         self.rect.x + 14.0 + self.shift

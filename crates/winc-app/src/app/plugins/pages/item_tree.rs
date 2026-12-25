@@ -141,6 +141,8 @@ pub(crate) struct TreeState {
     folds: HashMap<Arc<str>, Fold>,
     /// 展开状态的版本号，布局据此判断是否重排。
     pub revision: u64,
+    /// 上次绘制时列表所在滚动区域的高度（逻辑像素）。
+    pub view_h: f32,
 }
 
 impl TreeState {
@@ -170,6 +172,12 @@ impl TreeState {
     /// 选中项的标识。
     pub(crate) fn selected(&self) -> Option<&Arc<str>> {
         self.selected.first()
+    }
+
+    /// 显示出来的项 `item` 是否标为选中：它就是选中项，或选中项在它收起的子项之下。
+    pub(crate) fn marks(&self, item: &TreeItem) -> bool {
+        self.selected.first() == Some(&item.id)
+            || !self.is_open(item) && self.selected.contains(&item.id)
     }
 
     /// 选中项在显示出来的各行 `rows` 中的位置，它在收起的项之下时为显示出来的最近的上级。

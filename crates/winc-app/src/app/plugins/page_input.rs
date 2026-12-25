@@ -119,7 +119,11 @@ impl App {
         (x, y): (f32, f32),
     ) -> Option<(Rect, PageHit)> {
         let (clip, hit) = self.hits.plugin_page.get(index)?;
-        if hit.stamp != self.page_hit_stamp(hit.doc) {
+        // 树形列表的行按项的标识核对，内容更新后仍有效。
+        let row = matches!(hit.kind, HitKind::TreeRow(_))
+            && (self.plugin_page(hit.doc))
+                .is_some_and(|page| matches!(page.state, PageState::Ready(_)));
+        if !row && hit.stamp != self.page_hit_stamp(hit.doc) {
             return None;
         }
         let HitKind::Image(i) = hit.kind else {
@@ -276,7 +280,11 @@ impl App {
             return None;
         };
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
-        Some((rect, hit.tip?))
+        let tip = match hit.kind {
+            HitKind::TreeRow(at) if hit.tip.is_none() => self.tree_row_tip(&hit, at),
+            _ => hit.tip,
+        };
+        Some((rect, tip?))
     }
 
     /// 输入框、下拉菜单和拖动条在按下时立即处理。
@@ -386,7 +394,7 @@ impl App {
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
             HitKind::TreeRow(at) => {
-                if let Some(item) = self.hits.page_items.get(at).cloned() {
+                if let Some((item, _)) = self.hits.page_items.get(at).cloned() {
                     self.click_tree_item(doc, &id, &item);
                 }
             }

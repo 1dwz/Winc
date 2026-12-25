@@ -881,9 +881,11 @@ fn draw_row(
             let radius = if card.is_some() { 8.0 } else { RADIUS_ROW };
             if *selected {
                 frame.rect_clipped(rect, radius, app.palette.selected, area);
+                paint.base = super::workspace::panel::over(paint.base, app.palette.selected);
             }
             if click.is_some() && region_hovered(app, rect.intersect(area)) {
                 frame.rect_clipped(rect, radius, app.palette.hover, area);
+                paint.base = super::workspace::panel::over(paint.base, app.palette.hover);
             }
             if let Some((source, (w, h))) = backdrop {
                 let picture = Rect::new(

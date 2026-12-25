@@ -4,19 +4,23 @@ use super::*;
 use crate::app::plugins::code::FileMark;
 use crate::app::plugins::pages::{ItemIcon, TreeItem};
 use crate::plugin_page::TreeRows;
-use crate::view::workspace::sidebar::row::{RowIcon, RowMark, TreeRow};
+use crate::view::workspace::sidebar::row::{
+    RowIcon, RowMark, TreeRow, label_overflows, tree_label_x, tree_row_pill,
+};
 use crate::view::workspace::sidebar::{NAME_FADE, git_color};
 
-/// 行的底色比行的两侧各内缩的宽度（逻辑像素），见 [`TreeRow::pill`]。
+/// 行的底色比行的两侧各内缩的宽度（逻辑像素），见 [`tree_row_pill`]。
 const PILL_INSET: f32 = 8.0;
 /// 右端的标记离行右边的距离（逻辑像素），与文件树的 Git 状态相同。
 const END_INSET: f32 = 16.0;
-/// 没有标记时文字离行右边的距离（逻辑像素），见 [`TreeRow::overflows`]。
+/// 没有标记时文字离行右边的距离（逻辑像素），见 [`label_overflows`]。
 const TEXT_INSET: f32 = 12.0;
 /// 名称与右端的标记、标记与计数之间的间距（逻辑像素）。
 const END_GAP: f32 = 6.0;
 /// 名称与说明之间的间距（逻辑像素），与变更列表中文件名和目录的间距相同。
 const DETAIL_GAP: f32 = 8.0;
+/// 缩进再深也留给名称的宽度（逻辑像素），缩进到此为止不再增加。
+const NAME_MIN: f32 = 48.0;
 /// 剩下的宽度小于这个值（逻辑像素）时不再截短说明，直接略去。
 const DETAIL_MIN: f32 = 24.0;
 
@@ -36,11 +40,25 @@ pub(super) fn draw(
         false => (slot.x - PILL_INSET, slot.w + 2.0 * PILL_INSET),
     };
     let first = ((area.y - slot.y) / TREE_ROW).floor().max(0.0) as usize;
-    let selected =
-        (app.plugin_page(paint.doc)).and_then(|page| rows.selected(page.view.trees.get(id)));
     // 选中行的底色与用鼠标还是键盘操作无关，焦点环只在使用键盘时绘制。
-    let focused = paint.focus.as_deref() == Some(&**id);
-    let ringed = paint.focused(id) && selected.is_none();
+    let focused = paint.focus.as_deref() == Some(&**id) && app.keyboard_page() == Some(paint.doc);
+    let mut ringed = paint.focused(id);
+    if let Some(state) = app
+        .plugin_page_mut(paint.doc)
+        .and_then(|page| page.view.trees.get_mut(id))
+    {
+        ringed &= state.selected().is_none();
+        if !paint.background {
+            state.view_h = area.h;
+        }
+    }
+    let clip = match flush {
+        true => area,
+        false => area.intersect(Rect::new(slot.x, area.y, slot.w, area.h)),
+    };
+    let own = Rect::new(x, slot.y, w, TREE_ROW);
+    let deepest = ((w - (tree_label_x(own, 0, 0.0) - x) - NAME_MIN - END_INSET) / TREE_INDENT)
+        .max(0.0) as usize;
 
     for (row, item) in rows.iter_from(first) {
         let y = slot.y + row as f32 * TREE_ROW;
@@ -49,42 +67,35 @@ pub(super) fn draw(
         }
         let place = TreeRow {
             rect: Rect::new(x, y, w, TREE_ROW),
-            clip: area,
-            depth: usize::from(item.depth),
+            clip,
+            depth: usize::from(item.depth).min(deepest),
             shift: 0.0,
         };
+        let state = (app.plugin_page(paint.doc)).and_then(|page| page.view.trees.get(id));
         let look = Look {
-            selected: selected == Some(row),
+            selected: state.is_some_and(|state| state.marks(item)),
             focused,
             flush,
             hovered: app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len()),
             // 还没有选中的行时，焦点环标出按方向键将要选中的第一行。
             ringed: ringed && row == 0,
-            open: app.plugin_page(paint.doc).is_some_and(|page| {
-                let state = page.view.trees.get(id);
-                state.is_some_and(|state| state.is_open(item))
-            }),
+            open: state.is_some_and(|state| state.is_open(item)),
         };
         let cut = draw_item(app, frame, paint, rows, (item, place), look);
 
-        // 文字没有完整显示而插件没有给出提示时，提示完整的文字。
-        let full = || match item.detail.is_empty() {
-            true => Arc::from(&*item.text),
-            false => Arc::from(format!("{}\n{}", item.text, item.detail)),
-        };
         let hit = PageHit {
-            stamp: app.page_hit_stamp(paint.doc),
+            stamp: paint.stamp,
             doc: paint.doc,
             id: Arc::clone(id),
             url: None,
             kind: HitKind::TreeRow(app.hits.page_items.len()),
-            tip: item.tip.clone().or_else(|| cut.then(full)),
+            tip: item.tip.clone(),
         };
         let bounds = match flush {
             true => place.rect,
             false => Rect::new(slot.x, y, slot.w, TREE_ROW),
         };
-        app.hits.page_items.push(Arc::clone(&item.id));
+        app.hits.page_items.push((Arc::clone(&item.id), cut));
         app.hits.plugin_page.push((bounds.intersect(area), hit));
     }
 }
@@ -144,11 +155,11 @@ fn draw_item(
 
     // 没有图标时名称从图标的位置起。
     let label_x = match item.icon {
-        Some(_) => place.label_x(),
+        Some(_) => tree_label_x(rect, place.depth, place.shift),
         None => place.icon_at(app).0,
     };
     let label_end = label_x + frame.measure(Font::ui(size), &item.text);
-    let overflows = look.flush && place.overflows(label_end);
+    let overflows = look.flush && label_overflows(rect, label_end);
     let limit = match marked {
         true => end - END_GAP,
         false => rect.right() - TEXT_INSET,
@@ -161,7 +172,7 @@ fn draw_item(
     };
 
     let fill = row_color(p, look.selected, look.focused, look.hovered);
-    let (pill, radii) = place.pill(overflows);
+    let (pill, radii) = tree_row_pill(rect, overflows);
     if let Some(color) = fill {
         frame.rect_clipped(pill, radii, color, area);
     }
