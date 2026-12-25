@@ -733,7 +733,7 @@ workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 
 workspace-recent-clear = Clear
 workspace-recent-clear-title = Clear Recent?
-workspace-recent-clear-detail = Only recent records will be removed. Files and folders on disk will stay as they are.
+workspace-recent-clear-detail = Only recent records, including recently used commands, will be removed. Files and folders on disk will stay as they are.
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
 
