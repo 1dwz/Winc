@@ -230,5 +230,8 @@ fn saving_through_a_dangling_link_creates_its_target() {
     std::os::unix::fs::symlink(&b, &a).unwrap();
     std::os::unix::fs::symlink(&a, &b).unwrap();
     assert_eq!(link_target(&a), None);
+    assert!(save(&a, &in_memory(), |out| out.write_all(b"new")).is_err());
+    assert_eq!(std::fs::read_link(&a).unwrap(), b);
+    assert_eq!(std::fs::read_link(&b).unwrap(), a);
     let _ = std::fs::remove_dir_all(&dir);
 }

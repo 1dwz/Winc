@@ -319,10 +319,13 @@ fn write_local(
         // 重新创建后再保存。
         std::fs::create_dir_all(dir)?;
     }
-    let existing = if bounded {
-        std::fs::symlink_metadata(path).ok()
-    } else {
-        std::fs::metadata(path).ok()
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            super::open::check_regular(meta.file_type().into())?;
+            Some(meta)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
     };
     check_version(path, options.expected)?;
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
