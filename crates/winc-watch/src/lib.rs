@@ -57,7 +57,7 @@ struct Throttle {
     scheduled: bool,
 }
 
-/// 监视 `root` 并把变化写到标准输出。
+/// 监视 `root` 及其子目录并把变化写到标准输出。
 ///
 /// 从标准输入读取命令，标准输入结束时返回（winc 退出或不再需要监视时随之退出）。
 ///
@@ -66,6 +66,22 @@ struct Throttle {
 /// 无法创建监视器或无法监视 `root` 时返回 `notify::Error`；超出系统允许的监视数量时先报告
 /// `E` 再返回错误。
 pub fn run(root: &Path) -> notify::Result<()> {
+    run_with(root, true)
+}
+
+/// 仅监视 `root` 这一层（不递归子目录），其余同 [`run`]。
+///
+/// 用于监视工作区外单个已打开文件所在的父目录，不占用整个目录树的监视名额。
+///
+/// # Errors
+///
+/// 无法创建监视器或无法监视 `root` 时返回 `notify::Error`；超出系统允许的监视数量时先报告
+/// `E` 再返回错误。
+pub fn run_shallow(root: &Path) -> notify::Result<()> {
+    run_with(root, false)
+}
+
+fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
     let throttle = Arc::new(Mutex::new(Throttle::default()));
     let (changes, queued) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
     std::thread::spawn(move || {
@@ -93,7 +109,12 @@ pub fn run(root: &Path) -> notify::Result<()> {
         }
     };
     let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
-    if let Err(error) = watch_tree(&mut watcher, root) {
+    let watching = if recursive {
+        watch_tree(&mut watcher, root)
+    } else {
+        watcher.watch(root, RecursiveMode::NonRecursive)
+    };
+    if let Err(error) = watching {
         if matches!(error.kind, ErrorKind::MaxFilesWatch) {
             send(b"E\0");
         }

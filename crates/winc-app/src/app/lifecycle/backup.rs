@@ -566,6 +566,7 @@ impl App {
         if let Some(lock) = restored.lock {
             self.adopt_lock(lock);
         }
+        self.watch_document_dirs();
         let pages = (restored.pages.into_iter()).map(|(id, page)| (id, Some(page)));
         self.wait_for_pages(pages);
         for (id, file) in restored.backups {

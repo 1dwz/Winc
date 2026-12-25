@@ -202,6 +202,7 @@ impl App {
         self.set_focus(Focus::Editor);
         self.load_active_in_background();
         self.lsp_documents_changed();
+        self.watch_document_dirs();
         self.relayout();
         self.ensure_caret_visible();
         self.request_redraw();
