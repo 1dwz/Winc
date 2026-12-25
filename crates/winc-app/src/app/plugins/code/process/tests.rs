@@ -648,6 +648,24 @@ fn finish_page_save(app: &mut App, tab: DocumentId, file: &Path) -> String {
 }
 
 #[test]
+fn edits_during_save_as_follow_the_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let copy = root.join("copy.py");
+    let mut app = running();
+    let tab = file_page(&mut app, ID, "original.py");
+    app.page_dirty(ID, "list", tab, true, (None, None), None);
+    app.save_page(tab, Some(copy.clone()), None);
+    let reply = finish_page_save(&mut app, tab, &copy);
+    app.page_dirty(ID, "list", tab, true, (None, None), None);
+    app.code_message(ID, &reply);
+    assert!(app.editor.document(tab).unwrap().is_dirty());
+    app.save_active();
+    let save = &app.plugins.as_ref().unwrap().code.saving[0];
+    assert_eq!(save.destination(), Some(copy.as_path()));
+}
+
+#[test]
 fn close_batch_with_saving_pages() {
     use crate::app::{CloseRequest, SaveChoice};
 
