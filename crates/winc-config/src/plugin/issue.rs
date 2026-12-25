@@ -360,6 +360,8 @@ pub(crate) enum Reason {
     BadPath(String),
     /// `localBin` 的一项不是可用的相对路径。
     BadLocalBin(String),
+    /// `interpreter` 的 `paths` 中的一项不是可用的相对路径。
+    BadInterpreterPath(String),
     /// 扩展名无效。
     BadExtension(String),
     /// 文件名无效。
@@ -809,6 +811,14 @@ impl Reason {
                     "config-plugin-bad-local-bin",
                     key = key,
                     value = quoted(value)
+                )
+            }
+            Self::BadInterpreterPath(value) => {
+                let value = quoted(value);
+                t!(
+                    "config-plugin-bad-interpreter-path",
+                    key = key,
+                    value = value
                 )
             }
             Self::BadExtension(value) => {

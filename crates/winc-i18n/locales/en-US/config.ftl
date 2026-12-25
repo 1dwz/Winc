@@ -152,6 +152,7 @@ config-plugin-bad-env-name = The environment variable name { $value } is invalid
 config-plugin-bad-path = { $key } is { $value }, expected a path inside the plugin folder, separated by "/", without empty, "." or ".." segments and without names or characters that Windows doesn’t allow
 config-plugin-missing-file = { $key } names { $value }, which doesn’t exist in the plugin folder
 config-plugin-bad-local-bin = { $key } is { $value }, expected a relative path such as ".venv/bin", which is looked up in the folder of the file and in each folder above it. Segments are separated by "/" and can’t be empty, ".", ".." or a variable, or use names or characters that Windows doesn’t allow
+config-plugin-bad-interpreter-path = { $key } is { $value }, expected a path relative to the project folder, such as ".venv/bin/python". Segments are separated by "/" and can’t be empty, ".", ".." or a variable, or use names or characters that Windows doesn’t allow
 config-plugin-bad-extension = { $key } is { $value }, expected an extension without a leading dot, such as "rs" or "blade.php", with no empty parts and without "/" or characters that Windows doesn’t allow in file names
 config-plugin-upper-extension = { $key } is { $value }, expected the extension in lowercase
 config-plugin-bad-file-name = { $key } is { $value }, expected a file name without "/" that Windows also allows

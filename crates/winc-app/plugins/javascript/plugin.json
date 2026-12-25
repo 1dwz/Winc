@@ -9,6 +9,7 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "node" },
     { "kind": "process", "command": "npm" },
     { "kind": "process", "command": "npm.cmd" },
@@ -647,6 +648,29 @@
       { "command": "winc.javascript.type-check", "where": ["folder"], "title": "%menu.typeCheck%" },
       { "command": "winc.javascript.lint", "where": ["folder"], "title": "%menu.lint%" },
       { "command": "winc.javascript.lint-fix", "where": ["folder"], "title": "%menu.lintFix%" }
+    ],
+    "debuggers": [
+      {
+        "type": "node",
+        "languages": ["javascript", "typescript"],
+        "commands": [
+          "js-debug-adapter 0 127.0.0.1",
+          "js-debug 0 127.0.0.1",
+          "node ~/.local/share/js-debug/src/dapDebugServer.js 0 127.0.0.1"
+        ],
+        "port": true,
+        "arguments": { "console": "integratedTerminal" },
+        "commonArguments": {
+          "type": "pwa-node",
+          "__workspaceFolder": "${workspaceFolder}",
+          "skipFiles": ["<node_internals>/**"]
+        },
+        "program": "${file}",
+        "install": {
+          "windows": "$d = Join-Path $HOME .local/share; New-Item -ItemType Directory -Force $d | Out-Null; $f = Join-Path $env:TEMP js-debug.tar.gz; curl.exe -fL https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz -o $f; tar -xzf $f -C $d; Remove-Item $f -ErrorAction SilentlyContinue",
+          "default": "mkdir -p ~/.local/share && curl -L https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz | tar xz -C ~/.local/share"
+        }
+      }
     ],
     "snippets": [
       { "language": "javascript", "path": "snippets/common.json" },

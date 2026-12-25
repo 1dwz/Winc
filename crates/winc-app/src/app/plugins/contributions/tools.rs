@@ -44,39 +44,6 @@ pub(super) fn insert_tool<T>(
     push_tool_entry(map.entry(id).or_default(), place, value, source)
 }
 
-/// 加入插件声明的调试适配器，按调试器类型 `name` 去重。
-///
-/// 同一插件在相同平台、相同命令下为同一种调试器补充其他语言时合并到同一适配器中，否则按平台重叠
-/// 报告重复或冲突。不同调试器类型即使对应同一语言也互不冲突。
-pub(super) fn insert_debugger(
-    map: &mut DebuggerTable,
-    name: &str,
-    place: (Platforms, Bins, Requires),
-    value: Adapter,
-    source: Arc<str>,
-) -> Result<(), bool> {
-    let entries = map.entry(name.to_owned()).or_default();
-    for (used, existing, earlier, ..) in entries.iter_mut() {
-        if *used == place.0
-            && Arc::ptr_eq(earlier, &source)
-            && existing.commands == value.commands
-            && existing.port == value.port
-            && existing.defaults == value.defaults
-            && existing.runs_file == value.runs_file
-            && existing.bins == value.bins
-            && existing.env == value.env
-        {
-            for language in &value.languages {
-                if !existing.languages.contains(language) {
-                    existing.languages.push(language.clone());
-                }
-            }
-            return Ok(());
-        }
-    }
-    push_tool_entry(entries, place, value, source)
-}
-
 pub(super) fn tool_on<'a, T>(
     map: &'a ToolTable<T>,
     id: &str,
@@ -118,14 +85,15 @@ pub(in crate::app::plugins) fn plugin_bins(plugin: &Plugin) -> Bins {
 
 /// 返回工具 `tool` 在其各系统上的命令，命令相同的系统共用一项。设置按 `values` 代入，值为空的
 /// 选项代入该系统上的 `discover.auto`。工具命令不经过 shell，路径设置与 `auto` 开头的 `~/` 在
-/// 代入前按 `home` 展开。引用无法代入时返回 `None`。
+/// 代入前按 `home` 展开。引用无法代入时返回 `None`。调试适配器可以有多个依次尝试的命令，其他工具
+/// 只有一个。
 pub(super) fn tool_commands(
     tool: &plugin::Tool,
     plugin: &Plugin,
     values: &BTreeMap<String, String>,
     home: Option<&str>,
-) -> Option<Vec<(Platforms, String)>> {
-    let mut commands: Vec<(Platforms, String)> = Vec::new();
+) -> Option<Vec<(Platforms, Vec<String>)>> {
+    let mut commands: Vec<(Platforms, Vec<String>)> = Vec::new();
     for platform in tool.platforms.iter() {
         let value = |key: &str| {
             let setting = plugin.settings.iter().find(|setting| setting.key == key)?;
@@ -140,7 +108,13 @@ pub(super) fn tool_commands(
                 _ => auto.unwrap_or(value).to_owned(),
             })
         };
-        let command = plugin::tool_command(&tool.command, value)?;
+        let lines = match &tool.debugger {
+            Some(debugger) => debugger.commands.on(Some(platform)),
+            None => std::slice::from_ref(&tool.command),
+        };
+        let command = (lines.iter())
+            .map(|line| plugin::tool_command(line, value))
+            .collect::<Option<Vec<_>>>()?;
         match commands.iter_mut().find(|(_, seen)| *seen == command) {
             Some((platforms, _)) => *platforms = platforms.with(platform),
             None => commands.push((Platforms::default().with(platform), command)),
@@ -208,31 +182,32 @@ impl Contributions {
                 };
                 let mut inserted = Ok(());
                 let mut conflict_target = language.id.to_owned();
-                for (platforms, command) in commands {
+                for (platforms, mut commands) in commands {
                     let source = Arc::clone(&source);
                     let bins = tool.local_bin.as_deref().map(Arc::from);
                     let entry_place = (platforms, bins.clone(), Arc::clone(&plugin_needs));
                     let id = language.id;
+                    if let Some(debugger) = &tool.debugger {
+                        conflict_target.clone_from(&debugger.name);
+                        let adapter = Adapter {
+                            declared: Arc::clone(debugger),
+                            commands,
+                            languages: vec![id],
+                            official: super::super::official::is_official(&plugin.id),
+                            bins,
+                            env: tool.env.clone(),
+                            interpreter: Arc::default(),
+                        };
+                        let added = self.debug.insert(platforms, adapter, source);
+                        inserted = inserted.and(added);
+                        continue;
+                    }
+                    let command = commands.swap_remove(0);
                     let added = match field {
                         "languageServers" => {
                             let mut entry = winc_config::LspCommand::from(command);
                             entry.env.clone_from(&tool.env);
                             insert_tool(&mut self.lsp, id, entry_place, vec![entry], source)
-                        }
-                        "debuggers" => {
-                            let Some(debugger) = &tool.debugger else {
-                                continue;
-                            };
-                            conflict_target.clone_from(&debugger.name);
-                            let adapter =
-                                Adapter::from_plugin(debugger, id, command, bins, tool.env.clone());
-                            insert_debugger(
-                                &mut self.debug,
-                                &debugger.name,
-                                entry_place,
-                                adapter,
-                                source,
-                            )
                         }
                         "formatters" => {
                             let entry = (command, tool.format_on_save);
@@ -244,7 +219,11 @@ impl Contributions {
                 }
                 if let Err(same) = inserted {
                     let report = if same { repeated } else { conflict };
-                    problems.push(report(field, &conflict_target));
+                    let note = report(field, &conflict_target);
+                    // 一个调试适配器条目的各种语言重叠时只说明一次。
+                    if tool.debugger.is_none() || !problems.contains(&note) {
+                        problems.push(note);
+                    }
                 }
             }
         }

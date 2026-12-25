@@ -444,6 +444,7 @@ impl App {
 
     /// 官方插件无需安装或安装失败，不会再有新的插件清单。
     pub(crate) fn official_plugins_settled(&mut self) {
+        self.resume_waiting_debug();
         self.request_redraw();
     }
 
@@ -524,6 +525,15 @@ impl App {
         self.stop_code_plugins();
         self.preview.pages = Default::default();
     }
+}
+
+/// 把全部官方插件装进插件目录 `root`，返回其中的插件清单。
+#[cfg(test)]
+pub(in crate::app) fn shipped_catalog(root: &Path) -> Arc<PluginCatalog> {
+    for official in &OFFICIAL {
+        assert_eq!(install_shipped(root, official, true, false), Ok(true));
+    }
+    Arc::new(PluginCatalog::load(root.to_path_buf(), &[], || true))
 }
 
 #[cfg(test)]

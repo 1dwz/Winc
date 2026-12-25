@@ -17,6 +17,7 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
+use crate::app::debug::shipped_debuggers;
 use crate::icons::Direction;
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -1069,9 +1070,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::DebugAdapter(name) => (
             app.config.debug_adapters.get(name).cloned(),
-            (winc_lsp::dap::ADAPTERS.iter())
-                .find(|adapter| adapter.name == name)
-                .map_or("", |adapter| adapter.commands[0]),
+            shipped_debuggers()
+                .find(|debugger| debugger.name == name)
+                .and_then(|debugger| debugger.commands.on(None).first())
+                .map_or("", String::as_str),
         ),
         Setting::TerminalStartFolder => (
             app.config.terminal_start_folder.clone(),

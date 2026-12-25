@@ -178,6 +178,7 @@ impl App {
                     None => self.config.debug_adapters.remove(name),
                 };
                 self.save_config();
+                self.need_official_debugger(name);
             }
             None if setting == Setting::EditorRulers => self.settings_commit_rulers(value),
             None if setting == Setting::FilesExclude => self.settings_commit_exclude(value),

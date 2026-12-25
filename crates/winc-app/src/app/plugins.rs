@@ -117,8 +117,9 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
+#[cfg(test)]
+pub(in crate::app) use official::shipped_catalog;
 pub(crate) use official::{CatalogScope, OfficialInstalls};
-#[allow(unused_imports)]
 pub(in crate::app) use official::{ToolModule, shipped as shipped_plugins};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
@@ -773,25 +774,13 @@ impl App {
         }
         self.approve_official_plugins();
         self.carry_development_approvals();
-        let mut deferred = Vec::new();
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.deferred_permission_prompts.retain(|(folder, id)| {
-                if self.link.shared.is_plugin_fs_locked(id) {
-                    true
-                } else {
-                    deferred.push(folder.clone());
-                    false
-                }
-            });
-        }
-        for folder in deferred {
-            self.notify_pending_permissions(&folder);
-        }
+        self.notify_deferred_permissions();
         self.forget_plugin_log_tabs();
         self.refresh_plugins();
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();
         }
+        self.resume_waiting_debug();
     }
 
     /// 界面语言切换后按已加载的翻译表立即刷新全部插件文案。
@@ -871,6 +860,7 @@ impl App {
             plugins.project = Some(project);
             self.project_problems(&root, &problems);
             self.refresh_plugins();
+            self.resume_waiting_debug();
         }
     }
 

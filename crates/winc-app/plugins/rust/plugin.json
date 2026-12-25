@@ -9,6 +9,7 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "cargo" },
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" }
@@ -386,6 +387,27 @@
       }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.rust.run", "language": "rust" }],
+    "debuggers": [
+      {
+        "type": "lldb",
+        "language": "rust",
+        "commands": [
+          "lldb-dap",
+          "lldb-vscode",
+          "xcrun lldb-dap",
+          "lldb-dap-21",
+          "lldb-dap-20",
+          "lldb-dap-19",
+          "lldb-dap-18",
+          "lldb-vscode-17",
+          "lldb-vscode-16",
+          "lldb-vscode-15",
+          "lldb-vscode-14"
+        ],
+        "envFormat": "list",
+        "nativePrograms": true
+      }
+    ],
     "snippets": [{ "language": "rust", "path": "snippets/rust.json" }]
   }
 }

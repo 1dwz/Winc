@@ -9,6 +9,7 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" },
     { "kind": "process", "command": "uv" },
@@ -775,6 +776,41 @@
       { "command": "winc.python.uv-sync", "where": ["folder"], "title": "%menu.uvSync%" },
       { "command": "winc.python.uv-add", "where": ["folder"], "title": "%menu.uvAdd%" },
       { "command": "winc.python.poetry-install", "where": ["folder"], "title": "%menu.poetryInstall%" }
+    ],
+    "debuggers": [
+      {
+        "type": "python",
+        "language": "python",
+        "commands": {
+          "windows": ["python -m debugpy.adapter", "python3 -m debugpy.adapter"],
+          "default": ["python3 -m debugpy.adapter", "python -m debugpy.adapter"]
+        },
+        "arguments": { "console": "integratedTerminal" },
+        "program": "${file}",
+        "interpreter": {
+          "language": "python",
+          "paths": [
+            ".venv/bin/python",
+            ".venv/Scripts/python.exe",
+            "venv/bin/python",
+            "venv/Scripts/python.exe"
+          ],
+          "args": ["-m", "debugpy.adapter"],
+          "installArgs": ["-m", "pip", "install", "debugpy"]
+        },
+        "rootMarkers": [
+          "pyproject.toml",
+          "pyrightconfig.json",
+          "setup.py",
+          "setup.cfg",
+          "Pipfile",
+          "uv.lock",
+          ".venv",
+          "venv"
+        ],
+        "importPathVariable": "PYTHONPATH",
+        "install": { "windows": "python -m pip install debugpy", "default": "python3 -m pip install debugpy" }
+      }
     ],
     "snippets": [{ "language": "python", "path": "snippets/python.json" }]
   }

@@ -120,16 +120,31 @@ pub const FOLDING_FIELDS: &[&str] = &["imports"];
 pub const DEBUGGER_FIELDS: &[&str] = &[
     "type",
     "language",
+    "languages",
     "command",
+    "commands",
     "args",
     "env",
     "port",
     "arguments",
+    "commonArguments",
+    "envFormat",
     "program",
+    "interpreter",
+    "rootMarkers",
+    "importPathVariable",
+    "nativePrograms",
+    "install",
     "platforms",
     "localBin",
     "when",
 ];
+
+/// 调试适配器条目中 `interpreter` 对象的键。
+pub const INTERPRETER_FIELDS: &[&str] = &["language", "paths", "args", "installArgs"];
+
+/// 调试适配器条目中 `envFormat` 的取值。
+pub const ENV_FORMATS: &[&str] = &["object", "list"];
 
 /// 语言服务器与修复命令条目的键。
 pub const TOOL_FIELDS: &[&str] = &["language", "command", "platforms", "localBin", "when"];

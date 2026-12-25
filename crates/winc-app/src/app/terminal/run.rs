@@ -22,7 +22,7 @@ use winc_pty::protocol::ToHelper;
 use super::helper::{Integration, Launch, default_shell_applies, environment, launch, os_bytes};
 use super::{HeaderHit, TermTab};
 use crate::app::NoticeKind;
-use crate::app::debug::DebugEntry;
+use crate::app::debug::{DebugEntry, native_debugger};
 use crate::app::input::context_menu::menu_below;
 use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
@@ -626,7 +626,7 @@ impl App {
         let sender = self.run.results.0.clone();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
             let created = create.map(|folder| {
-                let result = create_run_configs(&folder);
+                let result = create_run_configs(&folder, native_debugger());
                 (folder, result)
             });
             let (list, debug, problems) = load_folders(&folders);

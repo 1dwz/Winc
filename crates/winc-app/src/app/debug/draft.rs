@@ -17,6 +17,8 @@ use crate::app::{App, NoticeKind, UserEvent};
 pub struct Draft {
     folder: PathBuf,
     file: PathBuf,
+    /// 适配器的类型。
+    adapter: String,
     config: DebugDraft,
 }
 
@@ -37,6 +39,10 @@ impl App {
             return false;
         };
         let folder = folder.to_path_buf();
+        let native = (self.debug_adapters(&folder)).find(|adapter| adapter.declared.native);
+        let Some(adapter) = native.map(|adapter| adapter.declared.name.clone()) else {
+            return false;
+        };
         let shell = self.format.formatter.shell().clone();
         let drafted = Drafted::default();
         let slot = Arc::clone(&drafted);
@@ -47,6 +53,7 @@ impl App {
             let _ = slot.set(draft.map(|config| Draft {
                 folder: folder.clone(),
                 file,
+                adapter,
                 config,
             }));
         });
@@ -57,11 +64,9 @@ impl App {
     pub(in crate::app) fn debug_drafted(&mut self, drafted: &Drafted) {
         let draft = match drafted.get() {
             Some(Ok(draft)) => draft.clone(),
+            Some(Err("")) => return self.notify_nothing_to_debug(),
             Some(Err(name)) => {
-                let message = match *name {
-                    "" => t!("debug-no-configuration").to_owned(),
-                    name => t!("debug-draft-no-compiler", name = name),
-                };
+                let message = t!("debug-draft-no-compiler", name = *name);
                 self.notify(NoticeKind::Info, message);
                 return;
             }
@@ -90,7 +95,7 @@ impl App {
         let added = Added::default();
         let slot = Arc::clone(&added);
         self.spawn_blocking_then(UserEvent::DebugDraftAdded(added), move || {
-            let result = add_debug_config(&draft.folder, &draft.config);
+            let result = add_debug_config(&draft.folder, &draft.adapter, &draft.config);
             let _ = slot.set((draft, result));
         });
     }

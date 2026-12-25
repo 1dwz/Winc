@@ -2226,9 +2226,49 @@
     "debugger": {
       "type": "object",
       "required": [
-        "type",
-        "language",
-        "command"
+        "type"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "language",
+            "command"
+          ],
+          "properties": {
+            "languages": false,
+            "commands": false
+          }
+        },
+        {
+          "required": [
+            "language",
+            "commands"
+          ],
+          "properties": {
+            "languages": false,
+            "command": false
+          }
+        },
+        {
+          "required": [
+            "languages",
+            "command"
+          ],
+          "properties": {
+            "language": false,
+            "commands": false
+          }
+        },
+        {
+          "required": [
+            "languages",
+            "commands"
+          ],
+          "properties": {
+            "language": false,
+            "command": false
+          }
+        }
       ],
       "properties": {
         "type": {
@@ -2237,14 +2277,88 @@
           "minLength": 1
         },
         "language": {
+          "description": "Identifier of the only language the adapter debugs. Use languages for several.",
           "$ref": "#/$defs/identifier"
+        },
+        "languages": {
+          "description": "Identifiers of the languages the adapter debugs.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
         },
         "command": {
           "description": "Command line that starts the debug adapter.",
           "type": "string",
           "minLength": 1
         },
+        "commands": {
+          "description": "Command lines tried in order, as a list or as one list per system. The first one whose program is found starts the debug adapter. A command is skipped when its first argument is a .js file that does not exist. A system without its own key uses default, and the adapter is not available on a system without either.",
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "macos": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "linux": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "windows": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "default": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
         "args": {
+          "description": "Arguments added to command. They can’t be combined with commands.",
           "$ref": "#/$defs/stringList"
         },
         "env": {
@@ -2259,9 +2373,104 @@
           "description": "Default launch arguments. A debug configuration overrides them by name.",
           "type": "object"
         },
+        "commonArguments": {
+          "description": "Arguments of every request, both launch and attach. The default launch arguments and the debug configuration override them by name. Texts may contain ${file}, ${fileDirname} and ${workspaceFolder}.",
+          "type": "object"
+        },
+        "envFormat": {
+          "description": "Form of the env argument the adapter expects: object keeps names and values as written in the debug configuration, list sends an array of NAME=value texts. The default is object.",
+          "enum": [
+            "object",
+            "list"
+          ]
+        },
         "program": {
           "description": "Launch argument program for debugging the current file without a configuration. It may contain ${file}, ${fileDirname} and ${workspaceFolder}.",
           "type": "string"
+        },
+        "interpreter": {
+          "description": "Interpreter of the project that runs the adapter instead of the commands. Winc uses the interpreter the user chose for the language, then the first of paths that exists in the folder found by rootMarkers, then in the opened folder. Without one the commands are tried. A command from the settings or the debug configuration takes precedence.",
+          "type": "object",
+          "required": [
+            "language",
+            "paths"
+          ],
+          "properties": {
+            "language": {
+              "description": "Language of the interpreter.",
+              "$ref": "#/$defs/identifier"
+            },
+            "paths": {
+              "description": "Interpreter paths relative to a project folder, such as .venv/bin/python, in the order they are tried.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/relativePath"
+              }
+            },
+            "args": {
+              "description": "Arguments that make the interpreter start the adapter.",
+              "$ref": "#/$defs/stringList"
+            },
+            "installArgs": {
+              "description": "Arguments that make the interpreter install the adapter. They only appear in the install hint.",
+              "$ref": "#/$defs/stringList"
+            }
+          }
+        },
+        "rootMarkers": {
+          "description": "Names of files and folders that mark the project folder of a program. The nearest folder above the program, up to the opened folder, that contains one of them is the project folder. A file outside the opened folders is debugged in that folder.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "importPathVariable": {
+          "description": "Environment variable that holds the folders modules are imported from, such as PYTHONPATH. Launch requests append the project folder found by rootMarkers, the working directory and the opened folder to it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "nativePrograms": {
+          "description": "Uses this adapter in the debug configurations Winc generates for C, C++ and Rust source files.",
+          "type": "boolean"
+        },
+        "install": {
+          "description": "Command line that installs the adapter, or one per system. It is only shown as a hint when the adapter does not start, never run. Projects on a remote Windows host show no hint.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "macos": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "linux": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "windows": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "default": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
         },
         "platforms": {
           "$ref": "#/$defs/platforms"

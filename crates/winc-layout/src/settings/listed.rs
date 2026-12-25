@@ -14,6 +14,8 @@ pub struct Listed {
     /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
     /// 服务器已安装的，以及在设置中加入的。
     pub lsp: Vec<(&'static str, usize)>,
+    /// 「调试适配器」一组列出的适配器的类型。
+    pub debug_adapters: Vec<&'static str>,
     /// 已安装的插件行数。
     pub plugins: usize,
     /// 各插件行的说明。

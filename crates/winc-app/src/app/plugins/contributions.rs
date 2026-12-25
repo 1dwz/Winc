@@ -16,6 +16,8 @@ use super::*;
 use crate::app::debug::Adapter;
 use winc_theme::ThemeEntry;
 
+use debuggers::Debuggers;
+
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
 /// 需要的程序。
 type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>, Bins, Requires)>>;
@@ -34,24 +36,21 @@ pub(crate) struct LoadedLocalization {
     pub(crate) sources: Vec<(String, String)>,
 }
 
-/// 单个工具或调试适配器的归属记录（适用平台、值、插件名、本地目录、前置依赖）。
+/// 单个工具的归属记录（适用平台、值、插件名、本地目录、前置依赖）。
 type ToolEntry<T> = (Platforms, T, Arc<str>, Bins, Requires);
-/// 插件声明的调试适配器表，按调试器 `type` 归类。
-type DebuggerTable = BTreeMap<String, Vec<ToolEntry<Adapter>>>;
 
 /// 当前窗口允许使用的插件贡献。
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
     pub(crate) localizations: Vec<LoadedLocalization>,
-    pub(super) files: FileAssociations,
+    pub(in crate::app) files: FileAssociations,
     pub(super) file_icons: super::file_icons::FileIcons,
     /// 格式化命令及条目中的 `formatOnSave`。
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<winc_config::LspCommand>>,
-    /// 插件声明的调试适配器，按调试器 `type` 归类，同一语言下允许多个不同类型的调试器共存。
-    debug: DebuggerTable,
+    debug: Debuggers,
     pub(super) shortcuts: Shortcuts,
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
@@ -779,12 +778,12 @@ impl Contributions {
         tool_on(&self.lsp, id, program_platform(path))
     }
 
-    /// 返回插件在目录 `folder` 所在主机上提供的调试适配器。
-    pub(in crate::app) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = &Adapter> {
-        let platform = program_platform(Some(folder));
-        (self.debug.values().flatten())
-            .filter(move |(platforms, ..)| matches_platform(*platforms, platform))
-            .map(|(_, adapter, ..)| adapter)
+    /// 返回插件在系统 `platform` 的主机上提供的调试适配器。
+    pub(in crate::app) fn debug_adapters(
+        &self,
+        platform: Option<Platform>,
+    ) -> impl Iterator<Item = &Adapter> {
+        self.debug.on(platform)
     }
 }
 
@@ -1265,6 +1264,7 @@ pub(super) fn load_plugin_localization(
     })
 }
 
+mod debuggers;
 mod tools;
 pub(super) use tools::plugin_bins;
 use tools::*;

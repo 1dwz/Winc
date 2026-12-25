@@ -8,7 +8,11 @@
   "version": "1.2.0",
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
-  "permissions": [{ "kind": "process", "command": "sh" }, { "kind": "process", "command": "powershell" }],
+  "permissions": [
+    "process",
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "powershell" }
+  ],
   "problemPatterns": {
     "run": [
       "winc:gcc",
@@ -357,6 +361,27 @@
       }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.c-cpp.run-file", "language": ["c", "cpp"] }],
+    "debuggers": [
+      {
+        "type": "lldb",
+        "languages": ["c", "cpp"],
+        "commands": [
+          "lldb-dap",
+          "lldb-vscode",
+          "xcrun lldb-dap",
+          "lldb-dap-21",
+          "lldb-dap-20",
+          "lldb-dap-19",
+          "lldb-dap-18",
+          "lldb-vscode-17",
+          "lldb-vscode-16",
+          "lldb-vscode-15",
+          "lldb-vscode-14"
+        ],
+        "envFormat": "list",
+        "nativePrograms": true
+      }
+    ],
     "snippets": [
       { "language": "c", "path": "snippets/c.json" },
       { "language": "cpp", "path": "snippets/cpp.json" }

@@ -161,6 +161,24 @@ impl App {
         }
     }
 
+    /// 提示文件不再被占用的插件等待允许的权限。
+    pub(super) fn notify_deferred_permissions(&mut self) {
+        let mut deferred = Vec::new();
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.deferred_permission_prompts.retain(|(folder, id)| {
+                if self.link.shared.is_plugin_fs_locked(id) {
+                    true
+                } else {
+                    deferred.push(folder.clone());
+                    false
+                }
+            });
+        }
+        for folder in deferred {
+            self.notify_pending_permissions(&folder);
+        }
+    }
+
     /// 目录 `folder` 中的插件开启着且有等待允许的权限时，用一条提示列出全部这些权限。
     pub(super) fn notify_pending_permissions(&mut self, folder: &Path) {
         if let Some(plugins) = self.plugins.as_mut() {

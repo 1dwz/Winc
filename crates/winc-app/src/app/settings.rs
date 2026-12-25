@@ -38,6 +38,7 @@ use winc_syntax::Language;
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
+use crate::app::debug::shipped_debuggers;
 use crate::credentials::AppSecret;
 use winc_keymap::{Os, Stroke};
 use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
@@ -542,7 +543,10 @@ impl App {
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
-        self.settings.listed = Listed::default();
+        self.settings.listed = Listed {
+            debug_adapters: (shipped_debuggers().map(|debugger| debugger.name.as_str())).collect(),
+            ..Listed::default()
+        };
         if self.plugins_enabled() {
             self.refresh_plugin_details();
             self.refresh_community_view();
@@ -1045,7 +1049,7 @@ impl App {
             self.settings.scroll = 0.0;
         }
         if self.settings.selected.page() != page {
-            self.settings.selected = page.first();
+            self.settings.selected = page.first(&self.settings.listed);
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
         }

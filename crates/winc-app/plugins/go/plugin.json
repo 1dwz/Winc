@@ -9,6 +9,7 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "go" },
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" }
@@ -257,6 +258,17 @@
       { "command": "winc.go.fmt", "where": ["folder"], "title": "%menu.fmt%" },
       { "command": "winc.go.generate", "where": ["folder"], "title": "%menu.generate%" },
       { "command": "winc.go.mod-tidy", "where": ["folder"], "title": "%menu.modTidy%" }
+    ],
+    "debuggers": [
+      {
+        "type": "go",
+        "language": "go",
+        "command": "dlv dap --listen=127.0.0.1:0",
+        "port": true,
+        "arguments": { "mode": "debug", "outputMode": "remote" },
+        "program": "${fileDirname}",
+        "install": "go install github.com/go-delve/delve/cmd/dlv@latest"
+      }
     ],
     "snippets": [{ "language": "go", "path": "snippets/go.json" }]
   }

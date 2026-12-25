@@ -588,8 +588,8 @@ impl SettingsPage {
             }
             SettingsPage::Debug => vec![group(
                 t!("settings-group-debug-adapters"),
-                (winc_lsp::dap::ADAPTERS.iter())
-                    .map(|adapter| S::DebugAdapter(adapter.name))
+                (listed.debug_adapters.iter())
+                    .map(|&name| S::DebugAdapter(name))
                     .collect(),
             )],
             SettingsPage::Modules => vec![plain(vec![
@@ -675,11 +675,11 @@ impl SettingsPage {
     }
 
     /// 返回这一页的第一项；切换到这一页时选中第一项。
-    pub fn first(self) -> Setting {
+    pub fn first(self, listed: &Listed) -> Setting {
         match self {
             SettingsPage::Keys => Setting::KeySearch,
             SettingsPage::Plugins => Setting::PluginSearch,
-            page => page.sections(&Listed::default())[0].items[0],
+            page => page.sections(listed)[0].items[0],
         }
     }
 }
