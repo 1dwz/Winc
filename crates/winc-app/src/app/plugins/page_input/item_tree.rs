@@ -80,8 +80,8 @@ impl App {
             .get_mut(id)
             .is_some_and(|state| state.select(tree, at));
         if changed {
-            let item = Arc::clone(&tree.items[at].id);
-            self.report_tree_selection(doc, Arc::from(id), Some(item));
+            let item = Json::String(tree.items[at].id.to_string());
+            self.queue_page_selection(doc, Arc::from(id), item);
             if let Some(plugin) = plugin {
                 self.code_interacted(&plugin);
             }
@@ -89,17 +89,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把列表 `id` 的选中项 `item` 留待以 `winc/change` 合并发送，属性为 `selected`。
-    pub(super) fn report_tree_selection(
-        &mut self,
-        doc: DocumentId,
-        id: Arc<str>,
-        item: Option<Arc<str>>,
-    ) {
+    /// 把节点 `id` 的选中项 `value` 留待以 `winc/change` 合并发送，属性为 `selected`。
+    pub(super) fn queue_page_selection(&mut self, doc: DocumentId, id: Arc<str>, value: Json) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let value = item.map_or(Json::Null, |item| Json::String(item.to_string()));
         let persistent = plugins
             .pages
             .get(doc)

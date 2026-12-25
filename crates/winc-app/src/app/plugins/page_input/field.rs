@@ -1,5 +1,6 @@
 //! 插件页面上的输入框：键盘焦点、按键、改动的合并发送与提交。
 
+use winc_config::Json;
 use winit::event::KeyEvent;
 
 use super::super::pages::{MAX_CODE_TEXT, PageField, controls::InputKind};
@@ -526,7 +527,8 @@ impl App {
             self.leave_page_field(doc);
         }
         for (id, item) in moved {
-            self.report_tree_selection(doc, id, item);
+            let item = item.map_or(Json::Null, |item| Json::String(item.to_string()));
+            self.queue_page_selection(doc, id, item);
         }
     }
 }
