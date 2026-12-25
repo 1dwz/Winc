@@ -42,9 +42,8 @@ fn a_source_accepts_only_items_of_the_current_query() {
     assert!(!app.overlays.picker.open);
     let run = app.plugin_runtime.command_runs.background.pop_front();
     let command = run.unwrap().entry.config.command;
-    #[cfg(unix)]
-    assert_eq!(command, "fixture-tool 'it; rm x' 'ab'");
-    #[cfg(not(unix))]
-    assert!(command.starts_with("fixture-tool "));
+    // 引号随 shell 而不同，Windows 上程序名会改写。
+    let line = command.replace('"', "'");
+    assert!(line.ends_with(" 'it; rm x' 'ab'"), "{command}");
     delete_for_test(&dir).unwrap();
 }
