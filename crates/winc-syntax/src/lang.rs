@@ -251,6 +251,65 @@ impl Language {
             "text" | "markdown" | "mdx" | "restructuredtext" | "asciidoc" | "log" | "diff"
         )
     }
+
+    /// 键入单引号时是否自动补全另一半。
+    ///
+    /// 除词法上以单引号界定字符串的语言外，C/C++/Java/C#/Go/Vue/HTML 等以单引号表示字符字面量
+    /// 或模板字符串的语言以及纯文本也支持自动配对（`don't` 等紧跟单词的撇号由编辑层单独抑制）；
+    /// Rust 生命周期、函数式/Lisp 引述、标记文档等易冲突的语言不自动配对。
+    pub fn auto_pair_single_quote(&self) -> bool {
+        if self.single_quote_string || self.id == "text" {
+            return true;
+        }
+        !self.is_prose()
+            && !matches!(
+                self.id,
+                "rust"
+                    | "ocaml"
+                    | "haskell"
+                    | "fsharp"
+                    | "lisp"
+                    | "clojure"
+                    | "scheme"
+                    | "racket"
+                    | "elisp"
+                    | "commonlisp"
+                    | "tex"
+                    | "latex"
+                    | "bibtex"
+                    | "vb"
+                    | "vbnet"
+                    | "asm"
+                    | "assembly"
+                    | "json"
+                    | "xml"
+                    | "ini"
+                    | "properties"
+                    | "csv"
+                    | "tsv"
+            )
+    }
+
+    /// 键入反引号时是否自动补全另一半。
+    ///
+    /// 涵盖以反引号界定模板/原始字符串的语言，以及 Markdown、MDX、Vue、HTML 等常用反引号表示
+    /// 行内代码或内嵌脚本的语言和纯文本。
+    pub fn auto_pair_backtick(&self) -> bool {
+        self.backtick_string
+            || matches!(
+                self.id,
+                "text"
+                    | "markdown"
+                    | "mdx"
+                    | "html"
+                    | "vue"
+                    | "svelte"
+                    | "astro"
+                    | "angular"
+                    | "wxml"
+                    | "wxs"
+            )
+    }
 }
 
 /// 纯文本的元数据，也是各语言没有写出的字段的默认值。
