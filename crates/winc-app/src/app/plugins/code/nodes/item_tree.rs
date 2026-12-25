@@ -27,6 +27,7 @@ pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
         Some(value) => Some(Some(Arc::from(value.as_str()?))),
     };
     let mut items = Items {
+        room: reader.metadata,
         reader,
         items: Vec::new(),
         ids: HashSet::new(),
@@ -44,6 +45,8 @@ pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
 /// 读取各项时的进度。
 struct Items<'r, 'i, 'j> {
     reader: &'r mut Reader<'i>,
+    /// 图标还可以占用的字节数。
+    room: usize,
     /// 已保留的项。
     items: Vec<TreeItem>,
     /// 已用过的标识。
@@ -130,7 +133,13 @@ impl<'j> Items<'_, '_, 'j> {
             }
             let known = self.known.entry(name).or_insert_with(|| {
                 let at = u16::try_from(self.icons.len()).ok()?;
-                self.icons.push(self.reader.icons.get(value)?);
+                let image = self.reader.icons.get(value)?;
+                let Some(room) = self.room.checked_sub(image.bytes()) else {
+                    self.reader.dropped += 1;
+                    return None;
+                };
+                self.room = room;
+                self.icons.push(image);
                 Some(at)
             });
             known.map(ItemIcon::Image)

@@ -108,7 +108,8 @@ impl ItemTree {
                     + item.tip.as_deref().map_or(0, shared)
             })
             .sum();
-        items + self.icons.iter().map(ButtonImage::bytes).sum::<usize>()
+        let selected = self.selected.iter().flatten().map(|id| shared(id));
+        items + selected.sum::<usize>() + self.icons.iter().map(ButtonImage::bytes).sum::<usize>()
     }
 }
 
