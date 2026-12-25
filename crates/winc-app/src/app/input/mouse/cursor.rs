@@ -80,6 +80,7 @@ impl App {
             return;
         }
         if self.preview.table_layout.clear_filters_btn.contains(x, y)
+            || self.preview.table_layout.sheets_btn.contains(x, y)
             || self
                 .preview
                 .table_layout
