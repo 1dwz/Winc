@@ -307,10 +307,11 @@ impl Servers {
         self.iter().filter(move |server| server.name == name)
     }
 
-    /// 返回名为 `name` 的服务器的设置节。
-    pub fn section(&self, name: &str) -> Option<&str> {
-        self.named(name)
-            .find_map(|server| server.section.as_deref())
+    /// 返回各服务器（按名称）的设置节，同名的取第一个。
+    pub fn sections(&self) -> std::collections::BTreeMap<String, String> {
+        let sections = (self.0.iter().rev())
+            .filter_map(|server| Some((server.name.clone(), server.section.clone()?)));
+        sections.collect()
     }
 
     /// 返回服务器与 `other` 中的不同的各语言，只有界面文字不同时不算。与变化的服务器配合的

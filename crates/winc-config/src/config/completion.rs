@@ -130,6 +130,10 @@ impl ConfigFile {
         };
         let range = cursor.range;
         if let Some((members, skip, colon)) = cursor.object {
+            let own = match path {
+                ["lsp", "servers", program, "settings"] => servers::section(program),
+                _ => None,
+            };
             let mut options = Vec::new();
             let keys = match path {
                 [] if run => &[run::CONFIGURATIONS, run::DEBUG][..],
@@ -157,8 +161,8 @@ impl ConfigFile {
                     &[]
                 }
                 ["lsp", "servers", _] => server_fields,
-                ["lsp", "servers", program, "settings"] => {
-                    options.push((servers::section(program)?, Some(Hint::Object)));
+                ["lsp", "servers", _, "settings"] => {
+                    options.push((own.as_deref()?, Some(Hint::Object)));
                     &[]
                 }
                 _ if command == Some(&[]) => {

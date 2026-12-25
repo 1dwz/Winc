@@ -1021,6 +1021,11 @@ impl App {
         self.reset_preview_pages();
         self.sidebar_pages_changed();
         let active = self.contributions();
+        winc_config::set_settings_sections(
+            active
+                .map(|active| active.servers.sections())
+                .unwrap_or_default(),
+        );
         let file_types = active
             .map(|active| &active.files)
             .filter(|files| !files.is_empty())
