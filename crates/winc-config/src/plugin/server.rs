@@ -278,6 +278,11 @@ impl Servers {
         Self(servers)
     }
 
+    /// 是否没有服务器。
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// 按优先顺序返回全部服务器。
     pub fn iter(&self) -> impl Iterator<Item = &Arc<Server>> {
         self.0.iter()

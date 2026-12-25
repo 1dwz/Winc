@@ -185,9 +185,9 @@ impl App {
         policy.excluded_roots().any(|root| path.starts_with(root))
     }
 
-    /// 开关语言服务器模块后更新本窗口。
+    /// 语言服务器变为可用或不可用后更新本窗口。
     ///
-    /// 关闭时停止全部服务器，收起启用提示，并清除查找结果和本窗口服务器的已询问记录。开启时重新
+    /// 不可用时停止全部服务器，收起启用提示，并清除查找结果和本窗口服务器的已询问记录。可用时重新
     /// 查找已打开的文档，无需重新打开文件即可给出启用提示或自动启动。
     pub(in crate::app) fn lsp_module_changed(&mut self) {
         if self.lsp_enabled() {

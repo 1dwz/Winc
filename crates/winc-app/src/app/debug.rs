@@ -194,12 +194,25 @@ fn trust_key(entry: &DebugEntry) -> PathBuf {
 }
 
 impl App {
-    /// 调试模块是否启用：被调试的程序在终端中运行，须同时启用终端模块。
+    /// 是否可以调试。被调试的程序在终端中运行，须启用终端模块。`debug.enabled` 没有写明时，插件或
+    /// 用户的设置提供了调试适配器即可以调试。
     pub(crate) fn debug_enabled(&self) -> bool {
-        self.config.debug_enabled == Some(true) && self.terminal_enabled()
+        self.debug_enabled_with(self.contributions())
     }
 
-    /// 调试模块的开关改变：关闭时结束会话并关掉面板。
+    /// 插件提供的内容为 `active` 时是否可以调试，见 [`App::debug_enabled`]。
+    pub(in crate::app) fn debug_enabled_with(
+        &self,
+        active: Option<&crate::app::plugins::Contributions>,
+    ) -> bool {
+        self.terminal_enabled()
+            && self.config.debug_enabled.unwrap_or_else(|| {
+                active.is_some_and(|active| active.has_debuggers())
+                    || !self.config.debug_adapters.is_empty()
+            })
+    }
+
+    /// 能否调试改变后更新本窗口，不能时结束会话并关掉面板。
     pub(in crate::app) fn debug_module_changed(&mut self) {
         if !self.debug_enabled() {
             self.discard_debugging();

@@ -474,12 +474,8 @@ pub enum Setting {
     TerminalModule,
     /// 远程模块的开关。
     RemoteModule,
-    /// 语言服务器模块的开关（`lsp.enabled`）。
-    LspModule,
     /// 插件模块的开关。
     PluginsModule,
-    /// 调试模块的开关。
-    DebugModule,
     /// 一个内置调试适配器在本机的命令（`debug.adapters` 中的一项）。
     DebugAdapter(&'static str),
     /// 选择安装来源。
@@ -648,10 +644,6 @@ pub struct SettingsView<'a> {
     pub git: f32,
     /// 分类栏中「远程」一项的显示比例，同 [`Self::terminal`]。
     pub remote: f32,
-    /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
-    pub lsp: f32,
-    /// 同上，分类栏中的「调试」一项。
-    pub debug: f32,
     /// 是否显示插件页。
     pub plugins: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
@@ -776,8 +768,6 @@ impl SettingsLayout {
             terminal,
             git,
             remote,
-            lsp,
-            debug,
             plugins,
             editing,
             nav_scroll,
@@ -798,7 +788,7 @@ impl SettingsLayout {
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let (header, close, search_x) = header::parts(card, right, close_on_left, view);
-        // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
+        // 「Git」「终端」「调试」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
             list: nav_body,
@@ -806,11 +796,9 @@ impl SettingsLayout {
             max_scroll: nav_max_scroll,
             pages,
         } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
-            SettingsPage::Terminal => terminal,
+            SettingsPage::Terminal | SettingsPage::Debug => terminal,
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
-            SettingsPage::LanguageServices => lsp,
-            SettingsPage::Debug => debug,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
@@ -889,8 +877,6 @@ impl SettingsLayout {
                 git: git > 0.0,
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
-                lsp: lsp > 0.0,
-                debug: debug > 0.0,
                 plugins,
             };
             search_sections(query, listed, modules)

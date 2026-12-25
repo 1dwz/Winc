@@ -90,7 +90,7 @@ pub(crate) use community::readme::MarketDoc;
 pub(crate) use community::readme::parse_readme;
 #[cfg(test)]
 pub(crate) use community::token::{Token, resolve};
-use contributions::Contributions;
+pub(in crate::app) use contributions::Contributions;
 pub(crate) use contributions::PluginCommand;
 pub(in crate::app) use contributions::{Bins, effective_lsp_commands};
 pub(crate) use discover::choice_text;
@@ -674,7 +674,8 @@ impl App {
 
     pub(super) fn plugins_config_changed(&mut self) {
         self.stop_plugin_update_check();
-        if self.plugins_wanted() {
+        let catalog = (self.plugins.as_ref()).and_then(|plugins| plugins.catalog.as_deref());
+        if self.plugins_used(catalog) {
             if !self.plugins_enabled() {
                 self.keep_official_plugins();
             }
@@ -687,8 +688,10 @@ impl App {
                 self.load_project_plugins();
             }
             self.install_used_plugins();
+            self.sync_snippet_folders();
             self.refresh_plugins();
         } else {
+            self.install_used_plugins();
             self.receive_plugins(None);
         }
     }
@@ -707,7 +710,7 @@ impl App {
             .reset_links
             .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
         self.pointer.settings_plugin_pressed = None;
-        if self.plugins_wanted() {
+        if self.plugins_used(catalog.as_deref()) {
             let page_kept = self.plugin_page_kept(catalog.as_deref());
             if !page_kept
                 && self
@@ -1255,6 +1258,7 @@ impl App {
             if self.keep_editing_pages_anywhere(Some(&approval.id)) {
                 return;
             }
+            self.forget_used_plugin(&approval.id);
             if let Some(key) = &requested {
                 let key = key.clone();
                 self.update_state(move |state| state.approve_command_only(&key, "off"));
@@ -1344,13 +1348,14 @@ impl App {
             return;
         };
         let change = approval.change.take();
-        if !catalog
-            .plugins
-            .iter()
-            .any(|plugin| plugin.approval().as_ref() == Some(&approval))
-        {
+        let plugin = (catalog.plugins.iter())
+            .find(|plugin| plugin.approval().as_ref() == Some(&approval))
+            .and_then(|plugin| plugin.manifest.as_ref().ok());
+        let Some(plugin) = plugin else {
             return;
-        }
+        };
+        let servers = !plugin.language_servers.is_empty();
+        let debuggers = !plugin.debuggers.is_empty();
         let id = approval.id.clone();
         let enabling = change.is_none();
         self.update_state(move |state| {
@@ -1370,8 +1375,10 @@ impl App {
             }
         });
         if enabling {
+            self.forget_used_plugin(&id);
             self.config.plugins_active.insert(id, true);
             self.save_config();
+            self.allow_tools(servers, debuggers);
         }
         self.link
             .shared

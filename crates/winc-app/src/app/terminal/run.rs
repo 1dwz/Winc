@@ -1301,6 +1301,7 @@ impl App {
         if let Some((command, folder)) = ran {
             self.plugin_command_installed(&command, Some(folder));
         }
+        let lsp = self.lsp_enabled();
         let t = &mut self.terminal;
         let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped) else {
@@ -1311,7 +1312,7 @@ impl App {
             tab.unseen = Some(code != 0);
         }
         if let Some(server) = run.install.clone() {
-            if self.config.lsp_enabled != Some(true) {
+            if !lsp {
                 return;
             }
             if code == 0 {

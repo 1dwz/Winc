@@ -791,6 +791,16 @@ impl Contributions {
     ) -> impl Iterator<Item = &Adapter> {
         self.debug.on(platform)
     }
+
+    /// 插件是否提供语言服务器，不论用于哪种系统。
+    pub(in crate::app) fn has_servers(&self) -> bool {
+        !self.servers.is_empty() || !self.lsp.is_empty()
+    }
+
+    /// 插件是否提供调试适配器，不论用于哪种系统。
+    pub(in crate::app) fn has_debuggers(&self) -> bool {
+        !self.debug.is_empty()
+    }
 }
 
 impl App {
@@ -1009,6 +1019,8 @@ impl App {
     }
 
     pub(super) fn plugin_contributions_changed(&mut self, old: Contributions) {
+        let lsp_changed = self.lsp_enabled_with(Some(&old)) != self.lsp_enabled();
+        let debug_changed = self.debug_enabled_with(Some(&old)) != self.debug_enabled();
         self.prune_plugin_problems();
         let track_root = self.plugin_tracks_root();
         if old.interface.tracks_root() != track_root
@@ -1080,8 +1092,11 @@ impl App {
         if files_changed || !affected.is_empty() {
             self.plugin_lsp_changed(&affected);
         }
-        if files_changed && self.lsp_enabled() {
+        if lsp_changed || files_changed && self.lsp_enabled() {
             self.lsp_module_changed();
+        }
+        if debug_changed {
+            self.debug_module_changed();
         }
         let snippets_changed = self
             .contributions()

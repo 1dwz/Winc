@@ -354,9 +354,24 @@ impl Manager {
 }
 
 impl App {
-    /// 语言服务器模块是否开启，默认关闭。关闭时不查找服务器，也不给出启用提示和状态栏项。
+    /// 语言服务器是否可用。`lsp.enabled` 没有写明时，插件或用户的设置提供了服务器即可用。不可用时
+    /// 不查找服务器，也不给出启用提示和状态栏项。
     pub(crate) fn lsp_enabled(&self) -> bool {
-        self.config.lsp_enabled.unwrap_or(false)
+        self.lsp_enabled_with(self.contributions())
+    }
+
+    /// 插件提供的内容为 `active` 时语言服务器是否可用，见 [`App::lsp_enabled`]。
+    pub(in crate::app) fn lsp_enabled_with(
+        &self,
+        active: Option<&crate::app::plugins::Contributions>,
+    ) -> bool {
+        self.config.lsp_enabled.unwrap_or_else(|| {
+            let hosts = self.config.remote_hosts.values();
+            active.is_some_and(|active| active.has_servers())
+                || std::iter::once(&self.config.lsp_commands)
+                    .chain(hosts.map(|host| &host.lsp_commands))
+                    .any(|commands| commands.values().any(|list| !list.is_empty()))
+        })
     }
 
     /// 用户是否停用了语言 `language` 的服务器（`lsp.commands` 或打开的目录所在主机的

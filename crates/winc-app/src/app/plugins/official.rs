@@ -2,7 +2,7 @@
 //! 对应的插件，其他用户自行选择安装，之后与其他插件一样更新和移除。没有开启的官方插件只提供语言
 //! 服务器和调试适配器，插件模块关闭时也是如此。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
@@ -220,13 +220,29 @@ pub(super) fn tools_only(
     config: &Config,
     state: &State,
 ) -> bool {
+    let Ok(plugin) = &installed.manifest else {
+        return false;
+    };
+    // 用户关闭的插件不提供工具，更新前用过其服务的除外。
+    if config.plugins_active.get(&plugin.id) == Some(&false) && !used(state, &plugin.id) {
+        return false;
+    }
     let off = match status {
         PluginStatus::On => config.plugins_enabled != Some(true),
         PluginStatus::Off | PluginStatus::ProjectOff | PluginStatus::ProjectPending => true,
         _ => false,
     };
-    let modules = config.lsp_enabled == Some(true) || config.debug_enabled == Some(true);
-    off && modules && provides(installed, state)
+    off && wants_tools(config) && provides(installed, state)
+}
+
+/// 语言服务器和调试是否没有都在设置中写明关闭。
+fn wants_tools(config: &Config) -> bool {
+    config.lsp_enabled != Some(false) || config.debug_enabled != Some(false)
+}
+
+/// 用户更新前用过官方插件 `id` 的服务，插件尚未装好或在设置中关闭着。
+fn used(state: &State, id: &str) -> bool {
+    (state.language_plugins.as_ref()).is_some_and(|ids| ids.iter().any(|one| one == id))
 }
 
 /// 插件 `installed` 是否为来自官方仓库的官方插件，不包括开发插件。
@@ -283,7 +299,11 @@ enum Progress {
 
 /// 本次运行中需要过的官方插件，各窗口共用。
 #[derive(Debug, Default)]
-pub(crate) struct OfficialInstalls(RefCell<BTreeMap<&'static str, Progress>>);
+pub(crate) struct OfficialInstalls(
+    RefCell<BTreeMap<&'static str, Progress>>,
+    /// 当前范围的插件清单是否已读出。
+    Cell<bool>,
+);
 
 /// 后台安装一个官方插件的结果，已装好或不需要安装时为 `None`。
 pub(crate) type OfficialOutcome = Result<Option<Box<PluginOperation>>, String>;
@@ -303,11 +323,17 @@ impl OfficialInstalls {
 
     /// 序号为 `seq` 的插件清单已读出。
     pub(crate) fn loaded(&self, seq: u64) {
+        self.1.set(true);
         for progress in self.0.borrow_mut().values_mut() {
             if matches!(progress, Progress::Written(needed) if *needed <= seq) {
                 *progress = Progress::Settled;
             }
         }
+    }
+
+    /// 要读取的范围改变，原来的插件清单不再有效。
+    pub(crate) fn unload(&self) {
+        self.1.set(false);
     }
 
     fn pending(&self, id: &str) -> bool {
@@ -459,9 +485,19 @@ impl PluginCatalog {
 }
 
 impl App {
-    /// 是否需要读取插件：插件模块开启，或语言服务器、调试模块开启而要使用官方插件。
+    /// 是否需要读取插件：插件模块开启，或要使用官方插件提供的语言服务器和调试适配器。
     pub(crate) fn plugins_wanted(&self) -> bool {
-        self.plugins_enabled() || self.lsp_enabled() || self.debug_enabled()
+        self.plugins_enabled() || wants_tools(&self.config)
+    }
+
+    /// 清单为 `catalog` 时本窗口是否使用插件：插件模块开启，或装有要使用的官方插件。
+    pub(super) fn plugins_used(&self, catalog: Option<&PluginCatalog>) -> bool {
+        let official = |plugin: &InstalledPlugin| {
+            (plugin.manifest.as_ref()).is_ok_and(|manifest| is_official(&manifest.id))
+        };
+        self.plugins_enabled()
+            || self.plugins_wanted()
+                && catalog.is_some_and(|catalog| catalog.plugins.iter().any(official))
     }
 
     /// 返回要读取的插件，不需要读取时为 `None`。
@@ -492,21 +528,19 @@ impl App {
         });
     }
 
-    /// 是否要为更新前用过插件 `official` 的用户自动安装它。
-    fn kept_from_before(&self, official: &Official) -> bool {
-        (self.state.language_plugins.as_ref())
-            .is_some_and(|ids| ids.iter().any(|id| id == official.id))
-    }
-
     /// 后台安装更新前用过、尚未装好的官方插件，见 [`App::note_language_plugins`]。
     pub(in crate::app) fn install_used_plugins(&self) {
-        if self.lsp_enabled() || self.debug_enabled() {
-            self.need_official(false, |official| self.kept_from_before(official));
+        if wants_tools(&self.config) {
+            self.need_official(false, |official| used(&self.state, official.id));
         }
     }
 
     /// 用户选择安装官方插件 `id`。
     pub(in crate::app) fn install_language_plugin(&mut self, id: &str) {
+        if let Some(official) = OFFICIAL.iter().find(|official| official.id == id) {
+            self.allow_tools(!official.languages.is_empty(), official.debugger.is_some());
+        }
+        self.reopen_official(id);
         self.need_official(true, |official| official.id == id);
         self.notify(
             NoticeKind::Info,
@@ -543,7 +577,7 @@ impl App {
     ) -> bool {
         let serves = |official: &Official| official.debugger.is_some_and(&serves);
         if !waited {
-            self.need_official(true, |one| serves(one) && self.kept_from_before(one));
+            self.need_official(true, |one| serves(one) && used(&self.state, one.id));
         }
         let pending = self.official_pending(serves);
         if pending && !waited {
@@ -557,13 +591,12 @@ impl App {
 
     /// 提供语言 `language` 的语言服务器的官方插件是否仍在安装或读取。
     pub(in crate::app) fn official_pending_language(&self, language: &str) -> bool {
-        self.lsp_enabled()
+        self.config.lsp_enabled != Some(false)
             && self.official_pending(|official| official.languages.contains(&language))
     }
 
     fn official_pending(&self, serves: impl Fn(&Official) -> bool) -> bool {
-        let reading = self.link.proxy.is_some()
-            && (self.plugins.as_ref()).is_none_or(|plugins| plugins.catalog.is_none());
+        let reading = self.link.proxy.is_some() && !self.link.shared.official.1.get();
         OFFICIAL
             .iter()
             .filter(|official| serves(official))
@@ -676,11 +709,17 @@ impl App {
             .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
     }
 
-    /// 官方插件 `id` 已装好，用户之后移除它时不再自动安装。
+    /// 官方插件 `id` 已装好，用户之后移除它时不再自动安装。用户关闭着的仍记为更新前用过，以便只
+    /// 提供工具，见 [`tools_only`]。
     pub(crate) fn language_plugin_ready(&mut self, id: &str) {
-        let waiting = (self.state.language_plugins.as_ref())
-            .is_some_and(|ids| ids.iter().any(|one| one == id));
-        if waiting {
+        if self.config.plugins_active.get(id) != Some(&false) {
+            self.forget_used_plugin(id);
+        }
+    }
+
+    /// 用户移除或开关了官方插件 `id`，不再按更新前的使用情况处理它。
+    pub(super) fn forget_used_plugin(&mut self, id: &str) {
+        if used(&self.state, id) {
             let id = id.to_owned();
             self.update_state(move |state| {
                 if let Some(ids) = &mut state.language_plugins {
@@ -697,9 +736,43 @@ impl App {
     }
 
     /// 用户在设置中添加语言 `language` 时，安装它的官方插件。
-    pub(in crate::app) fn add_official_language(&self, language: &str) {
-        if self.lsp_enabled() {
-            self.need_official(true, |official| official.languages.contains(&language));
+    pub(in crate::app) fn add_official_language(&mut self, language: &str) {
+        let serves = |official: &Official| official.languages.contains(&language);
+        if let Some(official) = OFFICIAL.iter().find(|official| serves(official)) {
+            self.reopen_official(official.id);
+            self.need_official(true, serves);
+        }
+    }
+
+    /// 用户选用语言服务器（`lsp`）或调试适配器（`debug`）时，去掉设置中写明的关闭（`lsp.enabled`、
+    /// `debug.enabled`）。
+    pub(in crate::app) fn allow_tools(&mut self, lsp: bool, debug: bool) {
+        let lsp = lsp && self.config.lsp_enabled == Some(false);
+        let debug = debug && self.config.debug_enabled == Some(false);
+        if lsp {
+            self.config.lsp_enabled = None;
+        }
+        if debug {
+            self.config.debug_enabled = None;
+        }
+        if lsp || debug {
+            self.save_config();
+            self.plugins_config_changed();
+        }
+        if lsp && self.lsp_enabled() {
+            self.lsp_module_changed();
+        }
+        if debug && self.debug_enabled() {
+            self.debug_module_changed();
+        }
+    }
+
+    /// 用户要使用曾经关闭或移除的官方插件 `id` 时，去掉设置中的关闭记录。
+    fn reopen_official(&mut self, id: &str) {
+        if self.config.plugins_active.get(id) == Some(&false) {
+            self.config.plugins_active.remove(id);
+            self.save_config();
+            self.refresh_plugins();
         }
     }
 
@@ -752,4 +825,36 @@ impl App {
         self.stop_code_plugins();
         self.preview.pages = Default::default();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_official_plugin_turns_language_servers_on_unless_they_are_off_in_the_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("winc.go");
+    std::fs::create_dir(&folder).unwrap();
+    let manifest = r#"{"id":"winc.go","name":"Go","version":"1.0.0","winc":">=0.2.0",
+        "permissions":[{"kind":"process","command":"gopls"}],"contributes":{"languageServers":[
+        {"language":"go","command":"gopls"}]}}"#;
+    std::fs::write(folder.join("plugin.json"), manifest).unwrap();
+    let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+    let catalog = Arc::new(PluginCatalog::load(dir.path().into(), &[], || true));
+    let approval = catalog.plugins[0].approval().unwrap();
+    let source = PluginSource {
+        url: REPOSITORY.into(),
+        commit: "0123abcd".into(),
+        registry: None,
+        path: None,
+    };
+    (app.state).approve_plugin(approval.key(), &approval.version, &approval.permissions);
+    app.state.record_plugin_source("winc.go", source);
+    assert!(!app.lsp_enabled());
+    app.receive_plugins(Some(catalog));
+    assert!(!app.plugins_enabled() && app.lsp_enabled());
+    app.config.lsp_enabled = Some(false);
+    assert!(!app.lsp_enabled());
+    app.config.lsp_enabled = None;
+    app.config.plugins_active.insert("winc.go".into(), false);
+    app.refresh_plugins();
+    assert!(!app.lsp_enabled());
 }

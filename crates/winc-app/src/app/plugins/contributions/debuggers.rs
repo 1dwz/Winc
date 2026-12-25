@@ -72,6 +72,11 @@ impl Debuggers {
         }
     }
 
+    /// 是否没有插件提供调试适配器。
+    pub(super) fn is_empty(&self) -> bool {
+        self.official.is_empty() && self.others.is_empty()
+    }
+
     /// 返回在系统 `platform` 上可用的适配器，同类型的只取优先的一个。
     pub(super) fn on(&self, platform: Option<Platform>) -> impl Iterator<Item = &Adapter> {
         let fits = move |(platforms, ..): &&Entry| matches_platform(*platforms, platform);

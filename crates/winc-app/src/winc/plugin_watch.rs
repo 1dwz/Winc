@@ -258,6 +258,7 @@ impl Winc {
                 }
             }
             self.plugin_catalog = None;
+            self.shared.official.unload();
         }
         if self.plugin_watcher.is_none() {
             self.plugin_watcher = start_if_enabled(scope.is_some(), || {

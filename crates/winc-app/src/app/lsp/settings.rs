@@ -120,7 +120,7 @@ impl App {
     pub(in crate::app) fn track_lsp_settings(&mut self) {
         let shown = self.settings.selected.page() == SettingsPage::LanguageServices
             || self.settings_searching();
-        if self.settings.open && self.lsp_enabled() && shown && !self.lsp.checks.started {
+        if self.settings.open && shown && !self.lsp.checks.started {
             self.lsp.checks.started = true;
             self.refresh_lsp_rows();
         }
@@ -170,7 +170,7 @@ impl App {
         let tools = &mut self.settings.tool_rows;
         tools.retain(|(setting, _)| !matches!(setting, Setting::LspCommand(..)));
         tools.extend(rows);
-        if self.lsp.checks.started && self.lsp_enabled() {
+        if self.lsp.checks.started {
             self.check_lsp_servers();
         }
     }
@@ -758,6 +758,7 @@ impl App {
     /// 服务器的语言只能填写命令，直接进入输入框。官方插件支持的语言同时安装它的插件。
     pub(in crate::app) fn settings_add_lsp_language(&mut self, language: &'static Language) {
         self.lsp.checks.removed.remove(language.id);
+        self.allow_tools(true, false);
         self.add_official_language(language.id);
         if !self
             .settings
@@ -868,6 +869,17 @@ impl App {
     /// 打开的目录在远端主机上时写入这台主机的 `lspCommands`，去掉后改用全局的设置，否则写入
     /// 全局的 `lsp.commands`。
     fn write_lsp_commands(&mut self, id: &str, commands: Option<Vec<LspCommand>>) {
+        if commands.as_ref().is_some_and(|list| !list.is_empty()) {
+            self.allow_tools(true, false);
+        }
+        let enabled = self.lsp_enabled();
+        self.store_lsp_commands(id, commands);
+        if self.lsp_enabled() != enabled {
+            self.lsp_module_changed();
+        }
+    }
+
+    fn store_lsp_commands(&mut self, id: &str, commands: Option<Vec<LspCommand>>) {
         if let Some(host) = self.workspace_host() {
             self.update_host_at(host.as_str(), |host| {
                 match commands {

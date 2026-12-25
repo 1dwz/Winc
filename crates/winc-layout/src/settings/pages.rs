@@ -60,12 +60,8 @@ pub struct Modules {
     pub terminal: bool,
     /// 远程模块是否开启。
     pub remote: bool,
-    /// 语言服务器模块是否开启。
-    pub lsp: bool,
     /// 插件模块是否开启。
     pub plugins: bool,
-    /// 调试模块是否开启。
-    pub debug: bool,
 }
 
 impl SettingsPage {
@@ -92,11 +88,10 @@ impl SettingsPage {
     pub fn listed(modules: Modules) -> impl Iterator<Item = SettingsPage> {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Git => modules.git,
-            SettingsPage::Terminal => modules.terminal,
+            // 调试在终端中运行程序。
+            SettingsPage::Terminal | SettingsPage::Debug => modules.terminal,
             SettingsPage::Remote => modules.remote,
-            SettingsPage::LanguageServices => modules.lsp,
             SettingsPage::Plugins => modules.plugins,
-            SettingsPage::Debug => modules.debug,
             _ => true,
         })
     }
@@ -140,7 +135,7 @@ impl SettingsPage {
             SettingsPage::Plugins => t!("settings-page-plugins"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
-            SettingsPage::Debug => t!("settings-debug-module"),
+            SettingsPage::Debug => t!("settings-page-debug"),
             SettingsPage::Remote => t!("settings-page-remote"),
             SettingsPage::Modules => t!("settings-page-modules"),
             SettingsPage::Keys => t!("settings-page-keys"),
@@ -596,9 +591,7 @@ impl SettingsPage {
                 S::GitModule,
                 S::TerminalModule,
                 S::RemoteModule,
-                S::LspModule,
                 S::PluginsModule,
-                S::DebugModule,
             ])],
             SettingsPage::Format => {
                 let tools = |ids: &[&'static str], make: fn(&'static str) -> Setting, add| {
@@ -899,12 +892,9 @@ impl Setting {
             | S::CommunityStatus
             | S::CommunityRetry
             | S::CommunityPlugin(_) => SettingsPage::Plugins,
-            S::GitModule
-            | S::TerminalModule
-            | S::RemoteModule
-            | S::LspModule
-            | S::PluginsModule
-            | S::DebugModule => SettingsPage::Modules,
+            S::GitModule | S::TerminalModule | S::RemoteModule | S::PluginsModule => {
+                SettingsPage::Modules
+            }
             S::DebugAdapter(_) => SettingsPage::Debug,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
             S::RemoteServerDir

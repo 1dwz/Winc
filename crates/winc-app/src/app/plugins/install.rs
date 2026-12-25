@@ -1374,6 +1374,7 @@ impl App {
                     self.forget_plugin_update(&id);
                     // 官方插件记为关闭，不再自动安装。
                     if official::is_official(&id) {
+                        self.forget_used_plugin(&id);
                         self.config.plugins_active.insert(id.clone(), false);
                     } else {
                         self.config.plugins_active.remove(&id);
