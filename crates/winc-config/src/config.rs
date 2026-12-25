@@ -582,6 +582,8 @@ pub struct Config {
     pub format_commands: BTreeMap<String, String>,
     /// 保存时先修复（在格式化之前），默认为否。
     pub fix_on_save: Option<bool>,
+    /// 保存时由语言服务器整理导入（在修复之后、格式化之前），默认为否。
+    pub organize_imports_on_save: Option<bool>,
     /// 各语言的修复命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。

@@ -144,6 +144,7 @@ impl Setting {
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::FormatOnSave => Some(t!("settings-format-on-save-desc")),
             Setting::FixOnSave => Some(t!("settings-fix-on-save-desc")),
+            Setting::OrganizeImportsOnSave => Some(t!("settings-organize-imports-on-save-desc")),
             Setting::SkipOnSave => Some(t!("settings-skip-on-save-desc")),
             Setting::LspAutoStart => Some(t!("settings-lsp-auto-start-desc")),
             Setting::LspInlayHints => Some(t!("settings-lsp-inlay-hints-desc")),

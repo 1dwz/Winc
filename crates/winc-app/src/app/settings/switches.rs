@@ -13,6 +13,7 @@ impl App {
             Setting::FormatOnSave => (self.config.format_on_save)
                 .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
+            Setting::OrganizeImportsOnSave => self.config.organize_imports_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::LspInlayHints => self.lsp_inlays_enabled(),
             Setting::LspProblems => self.config.lsp_problems == Some(true),
@@ -185,6 +186,7 @@ impl App {
             Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
+            Setting::OrganizeImportsOnSave => self.config.organize_imports_on_save = Some(on),
             Setting::LspAutoStart => {
                 self.config.lsp_auto_start = Some(on);
                 if on {

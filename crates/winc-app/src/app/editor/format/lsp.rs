@@ -1,7 +1,8 @@
-//! 由已关联的语言服务器格式化或全文修复（`source.fixAll`）文档。
+//! 由已关联的语言服务器格式化、全文修复（`source.fixAll`）文档，或在保存时整理导入
+//! （`source.organizeImports`）。
 //!
-//! 仅在未配置外部命令、也无代码插件格式化该语言时使用。请求、超时与结果应用接入统一的
-//! [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
+//! 格式化和修复仅在未配置外部命令、也无代码插件格式化该语言时使用，整理导入只由语言服务器执行。
+//! 请求、超时与结果应用接入统一的 [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
 
 use winc_core::Indent;
 use winc_lsp::{
@@ -13,7 +14,11 @@ use super::*;
 use crate::app::lsp::ServerKey;
 use crate::app::lsp::actions::actions_request;
 use crate::app::lsp::edits::changes;
-use crate::app::lsp::features::LspTaskStep;
+
+/// 全文修复的代码操作类别。
+pub(super) const FIX_ALL: &str = "source.fixAll";
+/// 整理导入的代码操作类别。
+const ORGANIZE_IMPORTS: &str = "source.organizeImports";
 
 /// 等待语言服务器应答的格式化或全文修复请求。
 pub(super) struct LspCall {
@@ -26,45 +31,95 @@ pub(super) struct LspCall {
 }
 
 impl App {
-    /// 在未配置外部工具时，尝试把文档 `id`（原快照为 `sent`）的 `task`（格式化或修复）交给已就绪
-    /// 且声明了对应能力的语言服务器处理；返回 `true` 表示已入队并发出请求，`false` 表示无可用服务
-    /// 器、应回退到外部工具计划。
+    /// 是否需要在保存前整理文档 `id` 的导入，`project` 是项目设置。
+    ///
+    /// 条件是：开启了「整理导入」（项目设置优先），该语言没有被排除，且有已就绪的语言服务器声明了
+    /// 整理导入。只由已在运行的服务器修改这一个文档，不运行项目指定的程序，由项目设置开启时不询问。
+    pub(super) fn organizes_on_save(&self, project: Option<&Config>, id: DocumentId) -> bool {
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let switch = |config: &Config| config.organize_imports_on_save;
+        project.and_then(switch).or(switch(&self.config)) == Some(true)
+            && !self.excluded_on_save(project, doc.highlighter.language().id)
+            && (self.lsp_task_tool(LspTaskStep::Source(ORGANIZE_IMPORTS), id, false)).is_some()
+    }
+
+    /// 保存前整理文档 `id` 的导入，返回保存流程是否由此任务（或文档已有的任务）继续。
+    /// 不需要或无法整理时返回 `false`。
+    pub(super) fn organize_imports(&mut self, id: DocumentId) -> bool {
+        let project = self.project_format();
+        if !self.organizes_on_save(project.as_ref(), id) {
+            return false;
+        }
+        if self.join_task(id, true) {
+            return true;
+        }
+        let source = (self.editor.document(id)).and_then(|doc| doc.format_source().ok());
+        source.is_some_and(|sent| {
+            self.start_lsp_task(LspTaskStep::Source(ORGANIZE_IMPORTS), id, sent, true, false)
+        })
+    }
+
+    /// 应用整理导入的结果 `result`（基于快照 `source`），之后继续保存流程。
+    pub(super) fn imports_organized(
+        &mut self,
+        id: DocumentId,
+        source: RunningSource,
+        result: Result<FormatOutput, FormatError>,
+    ) {
+        let note = match (source, result) {
+            (RunningSource::Rope(sent), Ok(FormatOutput::Rope(done))) => {
+                let (tool, count) = (done.tool.as_str(), done.lines);
+                let applied = self.apply_formatted(id, &sent, done.changes);
+                (applied && count > 0)
+                    .then(|| t!("format-organize-note", tool = tool, count = count))
+            }
+            (_, Err(FormatError::Failed(error))) => {
+                Some(t!("format-organize-failed", error = error))
+            }
+            _ => None,
+        };
+        self.format.notes.extend(note.map(|note| (id, note)));
+        self.format_or_save(id);
+    }
+
+    /// 返回可以对文档 `id` 执行 `step` 的已就绪服务器的显示名，没有时返回 `None`。
+    /// `selection` 为 `true` 时只格式化选中部分。
+    fn lsp_task_tool(&self, step: LspTaskStep, id: DocumentId, selection: bool) -> Option<String> {
+        let doc = self.editor.document(id)?;
+        if doc.in_provisional() || (step != LspTaskStep::Format && selection) {
+            return None;
+        }
+        let dirty = doc.is_dirty();
+        self.lsp_find_in(id, |key, caps| {
+            supports(caps, step, selection, dirty).then(|| key.name())
+        })
+    }
+
+    /// 尝试把文档 `id`（原快照为 `sent`）的 `step`（格式化，或查询全文修复、整理导入的操作）交给
+    /// 已就绪且声明了对应能力的语言服务器处理。返回 `true` 表示已入队并发出请求，`false` 表示无可用
+    /// 服务器。
     pub(super) fn start_lsp_task(
         &mut self,
-        task: Task,
+        step: LspTaskStep,
         id: DocumentId,
         sent: Rope,
         save: bool,
         selection: bool,
     ) -> bool {
-        let Some(doc) = self.editor.document(id) else {
+        let Some(tool) = self.lsp_task_tool(step, id, selection) else {
             return false;
         };
-        if !doc.lsp_attached() || doc.in_provisional() || (task == Task::Fix && selection) {
-            return false;
-        }
-        // 不接收增量同步（`SyncKind::None`）的服务器仅知晓磁盘内容，存在未保存修改时不得接管，
-        // 避免用旧磁盘内容的编辑覆盖用户尚未落盘的修改。
-        let dirty = doc.is_dirty();
-        let supported = move |caps: &Capabilities| {
-            (caps.sync.change != SyncKind::None || !dirty)
-                && match task {
-                    Task::Format if selection => caps.interactive.range_formatting,
-                    Task::Format => caps.interactive.formatting,
-                    Task::Fix => caps.interactive.fix_all,
-                }
-        };
-        let Some(tool) = self.lsp_find_in(id, |key, caps| supported(caps).then(|| key.name()))
-        else {
-            return false;
-        };
+        let dirty = self.editor.document(id).is_some_and(|doc| doc.is_dirty());
+        let supported = move |caps: &Capabilities| supports(caps, step, selection, dirty);
 
         self.format.next_lsp_token += 1;
         let token = self.format.next_lsp_token;
-        let sent_ok = match task {
-            Task::Format => {
+        let sent_ok = match step {
+            LspTaskStep::Format => {
                 let tab_size = self.editor.tab_width;
-                self.request_lsp_format_task(id, token, LspTaskStep::Format, move |doc, caps| {
+                self.request_lsp_format_task(id, token, step, move |doc, caps| {
                     supported(caps).then_some(())?;
                     let rope = doc.text().rope()?;
                     let range = if selection {
@@ -83,13 +138,12 @@ impl App {
                     Some(Request::Interactive(InteractiveRequest::Format(options)))
                 })
             }
-            Task::Fix => {
-                self.request_lsp_format_task(id, token, LspTaskStep::FixAll, move |doc, caps| {
+            LspTaskStep::Source(kind) | LspTaskStep::ResolveSource(kind) => self
+                .request_lsp_format_task(id, token, step, move |doc, caps| {
                     supported(caps).then_some(())?;
                     let rope = doc.text().rope()?;
-                    actions_request(doc, caps, 0..rope.len_chars(), Some("source.fixAll"), save)
-                })
-            }
+                    actions_request(doc, caps, 0..rope.len_chars(), Some(kind), save)
+                }),
         };
         if !sent_ok {
             return false;
@@ -98,7 +152,11 @@ impl App {
         let timeout = if save { SAVE_TIMEOUT } else { TIMEOUT };
         self.format.running.push(Running {
             id,
-            task,
+            task: match step {
+                LspTaskStep::Format => Task::Format,
+                _ => Task::Fix,
+            },
+            organize: step == LspTaskStep::Source(ORGANIZE_IMPORTS),
             source: RunningSource::Rope(sent),
             save,
             partial: selection,
@@ -162,13 +220,13 @@ impl App {
                 self.formatting_done(id, outcome);
             }
             (
-                LspTaskStep::FixAll,
+                LspTaskStep::Source(kind),
                 Ok(Response::Interactive(InteractiveResponse::Actions(actions))),
             ) => {
                 let can_resolve = self
                     .lsp_server_caps(&key)
                     .is_some_and(|caps| caps.interactive.resolve_action);
-                let Some(action) = pick_fix_all_action(actions, can_resolve) else {
+                let Some(action) = pick_action(actions, kind, can_resolve) else {
                     self.format.running[at].lsp = None;
                     let clean = Formatted {
                         changes: Vec::new(),
@@ -189,7 +247,7 @@ impl App {
                             id,
                             key.clone(),
                             token,
-                            LspTaskStep::ResolveFixAll,
+                            LspTaskStep::ResolveSource(kind),
                             move |_, caps| {
                                 caps.interactive.resolve_action.then(|| {
                                     Request::Interactive(InteractiveRequest::ResolveAction(
@@ -218,14 +276,14 @@ impl App {
                 self.apply_lsp_fix_edit(at, &key, encoding, &sent, action.edit);
             }
             (
-                LspTaskStep::ResolveFixAll,
+                LspTaskStep::ResolveSource(kind),
                 Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))),
             ) => {
                 let eligible = action.disabled.is_none()
                     && action
                         .kind
                         .as_deref()
-                        .is_none_or(|k| winc_lsp::code_action_kind_within(k, "source.fixAll"));
+                        .is_none_or(|k| winc_lsp::code_action_kind_within(k, kind));
                 let edit = eligible.then_some(action.edit).flatten();
                 self.apply_lsp_fix_edit(at, &key, encoding, &sent, edit);
             }
@@ -255,7 +313,7 @@ impl App {
         }
     }
 
-    /// 提取并应用 `source.fixAll`（直接返回或延迟解析后）的编辑结果。
+    /// 提取并应用代码操作（直接返回或延迟解析后）的编辑结果。
     fn apply_lsp_fix_edit(
         &mut self,
         at: usize,
@@ -274,7 +332,7 @@ impl App {
         self.formatting_done(id, outcome);
     }
 
-    /// 从 `source.fixAll` 返回的 `WorkspaceEdit` 中提取作用于文档 `id` 原快照 `sent` 的修改；
+    /// 从代码操作的 `WorkspaceEdit` 中提取作用于文档 `id` 原快照 `sent` 的修改。
     /// 涉及文件重命名/删除、其他文件或落后于已同步版本的编辑时拒绝。
     fn extract_fix_changes(
         &self,
@@ -400,12 +458,28 @@ fn lsp_task_failed(task: Task) -> FormatError {
     FormatError::Failed(message.to_owned())
 }
 
-/// 从服务器返回的候选列表中挑选一条适用的 `source.fixAll` 操作：优先取总括的 `source.fixAll`，
-/// 其次取第一条带编辑或支持延迟解析的 `source.fixAll.*` 子类别操作。
-fn pick_fix_all_action(mut actions: Vec<CodeAction>, can_resolve: bool) -> Option<CodeAction> {
+/// 能力为 `caps` 的服务器能否执行 `step`。`selection` 为 `true` 时只格式化选中部分，`dirty` 表示
+/// 文档有未保存的修改。
+///
+/// 不接收增量同步（`SyncKind::None`）的服务器仅知晓磁盘内容，存在未保存修改时不得接管，
+/// 避免用旧磁盘内容的编辑覆盖用户尚未落盘的修改。
+fn supports(caps: &Capabilities, step: LspTaskStep, selection: bool, dirty: bool) -> bool {
+    (caps.sync.change != SyncKind::None || !dirty)
+        && match step {
+            LspTaskStep::Format if selection => caps.interactive.range_formatting,
+            LspTaskStep::Format => caps.interactive.formatting,
+            LspTaskStep::Source(kind) | LspTaskStep::ResolveSource(kind) => {
+                caps.interactive.offers_action(kind)
+            }
+        }
+}
+
+/// 从服务器返回的候选列表中挑选一条类别 `kind` 的操作：优先取类别恰为 `kind` 的操作，
+/// 其次取第一条带编辑或支持延迟解析的子类别操作。只带命令的操作不适用，命令的修改范围无法预先检查。
+fn pick_action(mut actions: Vec<CodeAction>, kind: &str, can_resolve: bool) -> Option<CodeAction> {
     let idx = actions
         .iter()
-        .position(|a| a.is_fix_all(can_resolve) && a.kind.as_deref() == Some("source.fixAll"))
-        .or_else(|| actions.iter().position(|a| a.is_fix_all(can_resolve)))?;
+        .position(|a| a.edits_within(kind, can_resolve) && a.kind.as_deref() == Some(kind))
+        .or_else(|| (actions.iter()).position(|a| a.edits_within(kind, can_resolve)))?;
     Some(actions.swap_remove(idx))
 }
