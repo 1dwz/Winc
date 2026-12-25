@@ -1023,7 +1023,7 @@ impl Winc {
                         self.new_window(event_loop, folder, None, true);
                     }
                     Request::NewWindowFile(file) => {
-                        if let Some(key) = self.new_window(event_loop, None, None, true)
+                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_path(&file);
@@ -1219,6 +1219,29 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, true)
+    }
+
+    /// 新建一个即将接管已有标签或立即打开目标文件的窗口：无目录时不触发启动视图（如新建空白文件或
+    /// 启动终端），避免在目标内容之外额外创建空白文档或终端。
+    fn new_window_for_content(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+    ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, false)
+    }
+
+    fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        startup: bool,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -1250,7 +1273,8 @@ impl Winc {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
-                    None => app.show_startup_view(),
+                    None if startup => app.show_startup_view(),
+                    None => {}
                 }
                 app.set_activation(token);
                 app.raise();
@@ -1315,7 +1339,8 @@ impl Winc {
         match &folder {
             Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
+            None if startup => app.show_startup_view(),
+            None => {}
         }
         app.set_activation(token);
         app.resumed(event_loop);
