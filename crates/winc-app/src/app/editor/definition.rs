@@ -14,7 +14,7 @@ use ropey::Rope;
 use winc_core::movement;
 use winc_editor::definition::{self, Finder, Kind};
 use winc_editor::usages::{self, Filter};
-use winc_editor::{FileResult, MAX_SEARCH_THREADS, ProjectSearch, Query};
+use winc_editor::{FileResult, LARGE_FILE, MAX_SEARCH_THREADS, ProjectSearch, Query};
 use winc_i18n::t;
 use winc_syntax::{Language, Token};
 
@@ -1014,12 +1014,6 @@ impl App {
     }
 }
 
-/// 词法过滤时允许整份读入内存的单文件大小上限（字节，4 MiB）。
-///
-/// 普通源码文件远小于此值；超过该大小的多为生成代码或游戏场景/数据资产，将其整份读入内存并
-/// 全量词法分析会引发明显的内存与 CPU 峰值。
-const FILTER_FILE_LIMIT: u64 = 4 << 20;
-
 /// 逐个文件剔除不算数的命中（见 [`Filter::usages`]、[`Filter::definitions`]），返回剩下的结果；
 /// `usages` 为真时找的是用法，否则是定义。
 ///
@@ -1083,7 +1077,7 @@ fn run_filter_pool(
 /// 剔除一个文件中不算数的命中。
 ///
 /// 有未保存修改的文件按 `dirty` 中的内容判断，其余先检查大小再从磁盘读取并识别编码；超过
-/// [`FILTER_FILE_LIMIT`] 的超大文件不整份读入内存（无关语言直接丢弃，相关语言保留粗筛结果）。
+/// [`LARGE_FILE`] 的超大文件不整份读入内存（无关语言直接丢弃，相关语言保留粗筛结果）。
 fn filter_file(
     filter: &Filter,
     usages: bool,
@@ -1093,8 +1087,7 @@ fn filter_file(
     let text = match dirty.get(&file.path) {
         Some(rope) => rope.clone(),
         None => {
-            if winc_backend::fs::metadata(&file.path).is_ok_and(|meta| meta.len > FILTER_FILE_LIMIT)
-            {
+            if winc_backend::fs::metadata(&file.path).is_ok_and(|meta| meta.len > LARGE_FILE) {
                 if usages || !filter.is_related(&file.path) {
                     file.matches.clear();
                 }
