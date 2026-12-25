@@ -199,6 +199,11 @@ impl Editor {
         self.workspace.as_ref().map(|w| w.root.as_path())
     }
 
+    /// 返回 `path` 所属的工作区文件夹；未打开工作区或 `path` 不在任何已添加的文件夹内时返回 `None`。
+    pub fn folder_of(&self, path: &Path) -> Option<&Path> {
+        self.workspace.as_ref()?.folder_of(path)
+    }
+
     /// 打开文件并切换到其标签，返回标签序号（从 0 起）。
     ///
     /// 换成文档路径的写法（[`Self::document_path`]）后与已打开文档相同时直接切换到已有标签，

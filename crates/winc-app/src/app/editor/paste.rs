@@ -223,8 +223,17 @@ impl App {
             return;
         };
         let target = PasteTarget::new(doc);
-        let Some((root, folder)) = self.markdown_image_target(&path) else {
-            return;
+        let needs_image_folder = files.iter().any(|f| paste::is_markdown_image(f));
+        let (root, folder) = if needs_image_folder {
+            let Some(resolved) = self.markdown_image_target(&path) else {
+                return;
+            };
+            resolved
+        } else {
+            (
+                self.editor.folder_of(&path).map(Path::to_path_buf),
+                dir.clone(),
+            )
         };
         // 复制和计算相对链接都会解析真实路径：源、目标、项目目录中任一路径在远端都在后台处理。
         let at = work_place(&folder, [&dir].into_iter().chain(&root).chain(&files));
@@ -332,12 +341,7 @@ impl App {
     /// 解析 Markdown 文档 `path` 所属的工作区文件夹及粘贴图片保存目录；
     /// 配置中使用了 `${ProjectRoot}` 但文档不在任何打开的工作区目录内时提示错误并返回 `None`。
     fn markdown_image_target(&mut self, path: &Path) -> Option<(Option<PathBuf>, PathBuf)> {
-        let root = self
-            .editor
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.folder_of(path))
-            .map(Path::to_path_buf);
+        let root = self.editor.folder_of(path).map(Path::to_path_buf);
         let setting = self.config.markdown_image_folder.as_deref();
         match paste::image_folder(path, root.as_deref(), setting) {
             Some(folder) => Some((root, folder)),

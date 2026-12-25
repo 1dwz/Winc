@@ -38,9 +38,17 @@ fn image_folder_resolves_project_root_and_rejects_missing_workspace() {
         image_folder(guide, Some(root), Some("${projectRoot}/.asset")),
         Some(PathBuf::from("/repo/.asset"))
     );
-    // 未打开项目目录时不能把 `${ProjectRoot}` 误落到其他路径。
+    // 未打开项目目录或占位符写法无效时不能误落到其他路径。
     assert_eq!(
         image_folder(guide, None, Some("${ProjectRoot}/.asset")),
+        None
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("${ProjectRoot}extra")),
+        None
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("foo/${ProjectRoot}")),
         None
     );
     // 未含项目根变量的相对目录仍相对文档目录解析。

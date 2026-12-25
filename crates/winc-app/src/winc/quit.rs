@@ -217,7 +217,7 @@ impl Winc {
         let settings_view = self
             .windows
             .iter()
-            .find(|slot| slot.app.is_settings_window() && !slot.app.window.hidden)
+            .find(|slot| slot.app.settings.open && !slot.app.window.hidden)
             .map(|slot| slot.app.settings_view_snapshot());
         let (_, result) = State::update(&path, &State::default(), |state| {
             state.others = others;

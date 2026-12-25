@@ -159,7 +159,7 @@ fn settings_remembers_page_and_scroll_without_overriding_explicit_targets() {
     let mut app = blank_app(false);
     app.store.state_path = Some(state_path.clone());
     app.config.git_enabled = Some(true);
-    app.frame.renderer = Some(offscreen(&app, (860.0, 560.0), SCALE));
+    app.frame.renderer = Some(offscreen(&app, (860.0, 360.0), SCALE));
     app.relayout();
 
     // 1. 切到编辑器页并滚动后关闭，验证持久化并能在重启（重新加载 State）后恢复。
@@ -174,7 +174,7 @@ fn settings_remembers_page_and_scroll_without_overriding_explicit_targets() {
     app.open_settings_local(crate::winc::SettingsTarget::Default);
     assert_eq!(app.settings.selected.page(), SettingsPage::Editor);
     assert!((app.settings.scroll - 140.0).abs() < 0.5);
-    assert!(app.settings.nav_scroll >= 0.0);
+    assert!((app.settings.nav_scroll - 24.0).abs() < 0.5);
 
     // 2. 明确入口仍跳到指定设置项，不被上次记忆覆盖。
     app.close_settings();

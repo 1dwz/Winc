@@ -701,11 +701,12 @@ impl App {
             return false;
         };
         let doc_path = doc.path.clone();
-        let ws = self.editor.workspace.as_ref();
-        let root = ws
-            .and_then(|ws| doc_path.as_deref().and_then(|p| ws.folder_of(p)))
+        let root = doc_path
+            .as_deref()
+            .and_then(|p| self.editor.folder_of(p))
             .or_else(|| self.editor.root())
             .map(Path::to_path_buf);
+        let ws = self.editor.workspace.as_ref();
         let files: Vec<PathBuf> = paths
             .iter()
             .filter(|path| {

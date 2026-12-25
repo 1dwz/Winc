@@ -470,12 +470,6 @@ impl App {
 
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
-        if self.is_settings_window()
-            && let Some(path) = self.store.state_path.as_deref()
-        {
-            winc_config::state_writer::flush();
-            self.state = winc_config::State::load_from(path);
-        }
         let fresh = !self.settings.open;
         self.open_settings_now();
         match target {

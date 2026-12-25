@@ -34,7 +34,7 @@ const DATE: &str = "${date}";
 ///
 /// 与 [`winc_preview::image::is_image`]（编辑器能否作为图片预览）不同：这里还包括 SVG、AVIF、
 /// HEIC、TIFF 等编辑器自己不作预览、但写进 Markdown 后能显示成图片的格式。
-fn is_markdown_image(path: &Path) -> bool {
+pub fn is_markdown_image(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -105,10 +105,10 @@ fn free_path(dir: &Path, name: &OsStr, is_dir: bool, naming: Naming) -> PathBuf 
 
 /// 按设置 `folder`（`markdown.imageFolder`）返回文档 `doc` 的图片目录。
 ///
-/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名，`${ProjectRoot}`（及
+/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名，开头的 `${ProjectRoot}`（及
 /// `${projectRoot}`）替换为文档所属的项目根目录 `root`；未设置时为文档所在的目录。
-/// 设置中引用了项目根变量但 `root` 为 `None`（未打开工作区或文档不在项目内）时返回 `None`，
-/// 由调用方提示错误而不落到意外位置。
+/// 设置中引用了项目根变量但 `root` 为 `None`（未打开工作区或文档不在项目内），或占位符位置
+/// 无效（不在路径开头或后未紧跟分隔符）时返回 `None`，由调用方提示错误而不落到意外位置。
 pub fn image_folder(doc: &Path, root: Option<&Path>, folder: Option<&str>) -> Option<PathBuf> {
     let dir = doc.parent().unwrap_or(Path::new(""));
     let Some(folder) = folder.map(str::trim).filter(|f| !f.is_empty()) else {
@@ -118,26 +118,19 @@ pub fn image_folder(doc: &Path, root: Option<&Path>, folder: Option<&str>) -> Op
     if let Some(rest) = expanded
         .strip_prefix(PROJECT_ROOT)
         .or_else(|| expanded.strip_prefix(PROJECT_ROOT_LOWER))
+        && (rest.is_empty() || rest.starts_with(['/', '\\']))
+        && !rest.contains(PROJECT_ROOT)
+        && !rest.contains(PROJECT_ROOT_LOWER)
     {
         let root = root?;
-        let rest = rest.trim_start_matches(['/', '\\']);
-        let path = if rest.is_empty() {
-            root.to_path_buf()
-        } else {
-            let mut joined = root.to_path_buf();
-            for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
-                joined.push(part);
-            }
-            joined
-        };
-        return Some(path);
+        let mut joined = root.to_path_buf();
+        for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+            joined.push(part);
+        }
+        return Some(joined);
     }
     if expanded.contains(PROJECT_ROOT) || expanded.contains(PROJECT_ROOT_LOWER) {
-        let root = root?.to_string_lossy();
-        let replaced = expanded
-            .replace(PROJECT_ROOT, &root)
-            .replace(PROJECT_ROOT_LOWER, &root);
-        return Some(dir.join(replaced));
+        return None;
     }
     Some(dir.join(expanded))
 }

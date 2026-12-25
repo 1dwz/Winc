@@ -1433,13 +1433,17 @@ fn settings_view(object: &BTreeMap<String, Json>) -> Option<SettingsView> {
 }
 
 fn settings_view_json(view: &SettingsView) -> Json {
+    let finite = |v: f32| {
+        if v.is_finite() && v > 0.0 {
+            f64::from(v)
+        } else {
+            0.0
+        }
+    };
     Json::object(vec![
         ("page", Json::String(view.page.clone())),
-        ("scroll", Json::Number(f64::from(view.scroll.max(0.0)))),
-        (
-            "navScroll",
-            Json::Number(f64::from(view.nav_scroll.max(0.0))),
-        ),
+        ("scroll", Json::Number(finite(view.scroll))),
+        ("navScroll", Json::Number(finite(view.nav_scroll))),
     ])
 }
 
