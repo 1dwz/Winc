@@ -462,6 +462,7 @@ impl App {
 
         self.make_room_for_editor();
         self.set_focus(Focus::Editor);
+        self.watch_document_dirs();
         self.note_recent_file();
         if let Some(active) = self.editor.active {
             self.queue_recent_file(active);
@@ -532,6 +533,7 @@ impl App {
         self.page_files_moved(from, to);
         self.debug_paths_moved(from, to);
         self.lsp_documents_changed();
+        self.watch_document_dirs();
         let relocate = |path: &mut PathBuf| {
             if let Ok(rest) = path.strip_prefix(from) {
                 *path = if rest.as_os_str().is_empty() {

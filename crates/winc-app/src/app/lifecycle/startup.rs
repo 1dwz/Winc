@@ -229,6 +229,7 @@ impl App {
             disk: crate::app::workspace::DiskState {
                 watcher: None,
                 extra_watchers: Vec::new(),
+                doc_watchers: Vec::new(),
                 restoring: None,
                 prepared: Arc::default(),
                 starting: Vec::new(),
