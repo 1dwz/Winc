@@ -287,7 +287,7 @@ pub(super) fn windows_launch(
             // 取登录 shell 自身的程序：它可能是 Windows PowerShell，也可能是 PowerShell。
             None => "(Get-Process -Id $PID).Path -NoLogo".to_owned(),
         };
-        let env = host_env::powershell_env(&at.target, &[]);
+        let env = host_env::powershell_env(&at.target, &[], true);
         match dir {
             Some(dir) => format!("{env}Set-Location -LiteralPath {}; & {run}", quote(&dir)),
             None => format!("{env}& {run}"),

@@ -1149,7 +1149,7 @@ pub(super) fn remote_run_launch(
             script.push_str(READ_SECRETS_POWERSHELL);
         }
         // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
-        let host_env = host_env::powershell_env(&at.target, &[]);
+        let host_env = host_env::powershell_env(&at.target, &[], terminal);
         if !host_env.is_empty() {
             script.push_str(host_env.trim_end());
             script.push('\n');
@@ -1179,7 +1179,7 @@ pub(super) fn remote_run_launch(
         };
         let mut run = format!("{read}cd {} && exec env --", quoted(&dir, kind));
         // 用户为这台主机设置的变量在前，命令自己的变量在后，同名时后者生效。
-        run.push_str(&host_env::posix_env_words(&at.target, &[]));
+        run.push_str(&host_env::posix_env_words(&at.target, &[], terminal));
         for (key, value) in plain() {
             run.push(' ');
             run.push_str(&quoted(&format!("{key}={value}"), kind));
