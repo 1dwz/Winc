@@ -18,8 +18,8 @@ impl Winc {
         from: WindowKey,
         documents: Handoff,
     ) {
-        // 不能新建窗口时将文档放回来源窗口。
-        let key = self.new_window(event_loop, None, None, true);
+        // 不能新建窗口时将文档放回来源窗口；新建后立即接管移入的文档，不触发启动视图。
+        let key = self.new_window_for_content(event_loop, None, None, true);
         if let Some(app) = self.by_key(key.unwrap_or(from)) {
             app.adopt_documents(documents.take());
         }
