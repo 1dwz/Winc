@@ -131,6 +131,8 @@ pub enum Request {
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
+    /// 新建一个窗口，把复制出的文档副本放进去。
+    CopyToNewWindow(Handoff),
     /// 在来源窗口列出可接收所选文档的其他编辑器窗口。
     PickTabWindow(WindowKey, Vec<winc_editor::DocumentId>),
     /// 将来源窗口中仍然打开的文档移入目标窗口。
@@ -1021,7 +1023,7 @@ impl Winc {
                         self.new_window(event_loop, folder, None, true);
                     }
                     Request::NewWindowFile(file) => {
-                        if let Some(key) = self.new_window(event_loop, None, None, true)
+                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_path(&file);
@@ -1052,6 +1054,9 @@ impl Winc {
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
+                    }
+                    Request::CopyToNewWindow(documents) => {
+                        self.copy_to_new_window(event_loop, documents);
                     }
                     Request::PickTabWindow(from, ids) => self.pick_tab_window(from, ids),
                     Request::MoveTabs(from, to, tabs) => self.move_tabs(from, to, tabs),
@@ -1214,6 +1219,29 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, true)
+    }
+
+    /// 新建一个即将接管已有标签或立即打开目标文件的窗口：无目录时不触发启动视图（如新建空白文件或
+    /// 启动终端），避免在目标内容之外额外创建空白文档或终端。
+    fn new_window_for_content(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+    ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, false)
+    }
+
+    fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        startup: bool,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -1245,7 +1273,8 @@ impl Winc {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
-                    None => app.show_startup_view(),
+                    None if startup => app.show_startup_view(),
+                    None => {}
                 }
                 app.set_activation(token);
                 app.raise();
@@ -1310,7 +1339,8 @@ impl Winc {
         match &folder {
             Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
+            None if startup => app.show_startup_view(),
+            None => {}
         }
         app.set_activation(token);
         app.resumed(event_loop);

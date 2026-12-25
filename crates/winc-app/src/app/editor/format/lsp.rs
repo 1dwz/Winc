@@ -221,7 +221,13 @@ impl App {
                 LspTaskStep::ResolveFixAll,
                 Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))),
             ) => {
-                self.apply_lsp_fix_edit(at, &key, encoding, &sent, action.edit);
+                let eligible = action.disabled.is_none()
+                    && action
+                        .kind
+                        .as_deref()
+                        .is_none_or(|k| winc_lsp::code_action_kind_within(k, "source.fixAll"));
+                let edit = eligible.then_some(action.edit).flatten();
+                self.apply_lsp_fix_edit(at, &key, encoding, &sent, edit);
             }
             (_, Err(RequestError::Closed)) if save => {
                 self.format.running[at].lsp = None;

@@ -326,7 +326,7 @@ impl CodeAction {
             && self
                 .kind
                 .as_deref()
-                .is_none_or(|k| code_action_kind_within(k, "source.fixAll"))
+                .is_some_and(|k| code_action_kind_within(k, "source.fixAll"))
             && (self.edit.is_some() || (can_resolve && self.needs_resolve()))
     }
 }
@@ -513,8 +513,8 @@ pub(super) fn command(value: Value<'_>) -> Option<ServerCommand> {
 /// 解码包含修改的操作或独立命令。
 pub(crate) fn code_action(value: Value<'_>) -> Option<CodeAction> {
     let edit = match value.field("edit") {
-        Some(edit) => Some(workspace_edit(edit)?),
-        None => None,
+        Some(edit) if !edit.is_null() => Some(workspace_edit(edit)?),
+        _ => None,
     };
     let command = value.field("command").and_then(|v| {
         if v.0.starts_with('{') {

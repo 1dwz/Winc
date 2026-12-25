@@ -868,15 +868,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
     let inline = laid.blocks.iter().any(|entry| entry.block.preedit);
     let composing = composing.filter(|_| inline);
-    // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
-    // 滑动过程中随所在的块移动。
-    let live_point = live_caret.map(|source| {
+    // 光标的绘制位置：找不到时仅在空文档或光标位于第一块之前回退到内容左上角，
+    // 避免落在渲染态公式块等无文字块中时误把光标画到文首。滑动过程中随所在的块移动。
+    let live_point = live_caret.and_then(|source| {
         let in_preedit = composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-        let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
-            0.0,
-            pad,
-            (key.base * 0.85 * 1.4).round(),
-        ));
+        let (x, y, h) = in_preedit
+            .or_else(|| laid.caret_point(source))
+            .or_else(|| {
+                laid.ranges
+                    .first()
+                    .is_none_or(|r| source < r.start)
+                    .then_some((0.0, pad, (key.base * 0.85 * 1.4).round()))
+            })?;
         let block = laid
             .ranges
             .iter()
@@ -903,7 +906,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        (source, point, shape)
+        Some((source, point, shape))
     });
     md.layout = Some(laid);
     md.motion = motion;

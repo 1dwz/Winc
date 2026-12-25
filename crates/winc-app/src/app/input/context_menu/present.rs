@@ -549,15 +549,18 @@ impl App {
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
                     ]);
                 }
-                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关。
-                if in_repo {
+                // Git 模块开着、文件在仓库里：最后是所选代码的历史和「逐行追溯」开关；
+                // 单文件窗口中的本地仓库文件同样提供文件历史和所选代码历史。
+                let standalone_history =
+                    !in_repo && self.has_standalone_file_history(doc.path.as_deref());
+                if in_repo || standalone_history {
                     let history = Action::GitSelectionHistory;
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
                     ]);
-                    if merge_blame.is_none() {
+                    if in_repo && merge_blame.is_none() {
                         menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
                     }
                 }
@@ -861,6 +864,11 @@ impl App {
                     ]);
                     menu.extend(self.git_change_items(path));
                     menu.extend(ignore_menus(&self.ignore_kinds(path)));
+                } else if self.has_standalone_file_history(path) {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::FileHistory, true),
+                    ]);
                 }
                 menu
             }
