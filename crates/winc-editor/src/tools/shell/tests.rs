@@ -32,18 +32,13 @@ fn relative_path_directories_are_ignored() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// 随程序发布的清单 `$name` 中的服务器。
+/// 示例清单中的语言服务器。
 #[cfg(unix)]
-macro_rules! servers {
-    ($($name:literal),*) => {
-        winc_config::plugin::Servers::official(&[$(
-            winc_config::plugin::Plugin::parse(
-                include_str!(concat!("../../../../winc-app/plugins/", $name, "/plugin.json")),
-                "0.4.0",
-            )
-            .unwrap()
-        ),*])
-    };
+fn sample_servers() -> winc_config::plugin::Servers {
+    let text = include_str!("../../../../winc-config/testdata/tools.json");
+    winc_config::plugin::Servers::official(&[
+        winc_config::plugin::Plugin::parse(text, "0.4.0").unwrap()
+    ])
 }
 
 /// 验证语言服务器命令复用格式化工具的环境，且自定义命令优先。
@@ -59,7 +54,7 @@ fn lsp_commands_use_formatter_environment_and_override_arguments() {
         ("PATH".into(), std::env::join_paths([bin]).unwrap()),
         ("WINC_LSP_TEST".into(), "value".into()),
     ]);
-    let servers = servers!("python", "lua");
+    let servers = sample_servers();
     let command = shell.lsp_command(&servers, "python", &root, None).unwrap();
     assert_eq!(command.get_program(), preferred);
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["--stdio"]);
@@ -210,7 +205,7 @@ fn an_unavailable_rustup_component_can_be_installed_but_other_version_failures_c
     let analyzer = fake_tool(&bin, "rust-analyzer", "exit 1");
     let rustup = fake_tool(&bin, "rustup", "printf '%s\\n' rustc-example-target");
     let shell = Shell::with_vars(vec![("PATH".into(), bin.into_os_string())]);
-    let servers = servers!("rust");
+    let servers = sample_servers();
     let check = || shell.check_lsp(&servers, "rust", &root, Some("rust-analyzer"));
     let missing = check();
     assert_eq!(missing.program.unwrap(), analyzer);

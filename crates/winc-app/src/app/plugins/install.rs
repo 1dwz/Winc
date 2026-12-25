@@ -103,7 +103,7 @@ impl Drop for TempDirGuard {
 /// 已校验的安装来源和需要替换的版本。
 #[derive(Debug, Clone)]
 pub struct InstallPlugin {
-    source: PathBuf,
+    pub(super) source: PathBuf,
     /// 来源为压缩包时插件在包中的目录前缀（以 `/` 结尾，位于根目录时为空串）。
     archive: Option<String>,
     root: PathBuf,

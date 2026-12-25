@@ -17,7 +17,6 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
-use crate::app::debug::shipped_debuggers;
 use crate::icons::Direction;
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -1028,6 +1027,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         .unwrap_or_default()
         .to_owned();
     let latex_auto = app.latex_tool_label();
+    let debug_auto = match row.setting {
+        Setting::DebugAdapter(name) => app.debug_adapter_command(name).to_owned(),
+        _ => String::new(),
+    };
     let (configured, placeholder) = match row.setting {
         Setting::PluginValue(..) | Setting::GithubToken => (
             app.plugin_value_text(row.setting)
@@ -1070,10 +1073,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::DebugAdapter(name) => (
             app.config.debug_adapters.get(name).cloned(),
-            shipped_debuggers()
-                .find(|debugger| debugger.name == name)
-                .and_then(|debugger| debugger.commands.on(None).first())
-                .map_or("", String::as_str),
+            debug_auto.as_str(),
         ),
         Setting::TerminalStartFolder => (
             app.config.terminal_start_folder.clone(),

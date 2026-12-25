@@ -151,7 +151,7 @@ fn typescript_install_requires_a_project_runtime_and_only_installs_the_server() 
     fs::create_dir_all(&dir).unwrap();
     testing::write_script(&dir.join("npm"), "#!/bin/sh\nexit 0\n");
     let formatter = Formatter::with_vars(vec![("PATH".into(), dir.clone().into_os_string())]);
-    let manifest = include_str!("../../../../../winc-app/plugins/javascript/plugin.json");
+    let manifest = include_str!("../../../../../winc-config/testdata/tools.json");
     let servers =
         Servers::official(&[winc_config::plugin::Plugin::parse(manifest, "0.4.0").unwrap()]);
     let plan = || {

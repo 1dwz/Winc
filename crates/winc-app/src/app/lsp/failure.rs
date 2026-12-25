@@ -20,7 +20,9 @@ pub(super) fn detail(
     let mut message = match failure {
         Failure::Timeout => {
             let name = server_name(&key.program);
-            let args = catalog::named(servers, &name).find_map(|server| server.version.as_ref());
+            let args = servers
+                .named(&name)
+                .find_map(|server| server.version.as_ref());
             match args {
                 Some(args) => t!(
                     "lsp-timeout-command",

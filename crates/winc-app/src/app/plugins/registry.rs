@@ -302,9 +302,6 @@ impl Index {
             (&entry.status, &entry.revoked)
         } else if let Some((status, revoked)) = self.withdrawn.get(id) {
             (status, revoked)
-        } else if super::official::is_official(id) {
-            // 随程序发布的插件不依赖列表是否已收录。
-            return RegistryStatus::Active;
         } else {
             return RegistryStatus::Unlisted;
         };

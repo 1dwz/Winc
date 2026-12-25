@@ -146,7 +146,6 @@ impl App {
                     .and_then(|root| shell.lsp_environment_program(&known, language, root))
             })
             .flatten();
-            let mut missing_partner = None;
             let mut servers: Vec<Found> = (commands.into_iter())
                 .map(|entry| {
                     let command = entry.map(|e| e.line.as_str());
@@ -209,10 +208,6 @@ impl App {
                         .configured(&settings, project_options.as_ref());
                         let preset = companion::preset(&known, language, command, &key.program);
                         paired = preset.is_some_and(|server| server.companion.is_some());
-                        if let Some(server) = preset {
-                            missing_partner = missing_partner
-                                .or_else(|| companion::missing_partner(&known, server, &key.root));
-                        }
                         Ok(match preset {
                             Some(server) => companion::with_companion(&shell, &known, server, key),
                             None => key,
@@ -274,7 +269,6 @@ impl App {
                 servers,
                 missing,
                 selection_warning,
-                missing_partner,
             }
         };
         if let Some(proxy) = self.link.proxy.clone() {
@@ -325,9 +319,6 @@ impl App {
         let fell_back = self.lsp.fell_back.remove(&id);
         if !self.current_lsp_probe(&probe) {
             return;
-        }
-        if let Some(language) = probe.missing_partner {
-            self.need_official_language(language);
         }
         let epoch = probe.epoch;
         let (start, missing) = (probe.start, probe.missing.clone());

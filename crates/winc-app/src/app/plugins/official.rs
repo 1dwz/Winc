@@ -1,12 +1,12 @@
-//! 随程序发布的官方语言插件：用到某种语言的语言服务器或调试适配器时，自动把该语言的插件装进插件
-//! 目录，之后与其他插件一样更新和移除。没有开启的官方插件只提供语言服务器和调试适配器，插件
-//! 模块关闭时也是如此。
+//! 官方语言插件：用到某种语言的语言服务器或调试适配器时，自动从市场安装该语言的插件，之后与
+//! 其他插件一样更新和移除。没有开启的官方插件只提供语言服务器和调试适配器，插件模块关闭时也是
+//! 如此。
 
 use std::cell::RefCell;
-use std::sync::LazyLock;
+use std::time::SystemTime;
 
 use super::*;
-use winc_config::{PluginSource, RegistrySource, RegistryStatus};
+use winc_config::PluginSource;
 
 /// 官方插件所服务的模块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,145 +15,133 @@ pub(in crate::app) enum ToolModule {
     Debug,
 }
 
-/// 随程序发布的一个插件。
-struct Official {
-    id: &'static str,
-    /// 打开这些语言的文件时需要本插件的语言服务器。
-    languages: &'static [&'static str],
-    /// 使用这些类型的调试配置时需要本插件的调试适配器。
-    debuggers: &'static [&'static str],
-    /// 插件在官方仓库中的目录。
-    path: &'static str,
-    /// 相对于插件目录的路径与内容，第一项为清单。
-    files: &'static [(&'static str, &'static str)],
+/// 官方插件提供的一种调试适配器。
+#[derive(Debug, Clone, Copy)]
+pub(in crate::app) struct OfficialDebugger {
+    /// 适配器的类型。
+    pub(in crate::app) name: &'static str,
+    /// 适用的语言。
+    pub(in crate::app) languages: &'static [&'static str],
+    /// 是否调试编译好的程序，不能直接调试源文件。
+    pub(in crate::app) native: bool,
 }
 
-macro_rules! official {
-    ($name:literal, $languages:expr, $debuggers:expr, [$($file:literal),*]) => {
-        Official {
-            id: concat!("winc.", $name),
-            languages: &$languages,
-            debuggers: &$debuggers,
-            path: concat!("plugins/", $name),
-            files: &[
-                official!(@file $name, "plugin.json"),
-                official!(@file $name, "LICENSE"),
-                official!(@file $name, "locales/en-US.json"),
-                official!(@file $name, "locales/zh-CN.json"),
-                $(official!(@file $name, $file)),*
-            ],
-        }
-    };
-    (@file $name:literal, $file:literal) => {
-        (
-            $file,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/plugins/",
-                $name,
-                "/",
-                $file
-            )),
-        )
-    };
+/// 市场中的一个官方语言插件。
+struct Official {
+    id: &'static str,
+    /// 提供语言服务器的语言。
+    languages: &'static [&'static str],
+    debugger: Option<OfficialDebugger>,
+}
+
+const fn debugger(
+    name: &'static str,
+    languages: &'static [&'static str],
+    native: bool,
+) -> Option<OfficialDebugger> {
+    Some(OfficialDebugger {
+        name,
+        languages,
+        native,
+    })
+}
+
+const fn official(
+    id: &'static str,
+    languages: &'static [&'static str],
+    debugger: Option<OfficialDebugger>,
+) -> Official {
+    Official {
+        id,
+        languages,
+        debugger,
+    }
 }
 
 /// 设置页按此顺序列出各插件的语言和调试适配器。
-const OFFICIAL: [Official; 9] = [
-    official!(
-        "python",
-        ["python"],
-        ["python"],
-        [
-            "icons/environment.svg",
-            "icons/test-file.svg",
-            "snippets/python.json"
-        ]
+const OFFICIAL: [Official; 8] = [
+    official(
+        "winc.python",
+        &["python"],
+        debugger("python", &["python"], false),
     ),
-    official!("go", ["go"], ["go"], ["icons/lint.svg", "snippets/go.json"]),
-    official!(
-        "javascript",
-        ["javascript", "typescript", "tsx", "vue"],
-        ["node"],
-        [
-            "icons/lint.svg",
-            "icons/node.svg",
-            "icons/test-file.svg",
-            "snippets/common.json",
-            "snippets/javascript.json",
-            "snippets/react.json",
-            "snippets/typescript.json"
-        ]
+    official("winc.go", &["go"], debugger("go", &["go"], false)),
+    official(
+        "winc.javascript",
+        &["javascript", "typescript", "tsx", "vue"],
+        debugger("node", &["javascript", "typescript"], false),
     ),
-    official!(
-        "c-cpp",
-        ["c", "cpp"],
-        ["lldb"],
-        ["snippets/c.json", "snippets/cpp.json"]
+    official(
+        "winc.c-cpp",
+        &["c", "cpp"],
+        debugger("lldb", &["c", "cpp"], true),
     ),
-    official!(
-        "rust",
-        ["rust"],
-        ["lldb"],
-        [
-            "icons/lint.svg",
-            "icons/test-file.svg",
-            "snippets/rust.json"
-        ]
-    ),
-    official!("lua", ["lua"], [], ["icons/build.svg"]),
-    official!("latex", ["latex"], [], ["icons/build.svg"]),
-    official!("vue", ["vue"], [], []),
-    official!("qml", ["qml"], [], []),
+    official("winc.rust", &["rust"], debugger("lldb", &["rust"], true)),
+    official("winc.lua", &["lua"], None),
+    official("winc.latex", &["latex"], None),
+    official("winc.qml", &["qml"], None),
 ];
 
 /// 官方仓库的地址与所有者、仓库的数字标识。
 const REPOSITORY: &str = "https://github.com/DEEIX-AI/winc-plugins";
 const IDENTITY: (u64, u64) = (282_221_413, 1_486_748_215);
 
-/// 随程序发布的清单要求的 Winc 版本，发布前的程序版本号可能较低。
+/// 官方插件的清单要求的 Winc 版本，支持它们的程序的版本号可能较低。
 pub(super) const WINC: &str = "0.4.0";
 
-/// 随程序发布的版本没有对应的提交，以全零的提交号记录，市场中的更高版本仍可更新。
-const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+/// 安装失败后再次用到时，至少相隔多久才重试。
+const RETRY: Duration = Duration::from_secs(60);
+
+impl Official {
+    /// 清单 `plugin` 是否提供本插件应有的全部语言服务器和调试适配器。
+    fn served_by(&self, plugin: &Plugin) -> bool {
+        let mut servers = plugin.language_servers.iter();
+        let debugger = |wanted: OfficialDebugger| {
+            (plugin.debuggers.iter())
+                .filter_map(|tool| tool.debugger.as_ref())
+                .any(|debugger| debugger.name == wanted.name)
+        };
+        (self.languages.iter())
+            .all(|language| servers.clone().any(|tool| tool.language == *language))
+            && servers.all(|tool| tool.server.is_some())
+            && self.debugger.is_none_or(debugger)
+    }
+
+    /// 本插件的调试适配器是否适用于语言 `language`。
+    fn debugs(&self, language: &str) -> bool {
+        (self.debugger).is_some_and(|debugger| debugger.languages.contains(&language))
+    }
+}
+
+/// 返回官方插件的各种调试适配器，同类型的在不同插件中各有一项。
+pub(in crate::app) fn official_debuggers() -> impl Iterator<Item = OfficialDebugger> {
+    OFFICIAL.iter().filter_map(|official| official.debugger)
+}
+
+/// 返回官方插件的调试适配器的类型，不重复。
+pub(crate) fn official_debugger_types() -> Vec<&'static str> {
+    let mut names: Vec<_> = official_debuggers().map(|debugger| debugger.name).collect();
+    names.dedup();
+    names
+}
+
+/// 返回官方插件中调试编译好的程序的适配器的类型，没有时为空。
+pub(crate) fn native_debugger() -> &'static str {
+    (official_debuggers().find(|debugger| debugger.native)).map_or("", |debugger| debugger.name)
+}
+
+/// 官方插件是否提供语言 `language` 的语言服务器，不论是否已安装。
+pub(in crate::app) fn has_official_server(language: &str) -> bool {
+    (OFFICIAL.iter()).any(|official| official.languages.contains(&language))
+}
 
 fn by_id(id: &str) -> Option<&'static Official> {
     OFFICIAL.iter().find(|official| official.id == id)
 }
 
-/// 返回随程序发布的各插件的清单，首次使用时解析，其中的文案未翻译。
-pub(in crate::app) fn shipped() -> &'static [Plugin] {
-    static SHIPPED: LazyLock<Vec<Plugin>> = LazyLock::new(|| {
-        (OFFICIAL.iter())
-            .filter_map(|official| Plugin::parse(official.files[0].1, WINC).ok())
-            .collect()
-    });
-    &SHIPPED
-}
-
-/// 插件 `plugin` 是否为不高于随程序发布的版本的官方插件，本程序总是支持这些版本。
-pub(super) fn supports(plugin: &Plugin) -> bool {
-    shipped().iter().any(|own| {
-        own.id == plugin.id && winc_config::compare_versions(&plugin.version, &own.version).is_le()
-    })
-}
-
-/// 标识 `id` 是否为随程序发布的官方插件。
+/// 标识 `id` 是否为官方语言插件。
 pub(super) fn is_official(id: &str) -> bool {
     by_id(id).is_some()
-}
-
-/// 返回官方插件在官方仓库中的来源。
-fn source(official: &Official) -> PluginSource {
-    PluginSource {
-        url: REPOSITORY.to_owned(),
-        commit: NO_COMMIT.to_owned(),
-        path: Some(official.path.to_owned()),
-        registry: Some(Box::new(RegistrySource {
-            identity: Some(IDENTITY),
-            status: RegistryStatus::Active,
-        })),
-    }
 }
 
 /// 状态为 `status` 的插件 `installed` 是否只提供语言服务器和调试适配器。
@@ -176,24 +164,14 @@ pub(super) fn tools_only(
 pub(super) fn provides(installed: &InstalledPlugin, state: &State) -> bool {
     !installed.development
         && (installed.manifest.as_ref()).is_ok_and(|plugin| {
-            by_id(&plugin.id).is_some_and(|official| {
-                installed.shipped
-                    || (state.plugin_source(official.id))
-                        .is_some_and(|from| is_ours(from, official))
-            })
+            is_official(&plugin.id) && state.plugin_source(&plugin.id).is_some_and(is_ours)
         })
 }
 
-/// 来源 `from` 是否为官方仓库。
-fn is_ours(from: &PluginSource, official: &Official) -> bool {
-    from.same_repository(REPOSITORY) || from.same_origin(&source(official))
-}
-
-/// 插件目录 `folder` 中标识为 `id` 的插件，清单是否与随程序发布的相同。
-pub(super) fn is_shipped(folder: &Path, id: &str) -> bool {
-    by_id(id).is_some_and(|official| {
-        manifest_text(&folder.join("plugin.json")).is_ok_and(|text| text == official.files[0].1)
-    })
+/// 来源 `from` 是否为官方仓库，包括改名之后。
+fn is_ours(from: &PluginSource) -> bool {
+    let identity = from.registry.as_ref().and_then(|record| record.identity);
+    from.same_repository(REPOSITORY) || identity == Some(IDENTITY)
 }
 
 /// 读取插件目录的范围。
@@ -224,23 +202,34 @@ impl CatalogScope {
 /// 官方插件的安装进度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Progress {
-    /// 正在后台检查和写入。
+    /// 正在后台检查、下载和写入。
     Installing,
     /// 已写入，等待读取序号不小于此值的插件清单。
     Written(u64),
-    /// 已装好、不需要安装或安装失败。
+    /// 已装好或不需要安装。
     Settled,
+    /// 在此时刻安装失败。
+    Failed(Instant),
 }
 
 /// 本次运行中需要过的官方插件，各窗口共用。
 #[derive(Debug, Default)]
 pub(crate) struct OfficialInstalls(RefCell<BTreeMap<&'static str, Progress>>);
 
+/// 后台安装一个官方插件的结果，已装好或不需要安装时为 `None`。
+pub(crate) type OfficialOutcome = Result<Option<Box<PluginOperation>>, String>;
+
 impl OfficialInstalls {
-    /// 记录插件 `id` 的后台安装已结束，`written` 为包含它的插件清单的读取序号。
-    pub(crate) fn finish(&self, id: &'static str, written: Option<u64>) {
-        let progress = written.map_or(Progress::Settled, Progress::Written);
+    /// 记录插件 `id` 已写入，`seq` 为包含它的插件清单的读取序号，没有写入时为 `None`。
+    pub(crate) fn finish(&self, id: &'static str, seq: Option<u64>) {
+        let progress = seq.map_or(Progress::Settled, Progress::Written);
         self.0.borrow_mut().insert(id, progress);
+    }
+
+    /// 记录插件 `id` 安装失败。
+    pub(crate) fn fail(&self, id: &'static str) {
+        let failed = Progress::Failed(Instant::now());
+        self.0.borrow_mut().insert(id, failed);
     }
 
     /// 序号为 `seq` 的插件清单已读出。
@@ -254,59 +243,127 @@ impl OfficialInstalls {
 
     /// 清除已结束的记录，再次需要时重新检查。
     fn forget_settled(&self) {
-        self.0
-            .borrow_mut()
-            .retain(|_, progress| *progress != Progress::Settled);
+        self.0.borrow_mut().retain(|_, progress| progress.pending());
     }
 
     fn pending(&self, id: &str) -> bool {
-        (self.0.borrow().get(id)).is_some_and(|progress| *progress != Progress::Settled)
+        (self.0.borrow().get(id)).is_some_and(|progress| progress.pending())
     }
 
-    /// 登记插件 `id` 开始安装，本次运行已登记过时返回 `false`。
-    fn begin(&self, id: &'static str) -> bool {
+    /// 登记插件 `id` 开始安装，返回失败时是否提示用户。本次运行已登记过时返回 `None`，但失败后
+    /// 用户主动要求（`asked`）或已过 [`RETRY`] 时重试，自动重试的失败不再提示。
+    fn begin(&self, id: &'static str, asked: bool) -> Option<bool> {
         let mut installs = self.0.borrow_mut();
-        let new = !installs.contains_key(id);
-        installs.entry(id).or_insert(Progress::Installing);
-        new
+        let notify = match installs.get(id) {
+            None => true,
+            Some(Progress::Failed(at)) if asked || at.elapsed() >= RETRY => asked,
+            Some(_) => return None,
+        };
+        installs.insert(id, Progress::Installing);
+        Some(notify)
     }
 }
 
-/// 在插件目录 `root` 中装好插件 `official`，返回是否写入。
-///
-/// 没有安装时，`missing` 允许才写入。已安装的版本较旧时，`replace` 允许才换成随程序发布的版本。
-fn install_shipped(
-    root: &Path,
-    official: &Official,
+impl Progress {
+    fn pending(self) -> bool {
+        matches!(self, Self::Installing | Self::Written(_))
+    }
+}
+
+/// 一个要检查的官方插件。
+struct Wanted {
+    official: &'static Official,
+    /// 没有安装时是否安装。
     missing: bool,
+    /// 已安装的版本是否可以替换。
     replace: bool,
-) -> Result<bool, String> {
-    let shipped = Plugin::parse(official.files[0].1, WINC)?;
-    let current = match read_manifest(&root.join(official.id)) {
-        Ok(plugin) if plugin.id == official.id => Some(Some(plugin.version)),
-        _ => install::installed(root, official.id)?.map(|(_, version)| version),
-    };
-    let write = match current {
-        None => missing,
-        Some(version) => {
-            replace
-                && version.is_none_or(|version| {
-                    winc_config::compare_versions(&version, &shipped.version).is_lt()
-                })
+    /// 失败时是否提示用户。
+    notify: bool,
+}
+
+impl Wanted {
+    /// 返回是否需要安装插件目录 `root` 中没有或缺少工具的插件，值为已安装的版本。
+    fn check(&self, root: &Path) -> Result<Option<Option<String>>, String> {
+        let current = match read_manifest(&root.join(self.official.id)) {
+            Ok(plugin) if plugin.id == self.official.id => Some(plugin),
+            _ => match install::installed(root, self.official.id)? {
+                Some((folder, _)) => Some(read_manifest(&folder)?),
+                None => None,
+            },
+        };
+        Ok(match current {
+            None => self.missing.then_some(None),
+            Some(plugin) if self.official.served_by(&plugin) => None,
+            Some(plugin) => self.replace.then_some(Some(plugin.version)),
+        })
+    }
+}
+
+/// 从市场下载并安装各官方插件，已安装时（版本在第二项中）只安装更高的版本，逐个以 `done` 报告
+/// 结果。
+fn install_from_market(
+    root: &Path,
+    wanted: Vec<(&'static Official, Option<String>)>,
+    done: impl Fn(&'static str, Result<PluginOperation, String>),
+) {
+    if wanted.is_empty() {
+        return;
+    }
+    let index = match registry::fetch() {
+        Ok(index) => index,
+        Err(error) => {
+            for (official, _) in wanted {
+                done(official.id, Err(error.message()));
+            }
+            return;
         }
     };
-    if !write {
-        return Ok(false);
+    let mut found = Vec::new();
+    for (official, version) in wanted {
+        let newer = |entry: &&registry::Entry| {
+            version.as_ref().is_none_or(|version| {
+                winc_config::compare_versions(&entry.version, version).is_gt()
+            })
+        };
+        match index.entry(official.id).filter(newer) {
+            Some(entry) => found.push((official, entry)),
+            None => done(
+                official.id,
+                Err(t!("official-plugin-no-version").to_owned()),
+            ),
+        }
     }
-    let temp = install::create_temp_dir(root)?;
-    let source = temp.path().join(official.id);
-    for (name, text) in official.files {
-        let path = source.join(name);
-        (path.parent().map_or(Ok(()), fs::create_dir_all))
-            .and_then(|()| fs::write(&path, text.as_bytes()))
-            .map_err(install::path_problem(&path))?;
+    // 各插件都在官方仓库中，同一提交只下载一次。
+    found.sort_by_key(|(_, entry)| &entry.commit);
+    for group in found.chunk_by(|a, b| a.1.commit == b.1.commit) {
+        let archive = registry::download(group[0].1);
+        for (official, entry) in group {
+            let bytes = archive.as_ref().map_err(Clone::clone);
+            done(
+                official.id,
+                bytes.and_then(|bytes| install_entry(root, official, entry, bytes)),
+            );
+        }
     }
-    install::install(install::prepare_folder(source, root)?).map(|_| true)
+}
+
+/// 安装归档 `bytes` 中的插件 `entry`。
+///
+/// # Errors
+///
+/// 归档与市场索引不符、插件不支持当前的 Winc 或缺少应有的工具，或无法写入时返回说明。
+fn install_entry(
+    root: &Path,
+    official: &Official,
+    entry: &registry::Entry,
+    bytes: &[u8],
+) -> Result<PluginOperation, String> {
+    let prepared = registry::prepare(entry, root, bytes, &Cancel::default())?;
+    let plugin = read_manifest(&prepared.source)?;
+    if !plugin.compatible || !official.served_by(&plugin) {
+        return Err(t!("official-plugin-no-version").to_owned());
+    }
+    install::install(prepared)
 }
 
 impl PluginCatalog {
@@ -356,29 +413,71 @@ impl App {
         })
     }
 
-    /// 需要语言 `language` 的语言服务器：后台装好提供它的官方插件，已装好时不做任何事。
+    /// 用到语言 `language`：为已开启的语言服务器和调试模块在后台装好它的官方插件，已装好时不做
+    /// 任何事。
     pub(in crate::app) fn need_official_language(&self, language: &str) {
-        if self.lsp_enabled() {
-            self.need_official(|official| official.languages.contains(&language));
+        let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
+        self.need_official(false, |official| {
+            lsp && official.languages.contains(&language) || debug && official.debugs(language)
+        });
+    }
+
+    /// 当前文档改变或开启了模块：装好当前文档的语言的官方插件，见
+    /// [`App::need_official_language`]。
+    pub(in crate::app) fn need_official_active(&self) {
+        if let Some(doc) = self.editor.active() {
+            self.need_official_language(doc.highlighter.language().id);
         }
     }
 
-    /// 需要类型为 `kind` 的调试适配器：后台装好提供它的官方插件，已装好时不做任何事。
+    /// 设置中指定了类型为 `kind` 的调试适配器的程序：后台装好提供它的官方插件。
     pub(in crate::app) fn need_official_debugger(&self, kind: &str) {
         if self.debug_enabled() {
-            self.need_official(|official| official.debuggers.contains(&kind));
+            self.need_official(true, |official| {
+                official
+                    .debugger
+                    .is_some_and(|debugger| debugger.name == kind)
+            });
         }
+    }
+
+    /// 用户要使用符合 `serves` 而尚未安装的调试适配器：后台安装官方插件，返回是否要等待。`waited`
+    /// 表示已经等过，这时不再重试。
+    pub(in crate::app) fn await_official_debugger(
+        &mut self,
+        serves: impl Fn(OfficialDebugger) -> bool,
+        waited: bool,
+    ) -> bool {
+        let serves = |official: &Official| official.debugger.is_some_and(&serves);
+        if !waited {
+            self.need_official(true, serves);
+        }
+        let pending = self.official_pending(serves);
+        if pending && !waited {
+            self.notify(
+                NoticeKind::Info,
+                t!("official-plugin-installing").to_owned(),
+            );
+        }
+        pending
+    }
+
+    /// 返回适用于语言 `language` 的官方适配器的类型，提供它的插件被用户移除时 `removed` 为真。
+    pub(in crate::app) fn official_debugger_for(
+        &self,
+        language: &str,
+        removed: bool,
+    ) -> Option<&'static str> {
+        let mut found = (OFFICIAL.iter()).filter(|official| {
+            official.debugs(language) && self.official_removed(official.id) == removed
+        });
+        Some(found.next()?.debugger?.name)
     }
 
     /// 提供语言 `language` 的语言服务器的官方插件是否仍在安装或读取。
     pub(in crate::app) fn official_pending_language(&self, language: &str) -> bool {
         self.lsp_enabled()
             && self.official_pending(|official| official.languages.contains(&language))
-    }
-
-    /// 提供类型为 `kind` 的调试适配器的官方插件是否仍在安装或读取。
-    pub(in crate::app) fn official_pending_debugger(&self, kind: &str) -> bool {
-        self.debug_enabled() && self.official_pending(|official| official.debuggers.contains(&kind))
     }
 
     /// 用户是否移除了官方插件 `id`。移除后只在重新开启模块或添加语言时再安装。
@@ -400,53 +499,141 @@ impl App {
             .any(|official| reading || self.link.shared.official.pending(official.id))
     }
 
-    /// 后台检查并安装符合 `serves` 的官方插件。没有事件循环（测试中）时不安装。
-    fn need_official(&self, serves: impl Fn(&Official) -> bool) {
+    /// 后台检查并安装符合 `serves` 的官方插件，`asked` 表示由用户的操作直接引起。没有事件循环
+    /// （测试中）时不安装。
+    fn need_official(&self, asked: bool, serves: impl Fn(&Official) -> bool) {
         let (Some(proxy), Some(root)) = (&self.link.proxy, winc_config::plugins_dir()) else {
             return;
         };
-        for official in OFFICIAL.iter().filter(|official| serves(official)) {
-            if !self.link.shared.official.begin(official.id) {
-                continue;
-            }
-            // 用户移除的插件记为关闭，不再自动安装。
-            let missing = self.config.plugins_active.get(official.id) != Some(&false);
-            let replace =
-                (self.state.plugin_source(official.id)).is_some_and(|from| is_ours(from, official));
-            let (proxy, root) = (proxy.clone(), root.clone());
-            winc_editor::background::spawn_blocking(move || {
-                let result = install_shipped(&root, official, missing, replace);
-                let written = result.unwrap_or_else(|problem| {
-                    eprintln!("winc: {problem}");
-                    false
-                });
-                let _ = proxy.send_event(UserEvent::OfficialPlugin(official.id, written));
-            });
+        let wanted: Vec<_> = (OFFICIAL.iter())
+            .filter(|official| serves(official))
+            .filter_map(|official| {
+                Some(Wanted {
+                    notify: self.link.shared.official.begin(official.id, asked)?,
+                    // 用户移除的插件记为关闭，不再自动安装。
+                    missing: self.config.plugins_active.get(official.id) != Some(&false),
+                    replace: self.state.plugin_source(official.id).is_some_and(is_ours),
+                    official,
+                })
+            })
+            .collect();
+        if wanted.is_empty() {
+            return;
         }
+        let proxy = proxy.clone();
+        winc_editor::background::spawn_blocking(move || {
+            let send = |id, outcome: OfficialOutcome| {
+                let notify = (wanted.iter()).any(|one| one.official.id == id && one.notify);
+                let _ = proxy.send_event(UserEvent::OfficialPlugin(id, outcome, notify));
+            };
+            let mut install = Vec::new();
+            for one in &wanted {
+                match one.check(&root) {
+                    Ok(Some(version)) => install.push((one.official, version)),
+                    Ok(None) => send(one.official.id, Ok(None)),
+                    Err(problem) => send(one.official.id, Err(problem)),
+                }
+            }
+            install_from_market(&root, install, |id, result| {
+                send(id, result.map(|done| Some(Box::new(done))));
+            });
+        });
+    }
+
+    /// 插件模块关闭时没有更新提示，每天从市场更新一次正在使用的官方插件。
+    pub(super) fn update_official_plugins(&mut self) {
+        let now = updates::epoch_seconds(SystemTime::now());
+        if self.plugins_enabled()
+            || self.config.plugins_check_updates == Some(false)
+            || !updates::check_due(
+                self.state.plugin_updates_checked(),
+                now,
+                updates::CHECK_INTERVAL,
+            )
+        {
+            return;
+        }
+        let (Some(proxy), Some(root)) = (self.link.proxy.clone(), winc_config::plugins_dir())
+        else {
+            return;
+        };
+        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
+        let installed: Vec<_> = (catalog.into_iter())
+            .flat_map(|catalog| &catalog.plugins)
+            .filter(|plugin| provides(plugin, &self.state))
+            .filter_map(|plugin| {
+                let plugin = plugin.manifest.as_ref().ok()?;
+                Some((by_id(&plugin.id)?, Some(plugin.version.clone())))
+            })
+            .collect();
+        if installed.is_empty() {
+            return;
+        }
+        self.update_state(move |state| {
+            state.claim_plugin_update_check(now, 0);
+        });
+        winc_editor::background::spawn_blocking(move || {
+            install_from_market(&root, installed, |id, result| {
+                if let Ok(done) = result {
+                    let outcome = Ok(Some(Box::new(done)));
+                    let _ = proxy.send_event(UserEvent::OfficialPlugin(id, outcome, false));
+                }
+            });
+        });
+    }
+
+    /// 记下自动安装的官方插件 `installed` 的来源，并批准它声明的权限。
+    ///
+    /// 没有开启的官方插件只提供语言服务器和调试适配器，开启对应模块即已同意使用。
+    pub(crate) fn official_plugin_installed(&mut self, installed: PluginOperation) {
+        let PluginOperation::Installed {
+            id,
+            version,
+            permissions,
+            source: Some(source),
+            ..
+        } = installed
+        else {
+            return;
+        };
+        self.forget_plugin_update(&id);
+        self.update_state(move |state| {
+            state.approve_plugin(&id, &version, &permissions);
+            state.record_plugin_source(&id, source);
+        });
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+    }
+
+    /// 说明官方插件 `id` 没有装好的原因。
+    pub(crate) fn official_plugin_failed(&mut self, id: &str, reason: &str) {
+        let message = t!("official-plugin-failed", name = id, reason = reason);
+        self.notify(NoticeKind::Error, message);
     }
 
     /// 装好设置中写明了语言服务器命令的语言和指定了程序的调试适配器的官方插件。
     pub(super) fn need_configured_plugins(&self) {
-        let hosts = self
-            .config
-            .remote_hosts
-            .values()
-            .map(|host| &host.lsp_commands);
-        for commands in std::iter::once(&self.config.lsp_commands).chain(hosts) {
-            for (language, _) in commands.iter().filter(|(_, list)| !list.is_empty()) {
-                self.need_official_language(language);
-            }
-        }
-        for kind in self.config.debug_adapters.keys() {
-            self.need_official_debugger(kind);
-        }
+        let config = &self.config;
+        let hosts = config.remote_hosts.values().map(|host| &host.lsp_commands);
+        let commands: Vec<_> = std::iter::once(&config.lsp_commands).chain(hosts).collect();
+        let configured = |language: &&str| {
+            (commands.iter()).any(|map| map.get(*language).is_some_and(|list| !list.is_empty()))
+        };
+        let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
+        self.need_official(false, |official| {
+            lsp && official.languages.iter().any(configured)
+                || debug
+                    && (official.debugger)
+                        .is_some_and(|debugger| config.debug_adapters.contains_key(debugger.name))
+        });
     }
 
     /// 用户开启模块 `module` 时，允许重新安装之前移除的官方插件。
     pub(in crate::app) fn enable_official_plugins(&mut self, module: ToolModule) {
         self.allow_official(|official| match module {
             ToolModule::Lsp => !official.languages.is_empty(),
-            ToolModule::Debug => !official.debuggers.is_empty(),
+            ToolModule::Debug => official.debugger.is_some(),
         });
     }
 
@@ -484,32 +671,6 @@ impl App {
         })
     }
 
-    /// 批准内容与随程序发布的相同的官方插件，并记下官方仓库为其来源。
-    ///
-    /// 没有开启的官方插件只提供语言服务器和调试适配器，开启对应模块即已同意使用。
-    pub(super) fn approve_official_plugins(&mut self) {
-        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
-        let fresh: Vec<_> = (catalog.into_iter())
-            .flat_map(|catalog| &catalog.plugins)
-            .filter(|plugin| plugin.shipped)
-            .filter_map(InstalledPlugin::approval)
-            .filter(|approval| {
-                (self.state)
-                    .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-                    .is_none()
-            })
-            .collect();
-        for approval in fresh {
-            let Some(official) = by_id(&approval.id) else {
-                continue;
-            };
-            self.update_state(move |state| {
-                state.approve_plugin(approval.key(), &approval.version, &approval.permissions);
-                state.record_plugin_source(official.id, source(official));
-            });
-        }
-    }
-
     /// 插件模块关闭而仍要使用官方插件时，停下其余插件的界面与进程，只保留官方插件。
     pub(super) fn keep_official_plugins(&mut self) {
         self.close_plugin_module();
@@ -542,37 +703,56 @@ impl App {
     }
 }
 
-/// 把全部官方插件装进插件目录 `root`，返回其中的插件清单。
-#[cfg(all(test, unix))]
-pub(in crate::app) fn shipped_catalog(root: &Path) -> Arc<PluginCatalog> {
-    for official in &OFFICIAL {
-        assert_eq!(install_shipped(root, official, true, false), Ok(true));
+/// 含各语言服务器和调试适配器声明的示例清单。
+#[cfg(test)]
+pub(in crate::app) const SAMPLE_TOOLS: &str =
+    include_str!("../../../../winc-config/testdata/tools.json");
+
+#[cfg(test)]
+impl App {
+    /// 把示例清单作为官方插件 `winc.python` 装进插件目录 `root`，返回它的目录。
+    pub(in crate::app) fn install_sample_tools(&mut self, root: &Path) -> PathBuf {
+        let folder = root.join("winc.python");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), SAMPLE_TOOLS.as_bytes()).unwrap();
+        let scope = self.catalog_scope().unwrap();
+        let catalog = PluginCatalog::load_scope(root.to_path_buf(), &scope, || true);
+        let plugin = catalog.plugins[0].manifest.clone().unwrap();
+        self.official_plugin_installed(PluginOperation::Installed {
+            folder: folder.clone(),
+            id: plugin.id,
+            version: plugin.version,
+            permissions: plugin.permissions,
+            source: Some(PluginSource {
+                url: REPOSITORY.to_owned(),
+                commit: "a".repeat(40),
+                path: Some("plugins/python".to_owned()),
+                registry: None,
+            }),
+            tree: None,
+            replaced_locally: false,
+        });
+        self.receive_plugins(Some(Arc::new(catalog)));
+        folder
     }
-    Arc::new(PluginCatalog::load(root.to_path_buf(), &[], || true))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 语言插件装好后只提供工具，不带来命令等其他内容，用户开启后才全部提供。移除后不再安装。
+    /// 自动装好的语言插件只提供工具，不带来命令等其他内容，用户开启后才全部提供。移除后不再安装。
     #[test]
     fn a_language_plugin_provides_only_its_tools_until_it_is_turned_on() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("plugins");
-        fs::create_dir_all(&root).unwrap();
         let config = Config {
             lsp_enabled: Some(true),
             plugins_enabled: Some(true),
             ..Config::default()
         };
         let mut app = App::for_test(winc_editor::Editor::default(), config);
-        let python = by_id("winc.python").unwrap();
-        assert_eq!(install_shipped(&root, python, true, false), Ok(true));
-        assert_eq!(install_shipped(&root, python, true, true), Ok(false));
-        let scope = app.catalog_scope().unwrap();
-        let catalog = PluginCatalog::load_scope(root.clone(), &scope, || true);
-        app.receive_plugins(Some(Arc::new(catalog)));
+        let folder = app.install_sample_tools(&root);
         assert_eq!(app.plugins.as_ref().unwrap().on, [PluginStatus::Off]);
         assert!(app.plugin_tools_only(0));
         assert!(app.contributions().unwrap().commands.is_empty());
@@ -581,7 +761,15 @@ mod tests {
         app.refresh_plugins();
         assert!(!app.contributions().unwrap().commands.is_empty());
 
-        fs::remove_all(root.join("winc.python")).unwrap();
-        assert_eq!(install_shipped(&root, python, false, true), Ok(false));
+        let wanted = |missing| Wanted {
+            official: by_id("winc.python").unwrap(),
+            missing,
+            replace: true,
+            notify: false,
+        };
+        assert_eq!(wanted(true).check(&root), Ok(None));
+        fs::remove_all(folder).unwrap();
+        assert_eq!(wanted(true).check(&root), Ok(Some(None)));
+        assert_eq!(wanted(false).check(&root), Ok(None));
     }
 }

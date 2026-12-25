@@ -376,7 +376,7 @@ impl App {
 /// Go 的清单中的 gopls。
 #[cfg(test)]
 fn gopls() -> Arc<Server> {
-    (super::catalog::shipped().named("gopls").next().cloned()).unwrap()
+    (super::catalog::sample().named("gopls").next().cloned()).unwrap()
 }
 
 #[cfg(test)]
@@ -480,7 +480,6 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
             fallback_root: false,
             missing: None,
             selection_warning: None,
-            missing_partner: None,
             servers: vec![Found {
                 server: Err("fixture".into()),
                 paired: false,
@@ -661,7 +660,7 @@ fn successful_install_retries_an_approved_server_that_failed_to_start() {
             trace.display()
         ),
     );
-    let server = (super::catalog::shipped()
+    let server = (super::catalog::sample()
         .named("rust-analyzer")
         .next()
         .cloned())

@@ -17,7 +17,7 @@ use winc_syntax::Language;
 
 use crate::app::Focus;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
-use crate::app::plugins::{Bins, matches_platform};
+use crate::app::plugins::{Bins, has_official_server, matches_platform};
 use crate::app::settings::FormatRow;
 use winc_layout::{Setting, SettingsPage};
 
@@ -134,7 +134,7 @@ impl App {
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let servers = self.lsp_servers();
         let open = |id: &str| {
-            catalog::shipped().for_language(id).next().is_some()
+            has_official_server(id)
                 && (self.editor.documents.iter()).any(|doc| doc.highlighter.language().id == id)
         };
         let old = std::mem::take(&mut self.settings.listed.lsp);
@@ -310,7 +310,7 @@ impl App {
         result
             .and_then(|r| r.check.server.clone())
             .or_else(|| Some(Arc::clone(&result?.install.as_ref()?.recipe.server)))
-            .or_else(|| self.lsp_servers_for(id).automatic(id).next().cloned())
+            .or_else(|| self.lsp_servers().automatic(id).next().cloned())
     }
 
     /// 返回 [`App::lsp_default_server`] 的命令。
@@ -344,7 +344,7 @@ impl App {
                     let check = self.lsp.checks.get(id, Some(command), Some(host))?;
                     check.server.clone()
                 });
-                found.or_else(|| self.lsp_servers_for(id).with_command(id, command).cloned())
+                found.or_else(|| self.lsp_servers().with_command(id, command).cloned())
             }
             None if slot == 0 && !self.lsp_off(id) => self.lsp_default_server(id),
             None => None,
@@ -462,7 +462,7 @@ impl App {
     pub(in crate::app) fn lsp_server_menu(&self, id: &'static str, slot: usize) -> Vec<MenuEntry> {
         let platform = crate::app::plugins::program_platform(self.plugin_folder());
         let choices = self.lsp_choices();
-        let known = self.lsp_servers_for(id);
+        let known = self.lsp_servers();
         // 其他插件中参与自动选择的服务器在没有配置时使用，不另外列出。
         let servers = (choices.iter().enumerate())
             .filter(|(_, server)| known.for_language(id).any(|own| own == *server))
@@ -503,8 +503,7 @@ impl App {
         let servers = self.lsp_servers();
         let listed: Vec<&'static str> = self.settings.listed.lsp.iter().map(|r| r.0).collect();
         add_language_menu(self.editor.languages(), &listed, |id| {
-            servers.for_language(id).next().is_some()
-                || catalog::shipped().for_language(id).next().is_some()
+            servers.for_language(id).next().is_some() || has_official_server(id)
         })
     }
 
@@ -625,7 +624,7 @@ impl App {
         };
         self.close_settings();
         let servers = self.lsp_servers();
-        let section = catalog::named(&servers, &name).find_map(|s| s.section.as_deref());
+        let section = servers.named(&name).find_map(|s| s.section.as_deref());
         let section = section.map(str::to_owned);
         let created = !self.store.saved_config.lsp_servers.contains_key(&name);
         if created {
@@ -759,7 +758,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理「添加语言…」菜单中选中的 `language`：加一行，并弹出这一行的服务器菜单；没有
+    /// 处理「添加语言…」菜单中选中的 `language`：加一行，并弹出这一行的服务器菜单。没有
     /// 服务器的语言只能填写命令，直接进入输入框。官方插件支持的语言同时安装它的插件。
     pub(in crate::app) fn settings_add_lsp_language(&mut self, language: &'static Language) {
         self.lsp.checks.removed.remove(language.id);
@@ -781,10 +780,10 @@ impl App {
         let setting = Setting::LspCommand(language.id, 0);
         self.settings.selected = setting;
         self.settings_scroll_into_view();
-        let servers = self.lsp_servers_for(language.id);
+        let servers = self.lsp_servers();
         if servers.for_language(language.id).next().is_some() {
             self.settings_open_menu(setting);
-        } else {
+        } else if !self.official_pending_language(language.id) {
             self.settings_start_editing(setting);
         }
         self.request_redraw();

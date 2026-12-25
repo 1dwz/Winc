@@ -1434,7 +1434,9 @@ impl ApplicationHandler<Envelope> for Winc {
                 self.apply_plugins(started, seq, catalog)
             }
             UserEvent::RefreshPlugins => drop(self.refresh_plugin_watch()),
-            UserEvent::OfficialPlugin(id, written) => self.official_plugin_checked(id, written),
+            UserEvent::OfficialPlugin(id, outcome, notify) => {
+                self.official_plugin_checked(envelope.to, id, outcome, notify);
+            }
             UserEvent::PluginOperation(result) => {
                 self.deliver_plugin_operation(envelope.to, None, *result);
             }

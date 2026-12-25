@@ -719,7 +719,6 @@ mod tests {
             navigated: false,
             fallback_root: true,
             selection_warning: None,
-            missing_partner: None,
             servers: vec![Found {
                 server: Ok(server(root)),
                 project: false,

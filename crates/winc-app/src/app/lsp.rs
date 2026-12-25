@@ -147,8 +147,6 @@ pub struct Probe {
     missing: Option<Need>,
     /// 项目的 `lsp.select` 值无法匹配任何命令或服务器时的警告文本，查找已降级到默认链。
     selection_warning: Option<String>,
-    /// 与找到的服务器配合、项目需要而插件尚未安装的服务器的语言。
-    missing_partner: Option<&'static str>,
 }
 
 /// 一条服务器命令的查找结果。
@@ -670,6 +668,9 @@ impl App {
         let active = self.editor.active().map(|doc| doc.id);
         let changed = std::mem::replace(&mut self.lsp.active, active) != active;
         let Some(id) = active else { return };
+        if changed {
+            self.need_official_active();
+        }
         let hub = self.lsp_hub();
         let running = hub.borrow().running();
         if changed || running {

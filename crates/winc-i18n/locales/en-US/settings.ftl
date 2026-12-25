@@ -1401,3 +1401,6 @@ settings-plugin-code-program-missing = { $program } wasn’t found
 settings-plugin-code-exited = { $name } stopped unexpectedly (exit code { $code }).
 settings-plugin-code-killed = { $name } stopped unexpectedly.
 settings-plugin-code-flood = { $name } sent too many invalid messages and was stopped.
+official-plugin-installing = Installing the official plugin for this language…
+official-plugin-failed = Couldn’t install the official plugin { $name }: { $reason }
+official-plugin-no-version = The plugin list has no version of it that works with this Winc.

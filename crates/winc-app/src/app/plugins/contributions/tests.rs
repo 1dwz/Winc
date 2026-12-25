@@ -14,7 +14,6 @@ fn manifest(id: &str, entries: &str) -> InstalledPlugin {
         manifest: Plugin::parse(&text, winc_version::VERSION),
         assets: Arc::default(),
         development: false,
-        shipped: false,
         overridden: false,
         duplicate: None,
         docs: Default::default(),
@@ -133,13 +132,10 @@ fn a_plugin_server_replaces_the_official_one_without_a_conflict() {
             folder: PathBuf::new(),
             locale: crate::current_locale(),
             plugins: vec![
-                InstalledPlugin {
-                    shipped: true,
-                    ..manifest(
-                        "winc.python",
-                        r#"{"languageServers":[{"language":"python","command":"official"}]}"#,
-                    )
-                },
+                manifest(
+                    "winc.python",
+                    r#"{"languageServers":[{"language":"python","command":"official"}]}"#,
+                ),
                 manifest(
                     "other",
                     r#"{"languageServers":[
@@ -157,6 +153,13 @@ fn a_plugin_server_replaces_the_official_one_without_a_conflict() {
     for id in ["winc.python", "other"] {
         state.approve_plugin(id, "1.0.0", &[Permission::Process]);
     }
+    let source = winc_config::PluginSource {
+        url: "https://github.com/DEEIX-AI/winc-plugins".to_owned(),
+        commit: "a".repeat(40),
+        path: Some("plugins/python".to_owned()),
+        registry: None,
+    };
+    state.record_plugin_source("winc.python", source);
     let platform = Some(Platform::LOCAL);
     let (active, notes, _) = Contributions::collect(&plugins, &Config::default(), &state, platform);
     let (commands, _) = tool_on(&active.lsp, "python", platform).unwrap();

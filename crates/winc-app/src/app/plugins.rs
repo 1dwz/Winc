@@ -116,10 +116,12 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
-#[cfg(all(test, unix))]
-pub(in crate::app) use official::shipped_catalog;
-pub(crate) use official::{CatalogScope, OfficialInstalls};
-pub(in crate::app) use official::{ToolModule, shipped as shipped_plugins};
+#[cfg(test)]
+pub(in crate::app) use official::SAMPLE_TOOLS;
+pub(crate) use official::{
+    CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger, official_debugger_types,
+};
+pub(in crate::app) use official::{ToolModule, has_official_server, official_debuggers};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -148,8 +150,6 @@ pub struct InstalledPlugin {
     manifest: Result<Plugin, String>,
     assets: Arc<CatalogAssets>,
     development: bool,
-    /// 清单与随程序发布的官方插件相同。
-    shipped: bool,
     overridden: bool,
     duplicate: Option<String>,
     docs: docs::PluginDocs,
@@ -183,8 +183,6 @@ impl InstalledPlugin {
         let locales = Arc::new(loaded_locales);
         let docs = docs::PluginDocs::find(&folder);
         let install_stamp = install_stamp(&folder, raw.as_ref().ok());
-        let shipped = !development
-            && (raw.as_ref()).is_ok_and(|plugin| official::is_shipped(&folder, &plugin.id));
         let (raw_manifest, manifest) = match raw {
             Ok(plugin) => {
                 let resolved = locales::resolve(&plugin, &locales, locale);
@@ -199,7 +197,6 @@ impl InstalledPlugin {
             manifest,
             assets: Arc::new(assets),
             development,
-            shipped,
             overridden: false,
             duplicate: None,
             docs,
@@ -227,7 +224,6 @@ impl InstalledPlugin {
             manifest,
             assets: Arc::clone(&self.assets),
             development: self.development,
-            shipped: self.shipped,
             overridden: self.overridden,
             duplicate,
             docs: self.docs.clone(),
@@ -349,7 +345,7 @@ fn manifest_text(path: &Path) -> Result<String, String> {
 fn read_manifest(folder: &Path) -> Result<Plugin, String> {
     let text = manifest_text(&folder.join("plugin.json"))?;
     let plugin = Plugin::parse(&text, winc_version::VERSION)?;
-    if !plugin.compatible && official::supports(&plugin) {
+    if !plugin.compatible && official::is_official(&plugin.id) {
         return Plugin::parse(&text, official::WINC);
     }
     Ok(plugin)
@@ -775,7 +771,7 @@ impl App {
         if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
-        self.approve_official_plugins();
+        self.update_official_plugins();
         self.carry_development_approvals();
         self.notify_deferred_permissions();
         self.forget_plugin_log_tabs();
@@ -1271,7 +1267,8 @@ impl App {
             return;
         }
         // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
-        let approved = !(plugin.shipped && !self.config.plugins_active.contains_key(&approval.id))
+        let approved = !(official::provides(plugin, &self.state)
+            && !self.config.plugins_active.contains_key(&approval.id))
             && self
                 .state
                 .plugin_grants(approval.key(), &approval.version, &approval.permissions)

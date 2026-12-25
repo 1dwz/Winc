@@ -22,10 +22,11 @@ use winc_pty::protocol::ToHelper;
 use super::helper::{Integration, Launch, default_shell_applies, environment, launch, os_bytes};
 use super::{HeaderHit, TermTab};
 use crate::app::NoticeKind;
-use crate::app::debug::{DebugEntry, native_debugger};
+use crate::app::debug::DebugEntry;
 use crate::app::input::context_menu::menu_below;
 use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
+use crate::app::plugins::native_debugger;
 use crate::app::{App, UserEvent};
 
 mod plugin;

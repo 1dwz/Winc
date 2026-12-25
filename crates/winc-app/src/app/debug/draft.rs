@@ -10,6 +10,7 @@ use winc_i18n::t;
 
 use super::host_text;
 use crate::app::lifecycle::alert::AlertButton;
+use crate::app::plugins::native_debugger;
 use crate::app::{App, NoticeKind, UserEvent};
 
 /// 为源文件 `file` 生成的配置，`folder` 是它所属的打开的目录。
@@ -39,10 +40,9 @@ impl App {
             return false;
         };
         let folder = folder.to_path_buf();
-        let native = (self.debug_adapters(&folder)).find(|adapter| adapter.declared.native);
-        let Some(adapter) = native.map(|adapter| adapter.declared.name.clone()) else {
-            return false;
-        };
+        let native = (self.installed_adapters(&folder)).find(|adapter| adapter.declared.native);
+        let adapter = native.map_or(native_debugger(), |adapter| &adapter.declared.name);
+        let adapter = adapter.to_owned();
         let shell = self.format.formatter.shell().clone();
         let drafted = Drafted::default();
         let slot = Arc::clone(&drafted);

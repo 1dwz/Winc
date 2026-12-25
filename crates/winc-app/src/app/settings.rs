@@ -38,7 +38,7 @@ use winc_syntax::Language;
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
-use crate::app::debug::shipped_debuggers;
+use crate::app::plugins::official_debugger_types;
 use crate::credentials::AppSecret;
 use winc_keymap::{Os, Stroke};
 use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
@@ -544,7 +544,7 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed {
-            debug_adapters: (shipped_debuggers().map(|debugger| debugger.name.as_str())).collect(),
+            debug_adapters: official_debugger_types(),
             ..Listed::default()
         };
         if self.plugins_enabled() {

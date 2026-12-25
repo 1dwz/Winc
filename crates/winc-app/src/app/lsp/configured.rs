@@ -666,8 +666,7 @@ pub(super) fn default_initialization(
     mut python: impl FnMut() -> Option<String>,
 ) -> Option<Json> {
     let name = server_name(&key.program);
-    let default = (super::catalog::named(known, &name))
-        .find_map(|server| server.initialization_options.as_ref())?;
+    let default = (known.named(&name)).find_map(|server| server.initialization_options.as_ref())?;
     fill(default, PROJECT_PYTHON, &mut python)
 }
 
@@ -683,7 +682,9 @@ pub(super) fn settings_of(
     let name = server_name(&key.program);
     let user = servers.get(&name).and_then(|s| s.settings.as_ref());
     let project = key.project.as_ref().and_then(|p| p.settings.as_ref());
-    let default = super::catalog::named(known, &name).find_map(|server| server.settings.as_ref());
+    let default = known
+        .named(&name)
+        .find_map(|server| server.settings.as_ref());
     let Some(mut value) = default.and_then(|value| fill(value, PROJECT_PYTHON, &mut python)) else {
         return combined(user, project);
     };
@@ -763,7 +764,7 @@ impl ServerKey {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::catalog::shipped;
+    use super::super::catalog::sample;
     use super::*;
 
     #[test]
@@ -846,12 +847,12 @@ mod tests {
         let gopls = key("/bin/gopls", None);
         assert_eq!(
             gopls
-                .initialization_options(default_initialization(shipped(), &gopls, || None))
+                .initialization_options(default_initialization(sample(), &gopls, || None))
                 .as_deref(),
             Some(r#"{"semanticTokens":true}"#)
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &gopls, || None).as_deref(),
+            settings_of(sample(), &servers, &gopls, || None).as_deref(),
             Some(r#"{"gopls":{"semanticTokens":true}}"#)
         );
         servers.insert(
@@ -872,12 +873,12 @@ mod tests {
         let configured = key("/bin/gopls", None).configured(&servers, None);
         assert_eq!(
             configured
-                .initialization_options(default_initialization(shipped(), &configured, || None))
+                .initialization_options(default_initialization(sample(), &configured, || None))
                 .as_deref(),
             Some(r#"{"semanticTokens":false,"usePlaceholders":true}"#)
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &configured, || None).as_deref(),
+            settings_of(sample(), &servers, &configured, || None).as_deref(),
             Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
         );
     }
@@ -914,11 +915,11 @@ mod tests {
         let mut old = key("/bin/ruff", None);
         let commands = Some(user.lsp_commands["python"].as_slice());
         assert!(matches!(
-            select_command(shipped(), "python", "other", commands),
+            select_command(sample(), "python", "other", commands),
             ProjectSelection::Unknown(_)
         ));
         let selected =
-            match select_command(shipped(), "python", &project.lsp_select["python"], commands) {
+            match select_command(sample(), "python", &project.lsp_select["python"], commands) {
                 ProjectSelection::Named(cmd) => cmd,
                 _ => panic!("期望 Named"),
             };
@@ -936,7 +937,7 @@ mod tests {
         );
         assert!(launch.launches_with(servers));
         assert_eq!(
-            settings_of(shipped(), servers, &launch, || None).as_deref(),
+            settings_of(sample(), servers, &launch, || None).as_deref(),
             Some(r#"{"a":{"x":0,"y":2}}"#)
         );
         assert_eq!(launch.user_options.as_deref(), Some(r#"{"a":[4],"b":3}"#));
@@ -967,12 +968,12 @@ mod tests {
     #[test]
     fn select_command_returns_environment_for_sentinel_value() {
         assert!(matches!(
-            select_command(shipped(), "python", winc_config::ENVIRONMENT_SELECT, None),
+            select_command(sample(), "python", winc_config::ENVIRONMENT_SELECT, None),
             ProjectSelection::Environment
         ));
         assert!(matches!(
             select_command(
-                shipped(),
+                sample(),
                 "python",
                 winc_config::ENVIRONMENT_SELECT,
                 Some(&[])
@@ -985,7 +986,7 @@ mod tests {
     fn select_command_falls_back_with_unknown_name() {
         // 未配置命令时，服务器表中不存在的名称返回 Unknown。
         assert!(matches!(
-            select_command(shipped(), "python", "nonexistent-lsp", None),
+            select_command(sample(), "python", "nonexistent-lsp", None),
             ProjectSelection::Unknown(_)
         ));
         // 已配置命令时，名称不在列表中也返回 Unknown。
@@ -993,7 +994,7 @@ mod tests {
         let user = Config::parse(r#"{"lsp":{"commands":{"python":"pylsp"}}}"#).0;
         let commands = Some(user.lsp_commands["python"].as_slice());
         assert!(matches!(
-            select_command(shipped(), "python", "pyright-langserver", commands),
+            select_command(sample(), "python", "pyright-langserver", commands),
             ProjectSelection::Unknown(_)
         ));
     }
@@ -1003,13 +1004,13 @@ mod tests {
         let own = r#"{"plugins":[{"name":"vue"}],"hostInfo":"winc"}"#;
         let mut key = key("/bin/typescript-language-server", Some(own));
         assert_eq!(
-            key.initialization_options(default_initialization(shipped(), &key, || None))
+            key.initialization_options(default_initialization(sample(), &key, || None))
                 .as_deref(),
             Some(own)
         );
         key.user_options = Some(r#"{"plugins":[{"name":"user"}],"hostInfo":"mine"}"#.into());
         assert_eq!(
-            key.initialization_options(default_initialization(shipped(), &key, || None))
+            key.initialization_options(default_initialization(sample(), &key, || None))
                 .as_deref(),
             Some(r#"{"hostInfo":"mine","plugins":[{"name":"user"},{"name":"vue"}]}"#)
         );
@@ -1026,23 +1027,23 @@ mod tests {
             )])
             .compact()
         };
-        assert_eq!(settings_of(shipped(), &servers, &pyright, || None), None);
+        assert_eq!(settings_of(sample(), &servers, &pyright, || None), None);
         assert_eq!(
-            settings_of(shipped(), &servers, &pyright, || Some(
+            settings_of(sample(), &servers, &pyright, || Some(
                 "/proj/.venv/bin/python".into()
             ))
             .as_deref(),
             Some(python_json("/proj/.venv/bin/python").as_str())
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &key("/bin/ty", None), || {
+            settings_of(sample(), &servers, &key("/bin/ty", None), || {
                 Some("/proj/.venv/bin/python".into())
             })
             .as_deref(),
             Some(r#"{"ty":{"configuration":{"environment":{"python":"/proj/.venv/bin/python"}}}}"#)
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &key("/bin/pylsp", None), || {
+            settings_of(sample(), &servers, &key("/bin/pylsp", None), || {
                 Some("/proj/.venv/bin/python".into())
             })
             .as_deref(),
@@ -1050,7 +1051,7 @@ mod tests {
         );
         // 不需要解释器的服务器不触发惰性解析。
         assert_eq!(
-            settings_of(shipped(), &servers, &key("/bin/ruff", None), || {
+            settings_of(sample(), &servers, &key("/bin/ruff", None), || {
                 panic!("non-pyright server should not resolve python")
             }),
             None
@@ -1066,7 +1067,7 @@ mod tests {
             },
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &pyright, || Some(
+            settings_of(sample(), &servers, &pyright, || Some(
                 "/proj/.venv/bin/python".into()
             ))
             .as_deref(),
@@ -1084,7 +1085,7 @@ mod tests {
             },
         );
         assert_eq!(
-            settings_of(shipped(), &servers, &pyright, || Some(
+            settings_of(sample(), &servers, &pyright, || Some(
                 "/proj/.venv/bin/python".into()
             ))
             .as_deref(),

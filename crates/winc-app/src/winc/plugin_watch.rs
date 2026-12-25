@@ -10,7 +10,7 @@ use std::time::Duration;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use super::*;
-use crate::app::plugins::{CatalogScope, PluginCatalog, ReadDirs};
+use crate::app::plugins::{CatalogScope, OfficialOutcome, PluginCatalog, ReadDirs};
 
 const QUIET: Duration = Duration::from_millis(180);
 
@@ -277,10 +277,37 @@ impl Winc {
             .map(PluginWatch::request_refresh)
     }
 
-    /// 官方插件 `id` 已在后台检查，`written` 表示写入了插件目录，此时等待重新读取的清单。
-    pub(super) fn official_plugin_checked(&mut self, id: &'static str, written: bool) {
-        let seq = written.then(|| self.refresh_plugin_watch()).flatten();
-        self.shared.official.finish(id, seq);
+    /// 接收后台安装官方插件 `id` 的结果。写入了插件目录时等待重新读取的清单，失败而 `notify` 为真时
+    /// 在请求安装的窗口中提示。
+    pub(super) fn official_plugin_checked(
+        &mut self,
+        to: Recipient,
+        id: &'static str,
+        outcome: OfficialOutcome,
+        notify: bool,
+    ) {
+        let to = match self.recipient(to) {
+            Some(_) => to,
+            None => Recipient::Active,
+        };
+        let mut seq = None;
+        match outcome {
+            Ok(installed) => {
+                if let Some(installed) = installed {
+                    if let Some(app) = self.recipient(to) {
+                        app.official_plugin_installed(*installed);
+                    }
+                    seq = self.refresh_plugin_watch();
+                }
+                self.shared.official.finish(id, seq);
+            }
+            Err(reason) => {
+                self.shared.official.fail(id);
+                if let Some(app) = self.recipient(to).filter(|_| notify) {
+                    app.official_plugin_failed(id, &reason);
+                }
+            }
+        }
         if seq.is_none() {
             for slot in &mut self.windows {
                 slot.app.official_plugins_settled();

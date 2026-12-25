@@ -123,22 +123,6 @@ fn partners<'a>(
         .filter(|(_, companion)| companion.server == own.name)
 }
 
-/// 返回项目 `root` 依赖而 `servers` 中没有的、与服务器 `own` 配合的服务器的语言，它的官方插件
-/// 尚未安装。会访问磁盘，应在后台线程调用。
-pub(super) fn missing_partner(
-    servers: &Servers,
-    own: &Server,
-    root: &Path,
-) -> Option<&'static str> {
-    (super::catalog::shipped().iter())
-        .filter(|server| servers.named(&server.name).next().is_none())
-        .find_map(|server| {
-            let companion = server.companion.as_deref()?;
-            (companion.server == own.name && depends_on(root, companion.dependency.as_deref()?))
-                .then(|| server.languages.first().map(String::as_str))?
-        })
-}
-
 /// 返回使服务器 `key` 与 `server` 配合的初始化选项（JSON 原文），其中的包目录从 `server` 的程序
 /// `program`（根目录所在主机上的路径）的位置找到，写成那台主机上的路径。
 ///
@@ -303,7 +287,7 @@ mod tests {
 
     /// Vue 的清单对项目 TypeScript 版本的要求。
     fn peer() -> &'static Peer {
-        (super::super::catalog::shipped().for_language("vue"))
+        (super::super::catalog::sample().for_language("vue"))
             .find_map(|server| server.companion.as_ref()?.peer.as_ref())
             .unwrap()
     }

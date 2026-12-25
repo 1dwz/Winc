@@ -450,7 +450,7 @@ impl App {
                 .unwrap_or_default()
                 .to_string_lossy();
             let name = name.to_ascii_lowercase();
-            catalog::named(&servers, &name).any(|server| server.switches_header)
+            servers.named(&name).any(|server| server.switches_header)
         };
         self.lsp.keys(id).find(switches).cloned()
     }

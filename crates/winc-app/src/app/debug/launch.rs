@@ -383,14 +383,12 @@ impl App {
         plugins.flat_map(move |found| found.debug_adapters(platform))
     }
 
-    /// 返回目录 `folder` 中可用的适配器：已安装的在前，其后是使用时才安装的官方插件的。
-    pub(super) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = &Adapter> {
-        let offered = self.offered_debuggers().filter(move |offered| {
-            let name = &offered.declared.name;
-            !(self.installed_adapters(folder))
-                .any(|adapter| !adapter.official && adapter.declared.name == *name)
-        });
-        self.installed_adapters(folder).chain(offered)
+    /// 返回已安装的插件中类型为 `name` 的适配器首选的命令，没有时为空。
+    pub(crate) fn debug_adapter_command(&self, name: &str) -> &str {
+        (self.installed_adapters(Path::new("")))
+            .find(|adapter| adapter.declared.name == name)
+            .and_then(|adapter| adapter.commands.first())
+            .map_or("", String::as_str)
     }
 
     /// 返回代替配置 `entry` 的默认适配器的命令：配置中的 `adapter` 优先，其次是用户设置中的命令。
@@ -479,7 +477,6 @@ impl App {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::app::plugins::shipped_catalog;
     use winc_config::{Config, DebugConfig};
 
     fn app(root: &Path) -> App {
@@ -489,7 +486,7 @@ mod tests {
             ..Config::default()
         };
         let mut app = App::for_test(winc_editor::Editor::default(), config);
-        app.receive_plugins(Some(shipped_catalog(root)));
+        app.install_sample_tools(root);
         app
     }
 

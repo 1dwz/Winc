@@ -10,7 +10,6 @@ mod draft;
 mod launch;
 mod panel;
 mod session;
-mod shipped;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -23,6 +22,7 @@ use winc_pty::width::cells;
 
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
+use crate::app::plugins::{official_debugger_types, official_debuggers};
 
 pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
@@ -30,7 +30,6 @@ use launch::{host_text, launch_arguments, project_root};
 pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
 pub(crate) use session::{Node, Row, State};
 use session::{Session, debuggee_tab};
-pub(crate) use shipped::{native_debugger, shipped_debuggers};
 
 /// 输出保留的行数上限：超出时丢弃最早的行。
 const CONSOLE_LINES: usize = 5000;
@@ -206,6 +205,7 @@ impl App {
             self.discard_debugging();
             self.debug.console.clear();
         }
+        self.need_official_active();
         self.relayout();
         self.request_redraw();
     }
@@ -270,8 +270,9 @@ impl App {
         };
         let language = doc.highlighter.language().id;
         let folder = doc.path.as_deref().and_then(Path::parent);
-        self.debug_adapters(folder.unwrap_or(Path::new("")))
-            .any(|adapter| adapter.debugs(language) && (adapter.official || folder.is_some()))
+        self.official_debugger_for(language, false).is_some()
+            || (self.installed_adapters(folder.unwrap_or(Path::new(""))))
+                .any(|adapter| adapter.debugs(language) && (adapter.official || folder.is_some()))
     }
 
     /// 能否开始或继续调试：程序运行途中或正在执行调试前构建时不能。
@@ -291,7 +292,7 @@ impl App {
         let workspace = self.editor.workspace.as_ref();
         let folder = (workspace.and_then(|workspace| workspace.folder_of(path)))
             .or_else(|| path.parent())?;
-        let (name, program) = (self.debug_adapters(folder))
+        let (name, program) = (self.installed_adapters(folder))
             .filter(|adapter| adapter.debugs(language))
             .find_map(|adapter| {
                 Some((&adapter.declared.name, adapter.declared.program.clone()?))
@@ -416,26 +417,41 @@ impl App {
     /// 插件读好后开始调试，见 [`App::start_loaded_debug`]。
     fn start_settled_debug(&mut self, target: Option<PathBuf>) {
         if self.adapters_settled() {
-            self.start_loaded_debug(target);
+            self.start_loaded_debug(target, false);
         } else {
             self.wait_for_adapters(|app| app.start_settled_debug(target));
         }
     }
 
     /// 按刚读好的配置中选中的一个开始调试，`target` 是请求开始时的当前文件：第一次使用或内容变了时
-    /// 先询问。
-    fn start_loaded_debug(&mut self, target: Option<PathBuf>) {
+    /// 先询问。文件的语言没有适配器时先安装它的官方插件，`waited` 表示已经等过安装。
+    fn start_loaded_debug(&mut self, target: Option<PathBuf>, waited: bool) {
         if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
-        let doc = (self.editor.documents.iter())
-            .find(|doc| target.is_some() && doc.path == target && doc.title.is_none());
+        let found = (self.editor.documents.iter())
+            .position(|doc| target.is_some() && doc.path == target && doc.title.is_none());
+        let language = found.map(|i| self.editor.documents[i].highlighter.language().id);
+        let folder = target.as_deref().and_then(Path::parent);
+        // 选用配置文件中的配置时，由打开会话的一步安装它的适配器。
+        let chosen = self.debug.selected.as_ref();
+        if let Some(language) = language
+            && (self.debug.entries.is_empty() || chosen.is_some_and(|(_, name)| name.is_empty()))
+            && !(self.installed_adapters(folder.unwrap_or(Path::new(""))))
+                .any(|adapter| adapter.debugs(language))
+            && self
+                .await_official_debugger(|debugger| debugger.languages.contains(&language), waited)
+        {
+            self.wait_for_adapters(|app| app.start_loaded_debug(target, true));
+            return;
+        }
+        let doc = found.map(|i| &self.editor.documents[i]);
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
             let removed = doc
                 .map(|doc| doc.highlighter.language().id)
-                .and_then(|language| self.removed_debugger(language));
+                .and_then(|language| self.official_debugger_for(language, true));
             if let Some(name) = removed {
                 self.notify_no_adapter(name);
             } else if !self.draft_debug_config(target) {
@@ -517,7 +533,7 @@ impl App {
                 self.debug.building = Some((entry, name.clone()));
                 self.run_debug_build(&folder, name, command);
             }
-            None => self.open_debug_session(entry),
+            None => self.open_debug_session(entry, false),
         }
     }
 
@@ -534,7 +550,7 @@ impl App {
             && code == 0
             && self.debug_enabled()
         {
-            self.open_debug_session(entry);
+            self.open_debug_session(entry, false);
         }
     }
 
@@ -548,17 +564,18 @@ impl App {
         }
     }
 
-    /// 启动适配器，打开调试面板。
-    fn open_debug_session(&mut self, entry: DebugEntry) {
+    /// 启动适配器，打开调试面板。没有适配器时先安装提供它的官方插件，`waited` 表示已经等过安装。
+    fn open_debug_session(&mut self, entry: DebugEntry, waited: bool) {
         let name = entry.config.adapter.clone();
         let found = (self.installed_adapters(&entry.folder))
             .find(|adapter| adapter.declared.name == name)
             .cloned();
         let Some(mut adapter) = found else {
-            self.need_official_debugger(&name);
-            if !self.adapters_settled() || self.official_pending_debugger(&name) {
-                self.wait_for_adapters(|app| app.open_debug_session(entry));
-            } else if shipped_debuggers().any(|debugger| debugger.name == name) {
+            if !self.adapters_settled() {
+                self.wait_for_adapters(move |app| app.open_debug_session(entry, waited));
+            } else if self.await_official_debugger(|debugger| debugger.name == name, waited) {
+                self.wait_for_adapters(|app| app.open_debug_session(entry, true));
+            } else if official_debugger_types().contains(&name.as_str()) {
                 self.notify_no_adapter(&name);
             } else {
                 self.notify(NoticeKind::Error, t!("debug-unknown-type", name = name));
@@ -587,7 +604,7 @@ impl App {
 
     /// 返回文件 `file` 所属的项目目录，由配置 `entry` 的适配器声明的标记确定。
     fn debug_file_root(&self, entry: &DebugEntry, file: &Path) -> Option<PathBuf> {
-        let adapter = (self.debug_adapters(&entry.folder))
+        let adapter = (self.installed_adapters(&entry.folder))
             .find(|adapter| adapter.declared.name == entry.config.adapter)?;
         project_root(&adapter.declared.root_markers, file, None)
     }
@@ -610,7 +627,19 @@ impl App {
     pub(super) fn notify_nothing_to_debug(&mut self) {
         let folder = self.editor.root().unwrap_or(Path::new(""));
         let (mut files, mut native): (Vec<&'static str>, Vec<&'static str>) = Default::default();
-        for adapter in self.debug_adapters(folder) {
+        for official in official_debuggers() {
+            for &id in official.languages {
+                if self.official_debugger_for(id, false).is_some() {
+                    let list = if official.native {
+                        &mut native
+                    } else {
+                        &mut files
+                    };
+                    list.push(id);
+                }
+            }
+        }
+        for adapter in self.installed_adapters(folder) {
             let list = match (&adapter.declared.program, adapter.declared.native) {
                 (Some(_), _) => &mut files,
                 (None, true) => &mut native,
@@ -622,8 +651,7 @@ impl App {
                 }
             }
         }
-        let joined = |ids: &mut [&'static str], last: fn(&str, &str) -> String| {
-            ids.sort_by_key(|id| shipped::language_order(id));
+        let joined = |ids: &[&'static str], last: fn(&str, &str) -> String| {
             let names: Vec<_> = ids.iter().map(|id| self.debug_language_name(id)).collect();
             match names.as_slice() {
                 [] => String::new(),
@@ -631,10 +659,10 @@ impl App {
                 [head @ .., name] => last(&head.join(t!("common-list-separator")), name),
             }
         };
-        let files = joined(&mut files, |head, last| {
+        let files = joined(&files, |head, last| {
             t!("debug-list-or", head = head, last = last)
         });
-        let native = joined(&mut native, |head, last| {
+        let native = joined(&native, |head, last| {
             t!("debug-list-and", head = head, last = last)
         });
         let message = match (files.is_empty(), native.is_empty()) {
