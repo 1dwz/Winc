@@ -3,15 +3,16 @@
 use super::*;
 use crate::app::preview::markdown::text_line;
 
+/// 页面上的位置，坐标使用页面单位。
 #[derive(Clone, Copy)]
-struct Point {
+pub(super) struct Point {
     index: usize,
     x: f64,
     y: f64,
 }
 
 impl Point {
-    fn read(v: &Json) -> Option<Self> {
+    pub(super) fn read(v: &Json) -> Option<Self> {
         let coord = |key| v.get(key)?.as_number().filter(|n| (0.0..=SIDE).contains(n));
         Some(Self {
             index: messages::integer(v.get("index"), 0., PAGES as f64 - 1.)? as usize,
@@ -20,13 +21,13 @@ impl Point {
         })
     }
 
-    fn valid(self, book: &Book) -> bool {
+    pub(super) fn valid(self, book: &Book) -> bool {
         book.pages
             .get(self.index)
             .is_some_and(|page| self.x <= page.width && self.y <= page.height)
     }
 
-    fn offset(self, port: &Port, book: &Book) -> f64 {
+    pub(super) fn offset(self, port: &Port, book: &Book) -> f64 {
         port.top(book, self.index) + self.y * port.scale
     }
 }
@@ -303,12 +304,13 @@ impl Mount {
             map.pending = None;
             let source = previous.is_none_or(|(old, _, max)| old != row || max != port.max);
             let max = app.max_scroll_line();
+            let (first, last) = port.ends(book);
             if source {
                 let line = text_line(doc, row);
                 let offset = if row <= 0. {
-                    Some(0.)
+                    Some(first)
                 } else if row >= max {
-                    Some(f64::from(port.max))
+                    Some(last)
                 } else {
                     map.interpolate(port, book, true, line.into())
                 };
@@ -323,9 +325,9 @@ impl Mount {
                     return;
                 }
                 map.clicked = None;
-                let line = if y <= 0. {
+                let line = if y <= first as f32 {
                     Some(0.)
-                } else if y >= port.max {
+                } else if y >= last as f32 {
                     Some(f64::from(text_line(doc, max)))
                 } else {
                     map.interpolate(port, book, false, port.y)

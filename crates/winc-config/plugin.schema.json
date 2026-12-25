@@ -259,6 +259,18 @@
           "diagnostics": "Optional error.data.diagnostics holds up to 100 entries. Messages are limited to 1024 Unicode characters. Use one-based lines and Unicode character columns, an exclusive end and severity error, warning, information or hint. Entries for the source also appear in the editor. The last successful snapshot remains visible with its revision. Click the strip to expand the list and click an entry to jump. A newer revision clears the errors."
         },
         "winc/viewMap": {
+          "sourceRange": {
+            "start": {
+              "index": 1,
+              "x": 72,
+              "y": 96
+            },
+            "end": {
+              "index": 4,
+              "x": 72,
+              "y": 530
+            }
+          },
           "forward": {
             "view": 10,
             "snapshot": 24,
@@ -317,7 +329,7 @@
               "column": 7
             }
           },
-          "description": "Declare sourceMap in documentView.features. Each request carries either source or position. Return the opposite side or null. Pages are zero based, x and y are page units. Lines and Unicode character columns start at one. For scroll, Winc coalesces requests at up to 20 per second per view and interpolates monotonic anchors for the same revision (optional, up to 128). For jump, return the nearest meaningful location. A single click after release, Go to Source and Reveal in Preview use jump. Included files require null document and revision and a valid path or remote. Only explicit jumps may open another file, subject to the same checks as winc/openFile."
+          "description": "Declare sourceMap in documentView.features. Each request carries either source or position. Return the opposite side or null. Pages are zero based, x and y are page units. Lines and Unicode character columns start at one. For scroll, Winc coalesces requests at up to 20 per second per view and interpolates monotonic anchors for the same revision (optional, up to 128). The ends of the source scroll with the ends of the pages without a request. A source that fills only some of the pages, such as a chapter in its whole document, sets sourceRange in the layout result to the positions where it starts and ends. For jump, return the nearest meaningful location. A single click after release, Go to Source and Reveal in Preview use jump. Included files require null document and revision and a valid path or remote. Only explicit jumps may open another file, subject to the same checks as winc/openFile."
         },
         "winc/viewLayout": {
           "params": {
