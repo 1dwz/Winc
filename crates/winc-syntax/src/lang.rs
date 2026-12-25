@@ -472,6 +472,34 @@ impl FileAssociations {
         });
     }
 
+    /// 返回与 `origin` 相关联语言（含用户文件关联）的 glob 列表；纯文本返回空列表。
+    pub fn related_file_globs(&self, origin: &'static Language) -> Vec<String> {
+        if origin.id == "text" {
+            return Vec::new();
+        }
+        let mut globs = BTreeSet::new();
+        for lang in languages()
+            .iter()
+            .copied()
+            .chain(std::iter::once(origin))
+            .chain(self.languages.iter().copied())
+            .filter(|lang| origin.is_related(lang))
+        {
+            for ext in lang.extensions {
+                globs.insert(format!("*.{ext}"));
+            }
+            for name in lang.file_names {
+                globs.insert((*name).to_owned());
+            }
+            for prefix in lang.name_prefixes {
+                globs.insert(format!("{prefix}*"));
+            }
+        }
+        self.files
+            .collect_globs(|lang| origin.is_related(lang), &mut globs);
+        globs.into_iter().collect()
+    }
+
     /// 返回为该语言提供词法规则的窗口注册表。
     pub fn registry(&self, language: &Language) -> Option<&LanguageRegistry> {
         self.runtime

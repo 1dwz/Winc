@@ -440,7 +440,8 @@ impl App {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return self.no_definition(&name, at_caret);
         };
-        let query = definition::query(&name, filter.ignore_case());
+        let mut query = definition::query(&name, filter.ignore_case());
+        query.include = filter.include_glob();
         let search = DefinitionSearch {
             engine: ProjectSearch::default(),
             name,
@@ -535,6 +536,7 @@ impl App {
             text: name.clone(),
             case_sensitive: !filter.ignore_case(),
             whole_word: true,
+            include: filter.include_glob(),
             ..Query::default()
         };
         let search = DefinitionSearch {
@@ -1012,20 +1014,57 @@ impl App {
     }
 }
 
+/// 词法过滤时允许整份读入内存的单文件大小上限（字节，4 MiB）。
+///
+/// 普通源码文件远小于此值；超过该大小的多为生成代码或游戏场景/数据资产，将其整份读入内存并
+/// 全量词法分析会引发明显的内存与 CPU 峰值。
+const FILTER_FILE_LIMIT: u64 = 4 << 20;
+
 /// 逐个文件剔除不算数的命中（见 [`Filter::usages`]、[`Filter::definitions`]），返回剩下的结果；
 /// `usages` 为真时找的是用法，否则是定义。
 ///
-/// 每个文件都要读入并做词法分析，常见的名字可能命中数千个文件，因此多个线程并行处理；线程数上限
-/// 与项目搜索相同。结果的顺序不变。
+/// 读盘之前先按语言相关性收敛：查找用法直接剔除已知无关语言的文件；查找定义时若有相关语言文件
+/// 命中，先只过滤相关文件，确有结果时不再读取和词法分析其余无关文件。结果的顺序不变。
 fn filter_results(
     filter: &Filter,
     usages: bool,
     mut results: Vec<FileResult>,
     dirty: &HashMap<PathBuf, Rope>,
 ) -> Vec<FileResult> {
+    if usages {
+        results.retain(|file| file.path.extension().is_none() || filter.is_related(&file.path));
+        run_filter_pool(filter, true, &mut results, dirty);
+        return results;
+    }
+    if results.iter().any(|file| filter.is_related(&file.path)) {
+        let (mut related, mut other): (Vec<_>, Vec<_>) = results
+            .into_iter()
+            .partition(|file| filter.is_related(&file.path));
+        run_filter_pool(filter, false, &mut related, dirty);
+        if !related.is_empty() {
+            return related;
+        }
+        run_filter_pool(filter, false, &mut other, dirty);
+        return other;
+    }
+    run_filter_pool(filter, false, &mut results, dirty);
+    results
+}
+
+/// 在线程池中并行调用 [`filter_file`] 过滤 `results` 并移除已清空的文件。
+fn run_filter_pool(
+    filter: &Filter,
+    usages: bool,
+    results: &mut Vec<FileResult>,
+    dirty: &HashMap<PathBuf, Rope>,
+) {
+    if results.is_empty() {
+        return;
+    }
     let threads = std::thread::available_parallelism()
         .map_or(2, |n| n.get())
-        .min(MAX_SEARCH_THREADS);
+        .min(MAX_SEARCH_THREADS)
+        .min(results.len());
     let files = Mutex::new(results.iter_mut());
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -1043,13 +1082,12 @@ fn filter_results(
         }
     });
     results.retain(|file| !file.matches.is_empty());
-    results
 }
 
 /// 剔除一个文件中不算数的命中。
 ///
-/// 有未保存修改的文件按 `dirty` 中的内容判断，其余从磁盘读取并识别编码，与项目搜索相同；读不到
-/// 的文件保留全部命中。
+/// 有未保存修改的文件按 `dirty` 中的内容判断，其余先检查大小再从磁盘读取并识别编码；超过
+/// [`FILTER_FILE_LIMIT`] 的超大文件不整份读入内存（无关语言直接丢弃，相关语言保留粗筛结果）。
 fn filter_file(
     filter: &Filter,
     usages: bool,
@@ -1058,10 +1096,19 @@ fn filter_file(
 ) {
     let text = match dirty.get(&file.path) {
         Some(rope) => rope.clone(),
-        None => match winc_backend::fs::read(&file.path) {
-            Ok(bytes) => Rope::from_str(&winc_editor::encoding::decode_unknown(&bytes).0),
-            Err(_) => return,
-        },
+        None => {
+            if winc_backend::fs::metadata(&file.path).is_ok_and(|meta| meta.len > FILTER_FILE_LIMIT)
+            {
+                if usages || !filter.is_related(&file.path) {
+                    file.matches.clear();
+                }
+                return;
+            }
+            match winc_backend::fs::read(&file.path) {
+                Ok(bytes) => Rope::from_str(&winc_editor::encoding::decode_unknown(&bytes).0),
+                Err(_) => return,
+            }
+        }
     };
     let language = filter.language_of(&file.path, &text);
     let positions: Vec<(usize, usize)> = file
