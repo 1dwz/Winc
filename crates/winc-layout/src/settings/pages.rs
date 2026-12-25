@@ -101,6 +101,32 @@ impl SettingsPage {
         })
     }
 
+    /// 返回分类的稳定持久化键名，用于记住上次停留的分类页。
+    pub fn key(self) -> &'static str {
+        match self {
+            SettingsPage::General => "general",
+            SettingsPage::Appearance => "appearance",
+            SettingsPage::Editor => "editor",
+            SettingsPage::Files => "files",
+            SettingsPage::Markdown => "markdown",
+            SettingsPage::Format => "format",
+            SettingsPage::LanguageServices => "languageServices",
+            SettingsPage::Git => "git",
+            SettingsPage::Terminal => "terminal",
+            SettingsPage::Debug => "debug",
+            SettingsPage::Remote => "remote",
+            SettingsPage::Plugins => "plugins",
+            SettingsPage::Modules => "modules",
+            SettingsPage::Keys => "keys",
+            SettingsPage::About => "about",
+        }
+    }
+
+    /// 按 [`Self::key`] 还原分类页；未知键名返回 `None`。
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|page| page.key() == key)
+    }
+
     /// 返回分类的标题。
     pub fn title(self) -> &'static str {
         match self {
