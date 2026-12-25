@@ -1091,6 +1091,7 @@ plugin-log-code-edit-outside = an edit of winc/applyEdit has a "{ $field }" outs
 plugin-log-code-edits-overlap = the edits of winc/applyEdit overlap
 plugin-log-code-edits-many-snippets = at most one edit of winc/applyEdit may set "snippet"
 plugin-log-code-edit-bad-snippet = the "text" of the snippet edit of winc/applyEdit is not valid snippet syntax
+plugin-log-code-selection-outside = a selection of winc/setSelection has a "{ $field }" outside the text
 plugin-log-code-lsp-method = winc/lspRequest does not send { $method }. Winc handles initialization, shutdown and document synchronization itself, and method names are limited to 128 bytes
 plugin-log-code-lsp-no-server = the document has no attached language server with that name
 plugin-log-code-command-refused = winc/runCommand can’t run { $command }. Plugins can only run a fixed set of editing and navigation commands

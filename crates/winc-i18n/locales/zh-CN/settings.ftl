@@ -1072,6 +1072,7 @@ plugin-log-code-edit-outside = winc/applyEdit 有一处修改的 "{ $field }" �
 plugin-log-code-edits-overlap = winc/applyEdit 的修改相互重叠
 plugin-log-code-edits-many-snippets = winc/applyEdit 至多一处修改可以设置 "snippet"
 plugin-log-code-edit-bad-snippet = winc/applyEdit 的代码片段修改的 "text" 不是有效的代码片段语法
+plugin-log-code-selection-outside = winc/setSelection 有一处选区的 "{ $field }" 在文本之外
 plugin-log-code-lsp-method = winc/lspRequest 不发送 { $method }。初始化、关闭和文档同步由 Winc 负责，方法名不超过 128 字节
 plugin-log-code-lsp-no-server = 文档没有这个名称的已关联语言服务器
 plugin-log-code-command-refused = winc/runCommand 不能执行 { $command }。插件只能执行一组固定的编辑和导航命令

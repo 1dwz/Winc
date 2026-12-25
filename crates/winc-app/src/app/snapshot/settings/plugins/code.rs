@@ -645,6 +645,92 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
     delete_for_test(&dir).unwrap();
 }
 
+/// `winc/setSelection` 需要 `commands` 权限和插件读到的版本号，用户在别处输入时不移动光标。
+/// 设置之后 `winc/getEditor` 给出同样的选区，主选区和方向不变，重叠的选区合并。
+/// 用户未完成的 Vim 命令不作用于插件设置的位置。
+#[test]
+fn set_selection_round_trips_and_only_moves_the_caret_when_commands_may_run() {
+    use crate::app::Focus;
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-set-selection");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    let at = |line: f64, column: f64| {
+        Json::object([
+            ("line", Json::Number(line)),
+            ("column", Json::Number(column)),
+        ])
+    };
+    let range = |start: Json, end: Json, reversed| {
+        Json::object([
+            ("start", start),
+            ("end", end),
+            ("reversed", Json::Bool(reversed)),
+        ])
+    };
+    let main = range(at(2.0, 5.0), at(2.0, 12.0), true);
+    let other = range(at(1.0, 1.0), at(1.0, 3.0), false);
+    let wanted = Json::Array(vec![main.clone(), other.clone()]);
+    let set = |revision: f64, selections: Json| {
+        let params = Json::object([
+            ("document", document.clone()),
+            ("revision", Json::Number(revision)),
+            ("selections", selections),
+        ]);
+        request(text("set"), "winc/setSelection", params)
+    };
+    let code = |app: &mut App| {
+        let reply = last_reply(app);
+        reply.get("error").and_then(|e| e.get("code")?.as_number())
+    };
+    let applied = |app: &mut App| {
+        let reply = last_reply(app);
+        reply
+            .get("result")
+            .and_then(|r| r.get("applied")?.as_bool())
+    };
+    let caret = app.editor.active().unwrap().selection;
+    app.focus = Focus::Editor;
+
+    app.code_message("acme.a", &set(revision, wanted.clone()));
+    assert_eq!(code(&mut app), Some(-32010.0));
+    app.code_fake_grants("acme.a", &[Permission::AllFiles, Permission::Commands]);
+    app.code_message("acme.a", &set(revision + 1.0, wanted.clone()));
+    assert_eq!(code(&mut app), Some(-32002.0));
+    let outside = Json::Array(vec![range(at(1.0, 1.0), at(9.0, 1.0), false)]);
+    app.code_message("acme.a", &set(revision, outside));
+    assert_eq!(code(&mut app), Some(-32602.0));
+    app.focus = Focus::Terminal;
+    app.code_message("acme.a", &set(revision, wanted.clone()));
+    assert_eq!(applied(&mut app), Some(false));
+    assert_eq!(app.editor.active().unwrap().selection, caret);
+
+    app.focus = Focus::PanelPage;
+    let inner = range(at(2.0, 6.0), at(2.0, 8.0), false);
+    let overlapping = Json::Array(vec![main, other, inner]);
+    app.code_message("acme.a", &set(revision, overlapping));
+    assert_eq!(applied(&mut app), Some(true));
+    assert_eq!(app.focus, Focus::PanelPage);
+    app.code_message(
+        "acme.a",
+        &request(text("read"), "winc/getEditor", Json::Null),
+    );
+    let reply = last_reply(&mut app);
+    let selections = reply.get("result").and_then(|r| r.get("selections"));
+    assert_eq!(selections, Some(&wanted));
+
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.focus = Focus::Editor;
+    let point = |line| Json::Array(vec![range(at(line, 1.0), at(line, 1.0), false)]);
+    app.code_message("acme.a", &set(revision, point(1.0)));
+    let before = whole_text(&app);
+    app.vim_feed("d");
+    app.code_message("acme.a", &set(revision, point(2.0)));
+    app.vim_feed("d");
+    assert_eq!(whole_text(&app), before);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 当前文档在 `.git` 目录内时，插件的命令不能修改它。
 #[test]
 fn commands_leave_documents_in_the_git_folder_alone() {
