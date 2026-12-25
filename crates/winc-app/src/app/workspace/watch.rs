@@ -163,7 +163,7 @@ impl App {
         };
         // 启动在后台进行：远端要发出请求，本机在有的系统上要走遍整棵目录树。启动失败（例如超出
         // 系统允许的监视数量）时没有监视，由 `check_disk` 在窗口重新获得焦点时检查。
-        self.start_watcher(root);
+        self.start_watcher(root, false);
         self.index_folder();
     }
 
@@ -181,34 +181,22 @@ impl App {
         };
         let main = self.disk.watcher.take_if(|watcher| restarts(watcher));
         let extra = self.disk.extra_watchers.extract_if(.., |w| restarts(w));
+        let docs = self.disk.doc_watchers.extract_if(.., |w| restarts(w));
         // 先移除再启动：同一目录已有监视时，新启动的会被丢弃。
-        let roots: Vec<PathBuf> = (main.into_iter().chain(extra))
-            .map(|watcher| watcher.root().to_path_buf())
+        let roots: Vec<(PathBuf, bool)> = (main.into_iter().chain(extra))
+            .map(|watcher| (watcher.root().to_path_buf(), false))
+            .chain(docs.map(|watcher| (watcher.root().to_path_buf(), true)))
             .collect();
-        for root in roots {
-            self.start_watcher(root);
-        }
-        let doc_roots: Vec<PathBuf> = self
-            .disk
-            .doc_watchers
-            .extract_if(.., |w| restarts(w))
-            .map(|watcher| watcher.root().to_path_buf())
-            .collect();
-        for root in doc_roots {
-            self.start_watcher_with(root, true);
+        for (root, shallow) in roots {
+            self.start_watcher(root, shallow);
         }
     }
 
-    /// 在后台启动对目录 `folder` 的递归监视，启动好后由 [`App::poll_watchers`] 接收；已经在启动
-    /// 的不再启动一次。
+    /// 在后台启动对目录 `folder` 的监视，启动好后由 [`App::poll_watchers`] 接收；已经在启动
+    /// 的不再启动一次。`shallow` 为真时仅非递归监视该目录的直接子项。
     ///
     /// 启动失败时没有监视，变化由 `check_disk` 在窗口重新获得焦点时检查。
-    fn start_watcher(&mut self, folder: PathBuf) {
-        self.start_watcher_with(folder, false);
-    }
-
-    /// 在后台启动对目录 `folder` 的监视：`shallow` 为真时仅非递归监视该目录的直接子项。
-    fn start_watcher_with(&mut self, folder: PathBuf, shallow: bool) {
+    fn start_watcher(&mut self, folder: PathBuf, shallow: bool) {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
@@ -363,7 +351,7 @@ impl App {
         (self.disk.extra_watchers).retain(|watcher| folders.iter().any(|f| f == watcher.root()));
         for folder in folders {
             if !self.disk.extra_watchers.iter().any(|w| w.root() == folder) {
-                self.start_watcher(folder);
+                self.start_watcher(folder, false);
             }
         }
         self.watch_document_dirs();
@@ -378,7 +366,7 @@ impl App {
         (self.disk.doc_watchers).retain(|watcher| dirs.iter().any(|d| d == watcher.root()));
         for dir in dirs {
             if !self.disk.doc_watchers.iter().any(|w| w.root() == dir) {
-                self.start_watcher_with(dir, true);
+                self.start_watcher(dir, true);
             }
         }
     }

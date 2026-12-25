@@ -315,6 +315,7 @@ impl App {
         if found.is_none() {
             self.disk.saves.creating.insert(id);
         }
+        self.watch_document_dirs();
         self.write_document_with(id, None, false, true)
     }
 

@@ -93,26 +93,40 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
             send(&batch.into_iter().collect::<Vec<_>>().concat());
         }
     });
+    // 浅层监视符号链接目录（如远端 `/tmp` → `/private/tmp`）时在 Unix 上监视真实路径，并把报告的
+    // 路径换回链接路径，避免与调用方记录的文档路径失配。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "仅在 Unix 上解析符号链接目录，不涉及 Windows \\\\?\\\\ 前缀且不增加 winc-watch 依赖"
+    )]
+    let real = (!recursive && cfg!(unix))
+        .then(|| std::fs::canonicalize(root).ok())
+        .flatten()
+        .filter(|real| real != root);
+    let watched = real.clone().unwrap_or_else(|| root.to_path_buf());
+    let base = root.to_path_buf();
     // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额。
     let config = notify::Config::default().with_follow_symlinks(false);
-    let handler = move |event: notify::Result<notify::Event>| match classify(&event) {
-        Outcome::Send(messages) => {
-            for message in messages {
-                let _ = changes.send(message);
+    let handler = move |event: notify::Result<notify::Event>| {
+        match classify_mapped(&event, &base, real.as_deref()) {
+            Outcome::Send(messages) => {
+                for message in messages {
+                    let _ = changes.send(message);
+                }
             }
-        }
-        Outcome::Rescan => request_rescan(&throttle),
-        // 还在等待发送的变化不再送出，由重新扫描弥补。
-        Outcome::Limit => {
-            send(b"R\0E\0");
-            std::process::exit(1);
+            Outcome::Rescan => request_rescan(&throttle),
+            // 还在等待发送的变化不再送出，由重新扫描弥补。
+            Outcome::Limit => {
+                send(b"R\0E\0");
+                std::process::exit(1);
+            }
         }
     };
     let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
     let watching = if recursive {
-        watch_tree(&mut watcher, root)
+        watch_tree(&mut watcher, &watched)
     } else {
-        watcher.watch(root, RecursiveMode::NonRecursive)
+        watcher.watch(&watched, RecursiveMode::NonRecursive)
     };
     if let Err(error) = watching {
         if matches!(error.kind, ErrorKind::MaxFilesWatch) {
@@ -197,7 +211,16 @@ fn watch_subtree(
 }
 
 /// 判断一次通知要做的事；打开、读取文件不算变化，没有消息要发送。
+#[cfg(test)]
 fn classify(event: &notify::Result<notify::Event>) -> Outcome {
+    classify_mapped(event, Path::new(""), None)
+}
+
+fn classify_mapped(
+    event: &notify::Result<notify::Event>,
+    base: &Path,
+    real: Option<&Path>,
+) -> Outcome {
     match event {
         Ok(event) if event.need_rescan() => Outcome::Rescan,
         Ok(event) if matches!(event.kind, EventKind::Access(_)) => Outcome::Send(Vec::new()),
@@ -206,6 +229,11 @@ fn classify(event: &notify::Result<notify::Event>) -> Outcome {
                 .paths
                 .iter()
                 .map(|path| {
+                    let mapped = real
+                        .and_then(|real| path.strip_prefix(real).ok())
+                        .filter(|_| !path.starts_with(base))
+                        .map(|rest| base.join(rest));
+                    let path = mapped.as_deref().unwrap_or(path);
                     let mut message = vec![b'P'];
                     message.extend_from_slice(&path_bytes(path));
                     message.push(0);
