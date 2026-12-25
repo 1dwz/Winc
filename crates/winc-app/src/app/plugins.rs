@@ -116,8 +116,6 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
-#[cfg(test)]
-pub(in crate::app) use official::SAMPLE_TOOLS;
 pub(crate) use official::{
     CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger, official_debugger_types,
 };

@@ -32,12 +32,18 @@ fn relative_path_directories_are_ignored() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// 示例清单中的语言服务器。
+/// 测试用的语言服务器。
 #[cfg(unix)]
 fn sample_servers() -> winc_config::plugin::Servers {
-    let text = include_str!("../../../../winc-config/testdata/tools.json");
+    let manifest = r#"{"manifestVersion":1,"type":"declarative","id":"a.b","name":"A","version":"1.0.0","winc":">=0.4.0",
+        "permissions":["process"],"contributes":{"languageServers":[
+        {"language":"python","command":"basedpyright-langserver","args":["--stdio"]},
+        {"language":"python","command":"pyright-langserver","args":["--stdio"]},
+        {"language":"rust","command":"rust-analyzer","versionArgs":["--version"],
+        "install":[{"via":"rustup","command":"rustup component add rust-analyzer"}]},
+        {"language":"lua","command":"lua-language-server"}]}}"#;
     winc_config::plugin::Servers::official(&[
-        winc_config::plugin::Plugin::parse(text, "0.4.0").unwrap()
+        winc_config::plugin::Plugin::parse(manifest, "0.4.0").unwrap()
     ])
 }
 

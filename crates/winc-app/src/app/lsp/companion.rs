@@ -285,11 +285,15 @@ mod tests {
 
     const PACKAGE: &str = "@vue/language-server";
 
-    /// Vue 的清单对项目 TypeScript 版本的要求。
-    fn peer() -> &'static Peer {
-        (super::super::catalog::sample().for_language("vue"))
-            .find_map(|server| server.companion.as_ref()?.peer.as_ref())
-            .unwrap()
+    /// Vue 的服务器对项目 TypeScript 版本的要求。
+    fn peer() -> Peer {
+        Peer {
+            package: "typescript".to_owned(),
+            minimum: (5, 0),
+            since: (2, 0),
+            unless: None,
+            message: String::new(),
+        }
     }
 
     #[test]
@@ -304,19 +308,19 @@ mod tests {
 
         std::fs::write(ts_pkg.join("package.json"), r#"{"version":"4.7.4"}"#).unwrap();
         assert_eq!(
-            incompatible_peer(&dir, &vue_pkg, peer()),
+            incompatible_peer(&dir, &vue_pkg, &peer()),
             Some(("4.7.4".into(), "5.0".into()))
         );
         // monorepo 子包下可向上找到提升到根目录的 node_modules/typescript。
         let sub = dir.join("packages/web");
         std::fs::create_dir_all(&sub).unwrap();
         assert_eq!(
-            incompatible_peer(&sub, &vue_pkg, peer()),
+            incompatible_peer(&sub, &vue_pkg, &peer()),
             Some(("4.7.4".into(), "5.0".into()))
         );
 
         std::fs::write(ts_pkg.join("package.json"), r#"{"version":"5.9.3"}"#).unwrap();
-        assert_eq!(incompatible_peer(&dir, &vue_pkg, peer()), None);
+        assert_eq!(incompatible_peer(&dir, &vue_pkg, &peer()), None);
 
         let mut key = ServerKey {
             root: dir.clone(),
@@ -329,7 +333,7 @@ mod tests {
             project: None,
             env: Vec::new(),
         };
-        let unless = peer().unless.as_deref().unwrap();
+        let unless = "tsserver.path";
         assert!(!has_custom_path(&key, unless));
         key.user_options = Some(r#"{"tsserver":{"path":"/opt/ts5/tsserver.js"}}"#.into());
         assert!(has_custom_path(&key, unless));

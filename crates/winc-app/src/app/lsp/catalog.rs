@@ -8,11 +8,21 @@ use winc_lsp::RootMarkers;
 use super::*;
 use crate::app::input::context_menu::MenuTarget;
 
-/// 返回示例清单中的服务器。
+/// 测试用的语言服务器。
 #[cfg(test)]
 pub(super) fn sample() -> &'static Arc<Servers> {
     static SAMPLE: std::sync::LazyLock<Arc<Servers>> = std::sync::LazyLock::new(|| {
-        let plugin = plugin::Plugin::parse(crate::app::plugins::SAMPLE_TOOLS, "0.4.0").unwrap();
+        let manifest = r#"{"manifestVersion":1,"type":"declarative","id":"a.b","name":"A","version":"1.0.0","winc":">=0.4.0",
+            "permissions":["process"],"contributes":{"languageServers":[
+            {"language":"python","command":"basedpyright-langserver","settings":{"python":{"pythonPath":"${project:python}"}}},
+            {"language":"python","command":"pyright-langserver","settings":{"python":{"pythonPath":"${project:python}"}}},
+            {"language":"python","command":"ty","settings":{"ty":{"configuration":{"environment":{"python":"${project:python}"}}}}},
+            {"language":"python","command":"pylsp","settings":{"pylsp":{"plugins":{"jedi":{"environment":"${project:python}"}}}}},
+            {"language":"go","command":"gopls","versionArgs":["version"],
+            "initializationOptions":{"semanticTokens":true},"settings":{"gopls":{"semanticTokens":true}}},
+            {"language":"rust","command":"rust-analyzer","versionArgs":["--version"],
+            "rootMarkers":[{"files":["Cargo.toml"],"pick":"cargoWorkspace"}]}]}}"#;
+        let plugin = plugin::Plugin::parse(manifest, "0.4.0").unwrap();
         Arc::new(Servers::official([&plugin]))
     });
     &SAMPLE
