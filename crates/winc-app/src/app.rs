@@ -259,6 +259,8 @@ pub enum UserEvent {
     PluginsLoaded(Instant, u64, Arc<plugins::PluginCatalog>),
     /// 本机插件目录需要重新读取。
     RefreshPlugins,
+    /// 后台已检查标识为首项的官方插件，次项为是否写入了插件目录。
+    OfficialPlugin(&'static str, bool),
     /// 后台插件命令已结束。
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 后台插件命令运行途中有了待写入输出记录的行。

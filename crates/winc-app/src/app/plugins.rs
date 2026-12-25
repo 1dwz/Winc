@@ -40,6 +40,8 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
+#[allow(dead_code)]
+mod official;
 pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
@@ -115,6 +117,9 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
+pub(crate) use official::{CatalogScope, OfficialInstalls};
+#[allow(unused_imports)]
+pub(in crate::app) use official::{ToolModule, shipped as shipped_plugins};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -143,6 +148,8 @@ pub struct InstalledPlugin {
     manifest: Result<Plugin, String>,
     assets: Arc<CatalogAssets>,
     development: bool,
+    /// 清单与随程序发布的官方插件相同。
+    shipped: bool,
     overridden: bool,
     duplicate: Option<String>,
     docs: docs::PluginDocs,
@@ -176,6 +183,8 @@ impl InstalledPlugin {
         let locales = Arc::new(loaded_locales);
         let docs = docs::PluginDocs::find(&folder);
         let install_stamp = install_stamp(&folder, raw.as_ref().ok());
+        let shipped = !development
+            && (raw.as_ref()).is_ok_and(|plugin| official::is_shipped(&folder, &plugin.id));
         let (raw_manifest, manifest) = match raw {
             Ok(plugin) => {
                 let resolved = locales::resolve(&plugin, &locales, locale);
@@ -190,6 +199,7 @@ impl InstalledPlugin {
             manifest,
             assets: Arc::new(assets),
             development,
+            shipped,
             overridden: false,
             duplicate: None,
             docs,
@@ -217,6 +227,7 @@ impl InstalledPlugin {
             manifest,
             assets: Arc::clone(&self.assets),
             development: self.development,
+            shipped: self.shipped,
             overridden: self.overridden,
             duplicate,
             docs: self.docs.clone(),
@@ -391,8 +402,12 @@ impl PluginCatalog {
         self.plugins.iter().find(|plugin| plugin.folder == folder)
     }
 
-    /// 读取已安装的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
-    pub(crate) fn load(folder: PathBuf, dev: &[PathBuf], active: impl Fn() -> bool) -> Self {
+    /// 读取 `scope` 内的插件。来自相同标识的重复目录只让第一项生效。读取插件目录期间持有其共享锁。
+    pub(crate) fn load_scope(
+        folder: PathBuf,
+        scope: &CatalogScope,
+        active: impl Fn() -> bool,
+    ) -> Self {
         let _shared = install::share_plugins(&folder);
         let locale = crate::current_locale();
         let (mut plugins, problem) = match fs::read_dir(&folder) {
@@ -401,6 +416,7 @@ impl PluginCatalog {
                     .take_while(|_| active())
                     .filter_map(Result::ok)
                     .filter(|entry| entry.kind.is_dir() && install::holds_plugin(&entry.name))
+                    .filter(|entry| scope.reads(&entry.path()))
                     .map(|entry| InstalledPlugin::read(entry.path(), false, locale))
                     .collect::<Vec<_>>(),
                 None,
@@ -409,7 +425,7 @@ impl PluginCatalog {
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
         plugins.extend(
-            dev.iter()
+            (scope.dev.iter())
                 .take_while(|_| active())
                 .map(|path| InstalledPlugin::read(path.clone(), true, locale)),
         );
@@ -446,15 +462,6 @@ impl PluginCatalog {
             dirs.merge(&plugin.reads);
         }
         dirs
-    }
-
-    /// 返回标识为 `id` 的开发插件所在的目录。
-    #[cfg(test)]
-    pub(crate) fn development_folder(&self, id: &str) -> Option<&Path> {
-        let plugin = (self.plugins.iter()).find(|plugin| {
-            plugin.development && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
-        })?;
-        Some(plugin.folder.as_path())
     }
 
     /// 按新的界面语言在内存中重新解析清单文本，不重新读取磁盘。
@@ -669,7 +676,10 @@ impl App {
 
     pub(super) fn plugins_config_changed(&mut self) {
         self.stop_plugin_update_check();
-        if self.plugins_enabled() {
+        if self.plugins_wanted() {
+            if !self.plugins_enabled() {
+                self.keep_official_plugins();
+            }
             if self
                 .plugins
                 .as_ref()
@@ -678,6 +688,7 @@ impl App {
                 self.plugins.get_or_insert_with(Box::default);
                 self.load_project_plugins();
             }
+            self.need_configured_plugins();
             self.refresh_plugins();
         } else {
             self.receive_plugins(None);
@@ -698,7 +709,7 @@ impl App {
             .reset_links
             .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
         self.pointer.settings_plugin_pressed = None;
-        if self.plugins_enabled() {
+        if self.plugins_wanted() {
             let page_kept = self.plugin_page_kept(catalog.as_deref());
             if !page_kept
                 && self
@@ -739,22 +750,8 @@ impl App {
                 self.load_project_plugins();
             }
         } else {
-            if matches!(
-                self.overlays
-                    .form_dialog
-                    .as_ref()
-                    .map(|dialog| &dialog.kind),
-                Some(crate::app::git::form::FormKind::PluginGit(_))
-            ) {
-                self.close_form_dialog();
-            }
-            self.overlays.parked_plugin_input = None;
-            self.close_plugin_input();
-            self.reset_preview_pages();
-            self.detach_pages(None);
-            self.stop_code_plugins();
+            self.close_plugin_module();
             if let Some(mut plugins) = self.plugins.take() {
-                self.preview.pages = Default::default();
                 self.remove_plugin_problems(plugins.problems);
                 if let Some(syntax) = plugins.syntax.take() {
                     syntax.clear();
@@ -774,6 +771,7 @@ impl App {
         if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
+        self.approve_official_plugins();
         self.carry_development_approvals();
         let mut deferred = Vec::new();
         if let Some(plugins) = self.plugins.as_mut() {
@@ -1059,13 +1057,17 @@ impl App {
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let mut summary = vec![current.label().to_owned()];
+        let label = match self.plugin_tools_only(index) {
+            true => t!("settings-plugin-tools-only"),
+            false => current.label(),
+        };
+        let mut summary = vec![label.to_owned()];
         let mut details = Vec::new();
         let (update, check) = self.plugin_update_hint(plugin);
         let mut page = winc_layout::PluginPageRow {
             update,
             name: plugin.name().to_owned(),
-            status: current.label().to_owned(),
+            status: label.to_owned(),
             on: current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
@@ -1275,10 +1277,12 @@ impl App {
             self.save_config();
             return;
         }
-        let approved = self
-            .state
-            .plugin_grants(approval.key(), &approval.version, &approval.permissions)
-            .is_some();
+        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
+        let approved = !(plugin.shipped && !self.config.plugins_active.contains_key(&approval.id))
+            && self
+                .state
+                .plugin_grants(approval.key(), &approval.version, &approval.permissions)
+                .is_some();
         if approved && let Some(key) = requested {
             self.allow_project_plugin(
                 key,

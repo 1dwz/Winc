@@ -287,6 +287,8 @@ pub struct Shared {
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
     /// 各窗口共同使用的语言服务器许可。
     pub(crate) lsp_policy: crate::app::lsp::Policy,
+    /// 各窗口共用的官方插件安装进度。
+    pub(crate) official: crate::app::plugins::OfficialInstalls,
     /// 各窗口共用的保存后命令运行记录。
     pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
@@ -660,7 +662,7 @@ impl Winc {
             app.config_notice(source.user_config_problems());
             app.inherit_config(source);
         }
-        if app.plugins_enabled()
+        if app.plugins_wanted()
             && let Some(catalog) = &self.plugin_catalog
         {
             app.receive_plugins(Some(Arc::clone(catalog)));
@@ -1431,7 +1433,8 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginsLoaded(started, seq, catalog) => {
                 self.apply_plugins(started, seq, catalog)
             }
-            UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::RefreshPlugins => drop(self.refresh_plugin_watch()),
+            UserEvent::OfficialPlugin(id, written) => self.official_plugin_checked(id, written),
             UserEvent::PluginOperation(result) => {
                 self.deliver_plugin_operation(envelope.to, None, *result);
             }

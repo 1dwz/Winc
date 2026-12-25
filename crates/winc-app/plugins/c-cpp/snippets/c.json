@@ -1,0 +1,414 @@
+{
+  "Main": {
+    "prefix": [
+      "main"
+    ],
+    "body": [
+      "int main(void) {",
+      "\t$0",
+      "\treturn 0;",
+      "}"
+    ],
+    "description": "main without arguments"
+  },
+  "Main with arguments": {
+    "prefix": [
+      "maina",
+      "mainargs"
+    ],
+    "body": [
+      "int main(int argc, char *argv[]) {",
+      "\t$0",
+      "\treturn 0;",
+      "}"
+    ],
+    "description": "main with argc and argv"
+  },
+  "Program": {
+    "prefix": [
+      "program"
+    ],
+    "body": [
+      "#include <stdio.h>",
+      "#include <stdlib.h>",
+      "",
+      "int main(void) {",
+      "\t$0",
+      "\treturn EXIT_SUCCESS;",
+      "}"
+    ],
+    "description": "A complete program with stdio.h and stdlib.h"
+  },
+  "Function": {
+    "prefix": [
+      "fn",
+      "func"
+    ],
+    "body": [
+      "${1:void} ${2:name}(${3:void}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function definition"
+  },
+  "Static function": {
+    "prefix": [
+      "sfn"
+    ],
+    "body": [
+      "static ${1:void} ${2:name}(${3:void}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function visible only in this file"
+  },
+  "Struct": {
+    "prefix": [
+      "struct"
+    ],
+    "body": [
+      "struct ${1:name} {",
+      "\t${2:int member};$0",
+      "};"
+    ],
+    "description": "A struct declaration"
+  },
+  "Typedef struct": {
+    "prefix": [
+      "tstruct",
+      "typedef"
+    ],
+    "body": [
+      "typedef struct ${1:Name} {",
+      "\t${2:int member};$0",
+      "} $1;"
+    ],
+    "description": "A struct with a typedef of the same name"
+  },
+  "Linked list node": {
+    "prefix": [
+      "node"
+    ],
+    "body": [
+      "typedef struct ${1:Node} {",
+      "\t${2:int value};",
+      "\tstruct $1 *next;",
+      "} $1;$0"
+    ],
+    "description": "A node of a singly linked list"
+  },
+  "Enum": {
+    "prefix": [
+      "enum"
+    ],
+    "body": [
+      "enum ${1:name} {",
+      "\t${2:FIRST},",
+      "\t$0",
+      "};"
+    ],
+    "description": "An enum declaration"
+  },
+  "Typedef enum": {
+    "prefix": [
+      "tenum"
+    ],
+    "body": [
+      "typedef enum {",
+      "\t${2:FIRST},",
+      "\t$0",
+      "} ${1:Name};"
+    ],
+    "description": "An enum with a typedef"
+  },
+  "For loop": {
+    "prefix": [
+      "for"
+    ],
+    "body": [
+      "for (${1:size_t} ${2:i} = 0; $2 < ${3:n}; $2++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A counting for loop"
+  },
+  "Reverse for loop": {
+    "prefix": [
+      "forr"
+    ],
+    "body": [
+      "for (${1:int} ${2:i} = ${3:n} - 1; $2 >= 0; $2--) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A for loop counting down to 0"
+  },
+  "Array loop": {
+    "prefix": [
+      "fora"
+    ],
+    "body": [
+      "for (size_t ${1:i} = 0; $1 < sizeof ${2:array} / sizeof $2[0]; $1++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Loop over every element of a fixed size array"
+  },
+  "Array length macro": {
+    "prefix": [
+      "arrlen"
+    ],
+    "body": [
+      "#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))$0"
+    ],
+    "description": "A macro for the element count of an array"
+  },
+  "Malloc with check": {
+    "prefix": [
+      "malloc"
+    ],
+    "body": [
+      "${1:int} *${2:p} = malloc(${3:n} * sizeof *$2);",
+      "if ($2 == NULL) {",
+      "\tperror(\"malloc\");",
+      "\t${4:exit(EXIT_FAILURE);}",
+      "}",
+      "$0"
+    ],
+    "description": "Allocate an array and handle a failed allocation. Needs stdlib.h and stdio.h"
+  },
+  "Calloc with check": {
+    "prefix": [
+      "calloc"
+    ],
+    "body": [
+      "${1:int} *${2:p} = calloc(${3:n}, sizeof *$2);",
+      "if ($2 == NULL) {",
+      "\tperror(\"calloc\");",
+      "\t${4:exit(EXIT_FAILURE);}",
+      "}",
+      "$0"
+    ],
+    "description": "Allocate a zeroed array and handle a failed allocation"
+  },
+  "Realloc with check": {
+    "prefix": [
+      "realloc"
+    ],
+    "body": [
+      "${1:int} *${2:tmp} = realloc(${3:p}, ${4:n} * sizeof *$3);",
+      "if ($2 == NULL) {",
+      "\tperror(\"realloc\");",
+      "\t${5:free($3);}",
+      "\t${6:exit(EXIT_FAILURE);}",
+      "}",
+      "$3 = $2;",
+      "$0"
+    ],
+    "description": "Resize an allocation without losing the old pointer on failure"
+  },
+  "Open file": {
+    "prefix": [
+      "fopen"
+    ],
+    "body": [
+      "FILE *${1:fp} = fopen(${2:\"input.txt\"}, \"${3|r,w,a,rb,wb,ab,r+,w+|}\");",
+      "if ($1 == NULL) {",
+      "\tperror($2);",
+      "\t${4:return 1;}",
+      "}",
+      "$0",
+      "fclose($1);"
+    ],
+    "description": "Open a file, report an error if it fails, and close it"
+  },
+  "Read lines": {
+    "prefix": [
+      "readlines",
+      "fgets"
+    ],
+    "body": [
+      "char ${1:line}[${2:256}];",
+      "while (fgets($1, sizeof $1, ${3:fp}) != NULL) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Read a file line by line with fgets"
+  },
+  "Printf": {
+    "prefix": [
+      "printf"
+    ],
+    "body": [
+      "printf(\"${1:%d}\\n\"${2:, ${3:value}});$0"
+    ],
+    "description": "printf with a newline"
+  },
+  "Print to stderr": {
+    "prefix": [
+      "eprintf",
+      "fprintf"
+    ],
+    "body": [
+      "fprintf(stderr, \"${1:error: %s}\\n\"${2:, ${3:message}});$0"
+    ],
+    "description": "fprintf to standard error"
+  },
+  "Debug print": {
+    "prefix": [
+      "dbg",
+      "pdbg"
+    ],
+    "body": [
+      "fprintf(stderr, \"%s:%d: ${1:x} = %${2|d,ld,zu,f,s,p,c,x|}\\n\", __FILE__, __LINE__, $1);$0"
+    ],
+    "description": "Print a variable with the file and line to standard error"
+  },
+  "Scanf with check": {
+    "prefix": [
+      "scanf"
+    ],
+    "body": [
+      "if (scanf(\"${1:%d}\", &${2:x}) != ${3:1}) {",
+      "\t${4:return 1;}",
+      "}",
+      "$0"
+    ],
+    "description": "Read input with scanf and check how many values were read"
+  },
+  "Compare function for qsort": {
+    "prefix": [
+      "cmp",
+      "qsortcmp"
+    ],
+    "body": [
+      "static int ${1:compare}(const void *a, const void *b) {",
+      "\t${2:int} x = *(const $2 *)a;",
+      "\t$2 y = *(const $2 *)b;",
+      "\treturn (x > y) - (x < y);",
+      "}",
+      "$0"
+    ],
+    "description": "A comparison function for qsort and bsearch"
+  },
+  "Measure time": {
+    "prefix": [
+      "clock",
+      "timeit"
+    ],
+    "body": [
+      "clock_t ${1:start} = clock();",
+      "$0",
+      "printf(\"elapsed: %.3f s\\n\", (double)(clock() - $1) / CLOCKS_PER_SEC);"
+    ],
+    "description": "Measure processor time with clock. Needs time.h"
+  },
+  "Extern C guard": {
+    "prefix": [
+      "externc"
+    ],
+    "body": [
+      "#ifdef __cplusplus",
+      "extern \"C\" {",
+      "#endif",
+      "",
+      "$0",
+      "",
+      "#ifdef __cplusplus",
+      "}",
+      "#endif"
+    ],
+    "description": "Make the declarations of a C header usable from C++"
+  },
+  "Include system header": {
+    "prefix": [
+      "inc"
+    ],
+    "body": [
+      "#include <${1:stdio.h}>$0"
+    ],
+    "description": "#include with angle brackets"
+  },
+  "Include local header": {
+    "prefix": [
+      "incq"
+    ],
+    "body": [
+      "#include \"${1:$TM_FILENAME_BASE.h}\"$0"
+    ],
+    "description": "#include with quotes"
+  },
+  "Header guard": {
+    "prefix": [
+      "guard",
+      "ifndef"
+    ],
+    "body": [
+      "#ifndef ${1:${TM_FILENAME/([A-Za-z0-9]+)|([^A-Za-z0-9]+)/${1:/upcase}${2:+_}/g}}",
+      "#define $1",
+      "",
+      "$0",
+      "",
+      "#endif /* $1 */"
+    ],
+    "description": "An include guard named after the file"
+  },
+  "Pragma once": {
+    "prefix": [
+      "once"
+    ],
+    "body": [
+      "#pragma once",
+      "",
+      "$0"
+    ],
+    "description": "Include the header only once. Supported by GCC, Clang and MSVC"
+  },
+  "Define macro": {
+    "prefix": [
+      "def"
+    ],
+    "body": [
+      "#define ${1:NAME} ${2:value}$0"
+    ],
+    "description": "A #define"
+  },
+  "Ifdef block": {
+    "prefix": [
+      "ifdef"
+    ],
+    "body": [
+      "#ifdef ${1:DEBUG}",
+      "$0",
+      "#endif"
+    ],
+    "description": "Code compiled only when a macro is defined"
+  },
+  "Switch": {
+    "prefix": [
+      "switch"
+    ],
+    "body": [
+      "switch (${1:value}) {",
+      "case ${2:0}:",
+      "\t$3",
+      "\tbreak;",
+      "default:",
+      "\t$0",
+      "\tbreak;",
+      "}"
+    ],
+    "description": "A switch with one case and a default"
+  },
+  "Do while": {
+    "prefix": [
+      "do"
+    ],
+    "body": [
+      "do {",
+      "\t$0",
+      "} while (${1:condition});"
+    ],
+    "description": "A do while loop"
+  }
+}

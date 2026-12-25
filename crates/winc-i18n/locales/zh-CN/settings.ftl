@@ -867,6 +867,7 @@ settings-plugin-settings-palette = { $name }：打开插件设置
 settings-plugin-remove = 移除
 settings-plugin-on = 已开启
 settings-plugin-off = 已关闭
+settings-plugin-tools-only = 仅语言工具
 settings-plugin-project-off = 在当前项目中关闭
 settings-plugin-project-pending = 项目请求开启
 settings-plugin-incompatible = 不兼容

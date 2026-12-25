@@ -1,0 +1,16 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.qml",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.3.1030",
+  "description": "%plugin.description%",
+  "categories": ["languages"],
+  "permissions": [],
+  "contributes": {
+    "languageServers": []
+  }
+}

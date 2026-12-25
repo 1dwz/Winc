@@ -1,0 +1,263 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.go",
+  "name": "%plugin.name%",
+  "version": "1.2.0",
+  "winc": ">=0.3.1030",
+  "description": "%plugin.description%",
+  "permissions": [
+    { "kind": "process", "command": "go" },
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "powershell" }
+  ],
+  "problemPatterns": {
+    "run": [
+      "winc:go",
+      {
+        "regexp": "^\\s+(((?:/|[A-Za-z]:[\\\\/])\\S*?\\.go):(\\d+)(?: \\+0x[0-9a-f]+)?)$",
+        "file": 2,
+        "line": 3,
+        "message": 1
+      }
+    ]
+  },
+  "contributes": {
+    "inputs": [
+      {
+        "key": "runArgs",
+        "title": "%input.runArgs.title%",
+        "description": "%input.runArgs.description%",
+        "type": "text",
+        "placeholder": "%input.runArgs.placeholder%",
+        "required": false
+      },
+      {
+        "key": "testPattern",
+        "title": "%input.testPattern.title%",
+        "description": "%input.testPattern.description%",
+        "type": "text",
+        "placeholder": "%input.testPattern.placeholder%"
+      }
+    ],
+    "commands": [
+      {
+        "id": "run-file",
+        "title": "%command.runFile%",
+        "shell": false,
+        "command": "go",
+        "args": ["run", "${file:path}"],
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "file",
+        "when": { "extensions": ["go"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "run-package",
+        "title": "%command.runPackage%",
+        "shell": false,
+        "command": "go",
+        "args": ["run", "."],
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["go"], "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "run-package-args",
+        "title": "%command.runPackageArgs%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": ["-c", "set -f\nexec go run . $1", "sh", "${input:runArgs}"],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $a = @($env:PLUGIN_ARGS -split '\\s+' | Where-Object { $_ }); go run . @a; exit $LASTEXITCODE"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_ARGS": "${input:runArgs}" } },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["go"], "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "run-tests",
+        "title": "%command.runTests%",
+        "shell": false,
+        "command": "go",
+        "args": ["test", "./..."],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "test-package",
+        "title": "%command.testPackage%",
+        "shell": false,
+        "command": "go",
+        "args": ["test", "."],
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["go"], "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "test-at-cursor",
+        "title": "%command.testAtCursor%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "f=$1 line=$2\nname=$(awk -v n=\"$line\" 'NR > n { exit } match($0, /^func[ \\t]+(Test|Benchmark|Example|Fuzz)[A-Za-z0-9_]*/) { s = substr($0, RSTART, RLENGTH); sub(/^func[ \\t]+/, \"\", s); name = s } END { print name }' \"$f\")\nif [ -z \"$name\" ]; then echo \"No Test, Benchmark, Example or Fuzz function found at or above line $line\" >&2; exit 1; fi\ncase $name in\nBenchmark*) set -- go test -run '^$' -bench \"^$name\\$\" . ;;\n*) set -- go test -run \"^$name\\$\" . ;;\nesac\necho \"$*\"\nexec \"$@\"",
+            "sh",
+            "${file:path}",
+            "${file:line}"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $n = [int]$env:PLUGIN_LINE; $name = $null; $i = 0; foreach ($l in [IO.File]::ReadLines($env:PLUGIN_FILE)) { $i++; if ($i -gt $n) { break }; if ($l -cmatch '^func\\s+((Test|Benchmark|Example|Fuzz)[A-Za-z0-9_]*)') { $name = $Matches[1] } }; if (-not $name) { [Console]::Error.WriteLine('No Test, Benchmark, Example or Fuzz function found at or above line ' + $n); exit 1 }; if ($name.StartsWith('Benchmark')) { $a = @('test', '-run', '^$', '-bench', ('^' + $name + '$'), '.') } else { $a = @('test', '-run', ('^' + $name + '$'), '.') }; Write-Output ('go ' + ($a -join ' ')); go @a; exit $LASTEXITCODE"
+          ]
+        },
+        "env": {
+          "default": {},
+          "windows": { "PLUGIN_FILE": "${file:path}", "PLUGIN_LINE": "${file:line}" }
+        },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["go"], "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "test-matching",
+        "title": "%command.testMatching%",
+        "shell": false,
+        "command": "go",
+        "args": ["test", "-run", "${input:testPattern}", "./..."],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "build",
+        "title": "%command.build%",
+        "shell": false,
+        "command": "go",
+        "args": ["build", "./..."],
+        "cwd": "${project:root}",
+        "in": "background",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] },
+        "problemPattern": "winc:go"
+      },
+      {
+        "id": "vet",
+        "title": "%command.vet%",
+        "shell": false,
+        "command": "go",
+        "args": ["vet", "./..."],
+        "cwd": "${project:root}",
+        "in": "background",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] },
+        "problemPattern": "winc:go"
+      },
+      {
+        "id": "fmt",
+        "title": "%command.fmt%",
+        "shell": false,
+        "command": "go",
+        "args": ["fmt", "./..."],
+        "cwd": "${project:root}",
+        "in": "background",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] }
+      },
+      {
+        "id": "generate",
+        "title": "%command.generate%",
+        "shell": false,
+        "command": "go",
+        "args": ["generate", "./..."],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] },
+        "problemPattern": "run"
+      },
+      {
+        "id": "mod-tidy",
+        "title": "%command.modTidy%",
+        "shell": false,
+        "command": "go",
+        "args": ["mod", "tidy"],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "projectFiles": ["go.mod"] }
+      }
+    ],
+    "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.go.run-file", "language": "go" }],
+    "buttons": [
+      {
+        "command": "winc.go.run-file",
+        "where": "toolbar",
+        "title": "%button.runFile%",
+        "icon": "winc:run",
+        "when": { "languages": ["go"] }
+      },
+      {
+        "command": "winc.go.test-package",
+        "where": "toolbar",
+        "title": "%button.testPackage%",
+        "icon": "winc:test",
+        "when": { "languages": ["go"], "projectFiles": ["go.mod"] }
+      },
+      {
+        "command": "winc.go.vet",
+        "where": "toolbar",
+        "title": "%button.vet%",
+        "icon": "icons/lint.svg",
+        "when": { "languages": ["go"], "projectFiles": ["go.mod"] }
+      }
+    ],
+    "menus": [
+      {
+        "command": "winc.go.run-file",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.runFile%",
+        "when": { "extensions": ["go"] }
+      },
+      { "command": "winc.go.run-package", "where": ["file", "tab", "editor"], "title": "%menu.runPackage%" },
+      {
+        "command": "winc.go.run-package-args",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.runPackageArgs%"
+      },
+      { "command": "winc.go.test-package", "where": ["file", "tab", "editor"], "title": "%menu.testPackage%" },
+      { "command": "winc.go.test-at-cursor", "where": ["editor"], "title": "%menu.testAtCursor%" },
+      { "command": "winc.go.run-tests", "where": ["folder"], "title": "%menu.runTests%" },
+      { "command": "winc.go.test-matching", "where": ["folder"], "title": "%menu.testMatching%" },
+      { "command": "winc.go.build", "where": ["folder"], "title": "%menu.build%" },
+      { "command": "winc.go.vet", "where": ["folder"], "title": "%menu.vet%" },
+      { "command": "winc.go.fmt", "where": ["folder"], "title": "%menu.fmt%" },
+      { "command": "winc.go.generate", "where": ["folder"], "title": "%menu.generate%" },
+      { "command": "winc.go.mod-tidy", "where": ["folder"], "title": "%menu.modTidy%" }
+    ],
+    "snippets": [{ "language": "go", "path": "snippets/go.json" }]
+  }
+}

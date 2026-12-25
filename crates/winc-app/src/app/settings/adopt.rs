@@ -93,7 +93,9 @@ impl App {
             || old.plugins_active != new.plugins_active
             || old.plugins_settings != new.plugins_settings
             || old.plugins_dev != new.plugins_dev
-            || old.plugins_check_updates != new.plugins_check_updates;
+            || old.plugins_check_updates != new.plugins_check_updates
+            || lsp_module
+            || debug_module;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let lsp_auto_start = old.lsp_auto_start != Some(true) && new.lsp_auto_start == Some(true);

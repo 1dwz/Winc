@@ -1,0 +1,482 @@
+{
+  "Main guard": {
+    "prefix": [
+      "main",
+      "ifmain"
+    ],
+    "body": [
+      "def main() -> None:",
+      "\t${1:pass}",
+      "",
+      "",
+      "if __name__ == \"__main__\":",
+      "\tmain()",
+      "$0"
+    ],
+    "description": "A main function called when the module runs as a script"
+  },
+  "Dataclass": {
+    "prefix": [
+      "dataclass",
+      "dc"
+    ],
+    "body": [
+      "@dataclass",
+      "class ${1:Name}:",
+      "\t${2:field}: ${3:int}",
+      "\t$0"
+    ],
+    "description": "A dataclass. Needs `from dataclasses import dataclass`."
+  },
+  "Argparse skeleton": {
+    "prefix": [
+      "argparse",
+      "cli"
+    ],
+    "body": [
+      "import argparse",
+      "",
+      "",
+      "def main() -> None:",
+      "\tparser = argparse.ArgumentParser(description=\"${1:Describe the program.}\")",
+      "\tparser.add_argument(\"${2:path}\", help=\"${3:input file}\")",
+      "\tparser.add_argument(\"-v\", \"--verbose\", action=\"store_true\", help=\"print more output\")",
+      "\targs = parser.parse_args()",
+      "\t$0",
+      "",
+      "",
+      "if __name__ == \"__main__\":",
+      "\tmain()"
+    ],
+    "description": "A command line script that parses arguments with argparse"
+  },
+  "Asyncio main": {
+    "prefix": [
+      "amain",
+      "asyncmain"
+    ],
+    "body": [
+      "import asyncio",
+      "",
+      "",
+      "async def main() -> None:",
+      "\t${1:pass}",
+      "",
+      "",
+      "if __name__ == \"__main__\":",
+      "\tasyncio.run(main())",
+      "$0"
+    ],
+    "description": "An async main function run with asyncio.run"
+  },
+  "Function": {
+    "prefix": [
+      "def",
+      "fn"
+    ],
+    "body": [
+      "def ${1:name}(${2:arg}: ${3:int}) -> ${4:None}:",
+      "\t${0:pass}"
+    ],
+    "description": "A function with type hints"
+  },
+  "Async function": {
+    "prefix": [
+      "adef"
+    ],
+    "body": [
+      "async def ${1:name}(${2}) -> ${3:None}:",
+      "\t${0:pass}"
+    ],
+    "description": "An async function"
+  },
+  "Method": {
+    "prefix": [
+      "defs",
+      "method"
+    ],
+    "body": [
+      "def ${1:name}(self${2}) -> ${3:None}:",
+      "\t${0:pass}"
+    ],
+    "description": "A method"
+  },
+  "Docstring": {
+    "prefix": [
+      "doc",
+      "docstring"
+    ],
+    "body": [
+      "\"\"\"${1:Summary.}",
+      "",
+      "Args:",
+      "\t${2:name}: ${3:Description.}",
+      "",
+      "Returns:",
+      "\t${4:Description.}",
+      "\"\"\"$0"
+    ],
+    "description": "A docstring in Google style"
+  },
+  "Class": {
+    "prefix": [
+      "class"
+    ],
+    "body": [
+      "class ${1:Name}:",
+      "\tdef __init__(self${2:, value: int}) -> None:",
+      "\t\t${3:self.value = value}$0"
+    ],
+    "description": "A class with an __init__ method"
+  },
+  "Classmethod": {
+    "prefix": [
+      "cm",
+      "classmethod"
+    ],
+    "body": [
+      "@classmethod",
+      "def ${1:from_dict}(cls, ${2:data}: ${3:dict}) -> ${4:Self}:",
+      "\t${0:return cls()}"
+    ],
+    "description": "A classmethod. Self needs Python 3.11 or typing_extensions"
+  },
+  "Staticmethod": {
+    "prefix": [
+      "sm",
+      "staticmethod"
+    ],
+    "body": [
+      "@staticmethod",
+      "def ${1:name}(${2}) -> ${3:None}:",
+      "\t${0:pass}"
+    ],
+    "description": "A staticmethod"
+  },
+  "Property": {
+    "prefix": [
+      "prop",
+      "property"
+    ],
+    "body": [
+      "@property",
+      "def ${1:name}(self) -> ${2:int}:",
+      "\treturn self._$1",
+      "",
+      "@$1.setter",
+      "def $1(self, value: $2) -> None:",
+      "\tself._$1 = value$0"
+    ],
+    "description": "A property with a getter and a setter"
+  },
+  "Repr": {
+    "prefix": [
+      "repr"
+    ],
+    "body": [
+      "def __repr__(self) -> str:",
+      "\treturn f\"{type(self).__name__}(${1:value}={self.$1!r})\"$0"
+    ],
+    "description": "A __repr__ method"
+  },
+  "Enum": {
+    "prefix": [
+      "enum"
+    ],
+    "body": [
+      "class ${1:Color}(${2|Enum,StrEnum,IntEnum|}):",
+      "\t${3:RED} = ${4:auto()}",
+      "\t$0"
+    ],
+    "description": "An enum. Needs from enum import Enum, auto"
+  },
+  "Protocol": {
+    "prefix": [
+      "protocol"
+    ],
+    "body": [
+      "class ${1:Readable}(Protocol):",
+      "\tdef ${2:read}(self${3}) -> ${4:bytes}: ...",
+      "$0"
+    ],
+    "description": "A typing.Protocol for structural typing"
+  },
+  "TypedDict": {
+    "prefix": [
+      "typeddict",
+      "td"
+    ],
+    "body": [
+      "class ${1:Movie}(TypedDict):",
+      "\t${2:title}: ${3:str}",
+      "\t$0"
+    ],
+    "description": "A typing.TypedDict"
+  },
+  "Context manager function": {
+    "prefix": [
+      "ctxm",
+      "contextmanager"
+    ],
+    "body": [
+      "@contextmanager",
+      "def ${1:managed}(${2}):",
+      "\t${3:resource = acquire()}",
+      "\ttry:",
+      "\t\tyield ${4:resource}",
+      "\tfinally:",
+      "\t\t${5:release(resource)}$0"
+    ],
+    "description": "A context manager written as a generator. Needs from contextlib import contextmanager"
+  },
+  "Context manager class": {
+    "prefix": [
+      "ctxc",
+      "enterexit"
+    ],
+    "body": [
+      "def __enter__(self) -> Self:",
+      "\t${1:return self}",
+      "",
+      "def __exit__(self, exc_type, exc, tb) -> None:",
+      "\t${0:pass}"
+    ],
+    "description": "__enter__ and __exit__ methods"
+  },
+  "With open": {
+    "prefix": [
+      "with",
+      "open"
+    ],
+    "body": [
+      "with open(${1:\"file.txt\"}, \"${2|r,w,a,rb,wb|}\"${3:, encoding=\"utf-8\"}) as ${4:f}:",
+      "\t${0:data = $4.read()}"
+    ],
+    "description": "Open a file in a with block"
+  },
+  "Path": {
+    "prefix": [
+      "path"
+    ],
+    "body": [
+      "${1:here} = Path(__file__).resolve().parent$0"
+    ],
+    "description": "The folder of the current file. Needs from pathlib import Path"
+  },
+  "Read text file": {
+    "prefix": [
+      "readtext"
+    ],
+    "body": [
+      "${1:text} = Path(${2:\"file.txt\"}).read_text(encoding=\"utf-8\")$0"
+    ],
+    "description": "Read a whole text file with pathlib"
+  },
+  "For enumerate": {
+    "prefix": [
+      "fore",
+      "enumerate"
+    ],
+    "body": [
+      "for ${1:i}, ${2:item} in enumerate(${3:items}):",
+      "\t$0"
+    ],
+    "description": "Loop with an index"
+  },
+  "For dict items": {
+    "prefix": [
+      "fori",
+      "items"
+    ],
+    "body": [
+      "for ${1:key}, ${2:value} in ${3:mapping}.items():",
+      "\t$0"
+    ],
+    "description": "Loop over the keys and values of a dict"
+  },
+  "List comprehension": {
+    "prefix": [
+      "lc",
+      "listcomp"
+    ],
+    "body": [
+      "[${1:x} for ${2:x} in ${3:items}${4: if ${5:condition}}]$0"
+    ],
+    "description": "A list comprehension"
+  },
+  "Dict comprehension": {
+    "prefix": [
+      "dictc",
+      "dictcomp"
+    ],
+    "body": [
+      "{${1:key}: ${2:value} for $1, $2 in ${3:mapping}.items()}$0"
+    ],
+    "description": "A dict comprehension"
+  },
+  "Set comprehension": {
+    "prefix": [
+      "setc",
+      "setcomp"
+    ],
+    "body": [
+      "{${1:x} for ${2:x} in ${3:items}}$0"
+    ],
+    "description": "A set comprehension"
+  },
+  "Try except": {
+    "prefix": [
+      "try"
+    ],
+    "body": [
+      "try:",
+      "\t${1:pass}",
+      "except ${2:Exception} as ${3:e}:",
+      "\t${0:raise}"
+    ],
+    "description": "A try block with one except clause"
+  },
+  "Try except finally": {
+    "prefix": [
+      "tryf"
+    ],
+    "body": [
+      "try:",
+      "\t${1:pass}",
+      "except ${2:Exception} as ${3:e}:",
+      "\t${4:raise}",
+      "finally:",
+      "\t${0:pass}"
+    ],
+    "description": "A try block with except and finally clauses"
+  },
+  "Logging setup": {
+    "prefix": [
+      "logging",
+      "logsetup"
+    ],
+    "body": [
+      "import logging",
+      "",
+      "logging.basicConfig(",
+      "\tlevel=logging.${1|INFO,DEBUG,WARNING,ERROR|},",
+      "\tformat=\"%(asctime)s %(levelname)s %(name)s: %(message)s\",",
+      ")",
+      "logger = logging.getLogger(__name__)",
+      "$0"
+    ],
+    "description": "Configure logging and create a module logger"
+  },
+  "Logger": {
+    "prefix": [
+      "logger"
+    ],
+    "body": [
+      "logger = logging.getLogger(__name__)$0"
+    ],
+    "description": "A logger named after the module"
+  },
+  "Debug print": {
+    "prefix": [
+      "pd",
+      "dbg"
+    ],
+    "body": [
+      "print(f\"{${1:value}=}\")$0"
+    ],
+    "description": "Print an expression and its value with an f-string. Needs Python 3.8"
+  },
+  "Measure time": {
+    "prefix": [
+      "timer",
+      "perf"
+    ],
+    "body": [
+      "${1:start} = time.perf_counter()",
+      "$0",
+      "print(f\"elapsed: {time.perf_counter() - $1:.3f} s\")"
+    ],
+    "description": "Measure elapsed time. Needs import time"
+  },
+  "Subprocess run": {
+    "prefix": [
+      "subprocess",
+      "run"
+    ],
+    "body": [
+      "${1:result} = subprocess.run([${2:\"ls\", \"-l\"}], check=True, capture_output=True, text=True)$0"
+    ],
+    "description": "Run a program and capture its output. Needs import subprocess"
+  },
+  "Pytest test": {
+    "prefix": [
+      "test",
+      "deftest"
+    ],
+    "body": [
+      "def test_${1:name}() -> None:",
+      "\t${0:assert True}"
+    ],
+    "description": "A pytest test function"
+  },
+  "Pytest fixture": {
+    "prefix": [
+      "fixture"
+    ],
+    "body": [
+      "@pytest.fixture",
+      "def ${1:name}()${2: -> ${3:int}}:",
+      "\t${0:return 1}"
+    ],
+    "description": "A pytest fixture"
+  },
+  "Pytest parametrize": {
+    "prefix": [
+      "param",
+      "parametrize"
+    ],
+    "body": [
+      "@pytest.mark.parametrize(",
+      "\t(\"${1:value}\", \"${2:expected}\"),",
+      "\t[",
+      "\t\t(${3:1}, ${4:1}),",
+      "\t],",
+      ")",
+      "def test_${5:name}($1, $2) -> None:",
+      "\t${0:assert $1 == $2}"
+    ],
+    "description": "A parametrized pytest test"
+  },
+  "Pytest raises": {
+    "prefix": [
+      "raises"
+    ],
+    "body": [
+      "with pytest.raises(${1:ValueError}${2:, match=\"${3:message}\"}):",
+      "\t$0"
+    ],
+    "description": "Check that a block raises an exception"
+  },
+  "Unittest TestCase": {
+    "prefix": [
+      "testcase",
+      "unittest"
+    ],
+    "body": [
+      "import unittest",
+      "",
+      "",
+      "class Test${1:Name}(unittest.TestCase):",
+      "\tdef setUp(self) -> None:",
+      "\t\t${2:pass}",
+      "",
+      "\tdef test_${3:something}(self) -> None:",
+      "\t\t${0:self.assertTrue(True)}",
+      "",
+      "",
+      "if __name__ == \"__main__\":",
+      "\tunittest.main()"
+    ],
+    "description": "A unittest test case that can run as a script"
+  }
+}

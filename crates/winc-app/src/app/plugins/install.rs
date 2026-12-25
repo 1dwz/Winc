@@ -373,7 +373,10 @@ fn free_folder(root: &Path, id: &str) -> PathBuf {
     path
 }
 
-fn installed(root: &Path, id: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
+pub(super) fn installed(
+    root: &Path,
+    id: &str,
+) -> Result<Option<(PathBuf, Option<String>)>, String> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if fs::is_absent(&error) => return Ok(None),
@@ -450,7 +453,7 @@ fn prepare_plugin_at(
     })
 }
 
-fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
+pub(super) fn prepare_folder(folder: PathBuf, root: &Path) -> Result<InstallPlugin, String> {
     let folder = canonicalize(&folder).map_err(path_problem(&folder))?;
     let plugin = read_localized_manifest(&folder)?;
     prepare_plugin_at(folder, root, None, plugin)
@@ -750,7 +753,7 @@ fn place_binary(data: &Path, binary: &Binary, bytes: &[u8]) -> Result<(), String
     fs::create_new(&digest, binary.sha256.as_bytes()).map_err(path_problem(&digest))
 }
 
-fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
+pub(super) fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
     let InstallPlugin {
         source,
         archive,
@@ -1369,7 +1372,12 @@ impl App {
                         .shared
                         .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                     self.forget_plugin_update(&id);
-                    self.config.plugins_active.remove(&id);
+                    // 官方插件记为关闭，不再自动安装。
+                    if official::is_official(&id) {
+                        self.config.plugins_active.insert(id.clone(), false);
+                    } else {
+                        self.config.plugins_active.remove(&id);
+                    }
                     self.forget_all_plugin_secrets(&id);
                     self.save_config();
                 }

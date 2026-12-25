@@ -1,0 +1,4 @@
+{
+  "plugin.name": "QML",
+  "plugin.description": "通过 QML 语言服务器为 QML 文件提供补全、诊断和跳转。"
+}

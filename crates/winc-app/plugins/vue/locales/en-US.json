@@ -1,0 +1,4 @@
+{
+  "plugin.name": "Vue",
+  "plugin.description": "Completion, diagnostics and navigation for Vue files through the Vue language server."
+}

@@ -1,6 +1,7 @@
 //! 设置中的开关：读出当前的状态，切换并让改动生效。
 
 use super::*;
+use crate::app::plugins::ToolModule;
 
 impl App {
     /// 开关 `setting` 当前是否开启。
@@ -339,7 +340,12 @@ impl App {
                 }
             }
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
-            Setting::LspModule => self.config.lsp_enabled = Some(on),
+            Setting::LspModule => {
+                self.config.lsp_enabled = Some(on);
+                if on {
+                    self.enable_official_plugins(ToolModule::Lsp);
+                }
+            }
             Setting::PluginsModule => {
                 if !on && self.keep_editing_pages_anywhere(None) {
                     return;
@@ -348,6 +354,9 @@ impl App {
             }
             Setting::DebugModule => {
                 self.config.debug_enabled = Some(on);
+                if on {
+                    self.enable_official_plugins(ToolModule::Debug);
+                }
                 if on && !self.terminal_enabled() {
                     self.config.terminal_enabled = Some(true);
                     self.reload_run_configs();
@@ -482,7 +491,11 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::PluginsModule | Setting::PluginCheckUpdates
+            Setting::PluginsModule
+                | Setting::PluginCheckUpdates
+                | Setting::LspModule
+                | Setting::DebugModule
+                | Setting::TerminalModule
         ) {
             self.plugins_config_changed();
         }

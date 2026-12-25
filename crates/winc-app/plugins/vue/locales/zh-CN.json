@@ -1,0 +1,4 @@
+{
+  "plugin.name": "Vue",
+  "plugin.description": "通过 Vue 语言服务器为 Vue 文件提供补全、诊断和跳转。"
+}

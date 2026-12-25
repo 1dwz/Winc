@@ -1,0 +1,21 @@
+{
+  "plugin.name": "LaTeX",
+  "plugin.description": "使用 latexmk 将 LaTeX 文档编译为 PDF，在每次保存后重新编译，以及清理辅助文件。",
+
+  "setting.engine.title": "TeX 引擎",
+  "setting.engine.description": "latexmk 所使用的引擎。XeLaTeX 与 LuaLaTeX 支持 Unicode 文本和系统字体，包括中文、日文与韩文。",
+  "setting.engine.pdf": "pdfLaTeX",
+  "setting.engine.xelatex": "XeLaTeX",
+  "setting.engine.lualatex": "LuaLaTeX",
+
+  "command.buildPdf": "LaTeX：编译 PDF",
+  "command.watch": "LaTeX：监视并重新编译",
+  "command.clean": "LaTeX：清理辅助文件",
+
+  "button.buildPdf": "编译 PDF",
+  "button.watch": "监视并重新编译",
+
+  "menu.buildPdf": "编译 PDF",
+  "menu.watch": "监视并重新编译",
+  "menu.clean": "清理辅助文件"
+}

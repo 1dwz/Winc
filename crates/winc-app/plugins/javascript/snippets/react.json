@@ -1,0 +1,59 @@
+{
+  "useState": {
+    "prefix": [
+      "us",
+      "usestate"
+    ],
+    "body": [
+      "const [${1:value}, set${1/(.*)/${1:/capitalize}/}] = useState(${2:initial})$0"
+    ],
+    "description": "A React state variable and its setter"
+  },
+  "useEffect": {
+    "prefix": [
+      "ue",
+      "useeffect"
+    ],
+    "body": [
+      "useEffect(() => {",
+      "\t${1}",
+      "\treturn () => {",
+      "\t\t${2}",
+      "\t}",
+      "}, [${3}])$0"
+    ],
+    "description": "A React effect with a cleanup function"
+  },
+  "useRef": {
+    "prefix": [
+      "uref",
+      "useref"
+    ],
+    "body": [
+      "const ${1:ref} = useRef(${2:null})$0"
+    ],
+    "description": "A React ref"
+  },
+  "useMemo": {
+    "prefix": [
+      "umemo",
+      "usememo"
+    ],
+    "body": [
+      "const ${1:value} = useMemo(() => ${2:compute()}, [${3}])$0"
+    ],
+    "description": "A memoized value"
+  },
+  "useCallback": {
+    "prefix": [
+      "ucb",
+      "usecallback"
+    ],
+    "body": [
+      "const ${1:handle} = useCallback((${2}) => {",
+      "\t$0",
+      "}, [${3}])"
+    ],
+    "description": "A memoized callback"
+  }
+}

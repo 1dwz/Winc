@@ -1,0 +1,480 @@
+{
+  "Main": {
+    "prefix": [
+      "main"
+    ],
+    "body": [
+      "int main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "main without arguments"
+  },
+  "Main with arguments": {
+    "prefix": [
+      "maina",
+      "mainargs"
+    ],
+    "body": [
+      "int main(int argc, char* argv[]) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "main with argc and argv"
+  },
+  "Program": {
+    "prefix": [
+      "program"
+    ],
+    "body": [
+      "#include <iostream>",
+      "",
+      "int main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A complete program with iostream"
+  },
+  "Fast IO": {
+    "prefix": [
+      "fastio"
+    ],
+    "body": [
+      "std::ios::sync_with_stdio(false);",
+      "std::cin.tie(nullptr);",
+      "$0"
+    ],
+    "description": "Faster iostream input and output, for example in competitive programming"
+  },
+  "Function": {
+    "prefix": [
+      "fn",
+      "func"
+    ],
+    "body": [
+      "${1:void} ${2:name}(${3}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function definition"
+  },
+  "Class": {
+    "prefix": [
+      "class"
+    ],
+    "body": [
+      "class ${1:$TM_FILENAME_BASE} {",
+      "public:",
+      "\t$1();",
+      "",
+      "private:",
+      "\t$0",
+      "};"
+    ],
+    "description": "A class with a constructor and a private section"
+  },
+  "Class with rule of five": {
+    "prefix": [
+      "class5",
+      "rule5"
+    ],
+    "body": [
+      "class ${1:$TM_FILENAME_BASE} {",
+      "public:",
+      "\t$1();",
+      "\t~$1();",
+      "\t$1(const $1& other);",
+      "\t$1& operator=(const $1& other);",
+      "\t$1($1&& other) noexcept;",
+      "\t$1& operator=($1&& other) noexcept;",
+      "",
+      "private:",
+      "\t$0",
+      "};"
+    ],
+    "description": "A class that declares the destructor, copy and move operations"
+  },
+  "Interface": {
+    "prefix": [
+      "iface",
+      "interface"
+    ],
+    "body": [
+      "class ${1:Interface} {",
+      "public:",
+      "\tvirtual ~$1() = default;",
+      "\tvirtual ${2:void} ${3:method}(${4}) = 0;$0",
+      "};"
+    ],
+    "description": "An abstract base class with a virtual destructor"
+  },
+  "Struct": {
+    "prefix": [
+      "struct"
+    ],
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:int member};$0",
+      "};"
+    ],
+    "description": "A struct declaration"
+  },
+  "Enum class": {
+    "prefix": [
+      "enumc",
+      "enum"
+    ],
+    "body": [
+      "enum class ${1:Name} {",
+      "\t${2:First},",
+      "\t$0",
+      "};"
+    ],
+    "description": "A scoped enumeration"
+  },
+  "Namespace": {
+    "prefix": [
+      "ns",
+      "namespace"
+    ],
+    "body": [
+      "namespace ${1:name} {",
+      "",
+      "$0",
+      "",
+      "}  // namespace $1"
+    ],
+    "description": "A namespace block"
+  },
+  "Template function": {
+    "prefix": [
+      "tfn",
+      "template"
+    ],
+    "body": [
+      "template <typename ${1:T}>",
+      "${2:void} ${3:name}(${4:const $1& value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function template"
+  },
+  "Template class": {
+    "prefix": [
+      "tclass"
+    ],
+    "body": [
+      "template <typename ${1:T}>",
+      "class ${2:Name} {",
+      "public:",
+      "\t$0",
+      "};"
+    ],
+    "description": "A class template"
+  },
+  "For loop": {
+    "prefix": [
+      "for"
+    ],
+    "body": [
+      "for (${1:std::size_t} ${2:i} = 0; $2 < ${3:v}.size(); ++$2) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A for loop over indexes"
+  },
+  "Reverse for loop": {
+    "prefix": [
+      "forr"
+    ],
+    "body": [
+      "for (${1:int} ${2:i} = ${3:n} - 1; $2 >= 0; --$2) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A for loop counting down to 0"
+  },
+  "Range for": {
+    "prefix": [
+      "fore",
+      "foreach"
+    ],
+    "body": [
+      "for (${1:const auto&} ${2:item} : ${3:items}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A range based for loop"
+  },
+  "Map iteration": {
+    "prefix": [
+      "formap"
+    ],
+    "body": [
+      "for (const auto& [${1:key}, ${2:value}] : ${3:map}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Iterate over a map with structured bindings. Needs C++17"
+  },
+  "Lambda": {
+    "prefix": [
+      "lambda",
+      "lam"
+    ],
+    "body": [
+      "auto ${1:name} = [${2:&}](${3:int x}) {",
+      "\t$0",
+      "};"
+    ],
+    "description": "A lambda stored in a variable"
+  },
+  "Unique pointer": {
+    "prefix": [
+      "uptr",
+      "unique"
+    ],
+    "body": [
+      "auto ${1:p} = std::make_unique<${2:T}>($3);$0"
+    ],
+    "description": "Create a std::unique_ptr. Needs <memory>"
+  },
+  "Shared pointer": {
+    "prefix": [
+      "sptr",
+      "shared"
+    ],
+    "body": [
+      "auto ${1:p} = std::make_shared<${2:T}>($3);$0"
+    ],
+    "description": "Create a std::shared_ptr. Needs <memory>"
+  },
+  "Vector": {
+    "prefix": [
+      "vec"
+    ],
+    "body": [
+      "std::vector<${1:int}> ${2:v}$3;$0"
+    ],
+    "description": "A std::vector"
+  },
+  "Unordered map": {
+    "prefix": [
+      "umap"
+    ],
+    "body": [
+      "std::unordered_map<${1:std::string}, ${2:int}> ${3:m};$0"
+    ],
+    "description": "A std::unordered_map"
+  },
+  "Begin and end": {
+    "prefix": [
+      "all"
+    ],
+    "body": [
+      "${1:v}.begin(), $1.end()$0"
+    ],
+    "description": "The begin and end iterators of a container, for algorithms"
+  },
+  "Sort": {
+    "prefix": [
+      "sort"
+    ],
+    "body": [
+      "std::sort(${1:v}.begin(), $1.end()$2);$0"
+    ],
+    "description": "Sort a container with std::sort. Needs <algorithm>"
+  },
+  "Try catch": {
+    "prefix": [
+      "try"
+    ],
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (const ${2:std::exception}& ${3:e}) {",
+      "\t${0:std::cerr << $3.what() << '\\n';}",
+      "}"
+    ],
+    "description": "A try block that catches std::exception"
+  },
+  "Print": {
+    "prefix": [
+      "cout"
+    ],
+    "body": [
+      "std::cout << ${1:value} << '\\n';$0"
+    ],
+    "description": "Print a value with std::cout"
+  },
+  "Debug print": {
+    "prefix": [
+      "dbg",
+      "cerr"
+    ],
+    "body": [
+      "std::cerr << __FILE__ << ':' << __LINE__ << \": ${1:x} = \" << $1 << '\\n';$0"
+    ],
+    "description": "Print a variable with the file and line to std::cerr"
+  },
+  "Stream output operator": {
+    "prefix": [
+      "ostream"
+    ],
+    "body": [
+      "friend std::ostream& operator<<(std::ostream& os, const ${1:$TM_FILENAME_BASE}& ${2:value}) {",
+      "\treturn os << $0;",
+      "}"
+    ],
+    "description": "A friend operator<< for printing a type"
+  },
+  "Read file lines": {
+    "prefix": [
+      "ifstream",
+      "readlines"
+    ],
+    "body": [
+      "std::ifstream ${1:in}(${2:\"input.txt\"});",
+      "if (!$1) {",
+      "\tstd::cerr << \"cannot open \" << $2 << '\\n';",
+      "\t${3:return 1;}",
+      "}",
+      "std::string ${4:line};",
+      "while (std::getline($1, $4)) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Read a file line by line. Needs <fstream> and <string>"
+  },
+  "Write file": {
+    "prefix": [
+      "ofstream"
+    ],
+    "body": [
+      "std::ofstream ${1:out}(${2:\"output.txt\"});",
+      "if (!$1) {",
+      "\tstd::cerr << \"cannot open \" << $2 << '\\n';",
+      "\t${3:return 1;}",
+      "}",
+      "$1 << $0;"
+    ],
+    "description": "Write to a file. Needs <fstream>"
+  },
+  "Measure time": {
+    "prefix": [
+      "chrono",
+      "timeit"
+    ],
+    "body": [
+      "auto ${1:start} = std::chrono::steady_clock::now();",
+      "$0",
+      "auto ${2:elapsed} = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - $1);",
+      "std::cerr << $2.count() << \" ms\\n\";"
+    ],
+    "description": "Measure elapsed time with std::chrono. Needs <chrono>"
+  },
+  "Include system header": {
+    "prefix": [
+      "inc"
+    ],
+    "body": [
+      "#include <${1:stdio.h}>$0"
+    ],
+    "description": "#include with angle brackets"
+  },
+  "Include local header": {
+    "prefix": [
+      "incq"
+    ],
+    "body": [
+      "#include \"${1:$TM_FILENAME_BASE.h}\"$0"
+    ],
+    "description": "#include with quotes"
+  },
+  "Header guard": {
+    "prefix": [
+      "guard",
+      "ifndef"
+    ],
+    "body": [
+      "#ifndef ${1:${TM_FILENAME/([A-Za-z0-9]+)|([^A-Za-z0-9]+)/${1:/upcase}${2:+_}/g}}",
+      "#define $1",
+      "",
+      "$0",
+      "",
+      "#endif /* $1 */"
+    ],
+    "description": "An include guard named after the file"
+  },
+  "Pragma once": {
+    "prefix": [
+      "once"
+    ],
+    "body": [
+      "#pragma once",
+      "",
+      "$0"
+    ],
+    "description": "Include the header only once. Supported by GCC, Clang and MSVC"
+  },
+  "Define macro": {
+    "prefix": [
+      "def"
+    ],
+    "body": [
+      "#define ${1:NAME} ${2:value}$0"
+    ],
+    "description": "A #define"
+  },
+  "Ifdef block": {
+    "prefix": [
+      "ifdef"
+    ],
+    "body": [
+      "#ifdef ${1:DEBUG}",
+      "$0",
+      "#endif"
+    ],
+    "description": "Code compiled only when a macro is defined"
+  },
+  "Switch": {
+    "prefix": [
+      "switch"
+    ],
+    "body": [
+      "switch (${1:value}) {",
+      "case ${2:0}:",
+      "\t$3",
+      "\tbreak;",
+      "default:",
+      "\t$0",
+      "\tbreak;",
+      "}"
+    ],
+    "description": "A switch with one case and a default"
+  },
+  "Do while": {
+    "prefix": [
+      "do"
+    ],
+    "body": [
+      "do {",
+      "\t$0",
+      "} while (${1:condition});"
+    ],
+    "description": "A do while loop"
+  },
+  "Extern C": {
+    "prefix": [
+      "externc"
+    ],
+    "body": [
+      "extern \"C\" {",
+      "",
+      "$0",
+      "",
+      "}"
+    ],
+    "description": "Declarations with C linkage"
+  }
+}

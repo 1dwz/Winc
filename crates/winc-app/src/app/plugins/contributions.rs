@@ -218,146 +218,6 @@ pub(super) fn used_inputs(plugin: &Plugin, command: &plugin::Command) -> Vec<plu
         .collect()
 }
 
-/// 按平台去重把一条工具记录加入 `entries`；与已有条目平台重叠时只在其余平台加入并返回错误，
-/// 错误值为重叠条目是否都来自同一来源。
-fn push_tool_entry<T>(
-    entries: &mut Vec<ToolEntry<T>>,
-    (platforms, bins, needs): (Platforms, Bins, Requires),
-    value: T,
-    source: Arc<str>,
-) -> Result<(), bool> {
-    let mut available = platforms;
-    let mut same = true;
-    for (used, _, earlier, ..) in entries.iter() {
-        if platforms.without(*used) != platforms {
-            same &= Arc::ptr_eq(earlier, &source);
-        }
-        available = available.without(*used);
-    }
-    let overlap = available != platforms;
-    if !available.is_empty() {
-        entries.push((available, value, source, bins, needs));
-    }
-    if overlap { Err(same) } else { Ok(()) }
-}
-
-/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
-/// 条目是否都来自同一来源。
-fn insert_tool<T>(
-    map: &mut ToolTable<T>,
-    id: &'static str,
-    place: (Platforms, Bins, Requires),
-    value: T,
-    source: Arc<str>,
-) -> Result<(), bool> {
-    push_tool_entry(map.entry(id).or_default(), place, value, source)
-}
-
-/// 加入插件声明的调试适配器，按调试器类型 `name` 去重。
-///
-/// 同一插件在相同平台、相同命令下为同一种调试器补充其他语言时合并到同一适配器中；否则按平台重叠
-/// 报告重复或冲突。不同调试器类型即使对应同一语言也互不冲突。
-fn insert_debugger(
-    map: &mut DebuggerTable,
-    name: &str,
-    place: (Platforms, Bins, Requires),
-    value: Adapter,
-    source: Arc<str>,
-) -> Result<(), bool> {
-    let entries = map.entry(name.to_owned()).or_default();
-    for (used, existing, earlier, ..) in entries.iter_mut() {
-        if *used == place.0
-            && Arc::ptr_eq(earlier, &source)
-            && existing.commands == value.commands
-            && existing.port == value.port
-            && existing.defaults == value.defaults
-            && existing.runs_file == value.runs_file
-            && existing.bins == value.bins
-            && existing.env == value.env
-        {
-            for language in &value.languages {
-                if !existing.languages.contains(language) {
-                    existing.languages.push(language.clone());
-                }
-            }
-            return Ok(());
-        }
-    }
-    push_tool_entry(entries, place, value, source)
-}
-
-fn tool_on<'a, T>(
-    map: &'a ToolTable<T>,
-    id: &str,
-    platform: Option<Platform>,
-) -> Option<(&'a T, &'a str)> {
-    map.get(id)?
-        .iter()
-        .find(|(platforms, ..)| matches_platform(*platforms, platform))
-        .map(|(_, command, source, ..)| (command, source.as_ref()))
-}
-
-/// 返回插件为语言 `id` 在 `platform` 上的工具指定的存放程序的目录，以及插件需要的程序。
-fn place_on<T>(
-    map: &ToolTable<T>,
-    id: &str,
-    platform: Option<Platform>,
-) -> Option<(Bins, Requires)> {
-    let entries = map.get(id)?;
-    let entry = entries
-        .iter()
-        .find(|(platforms, ..)| matches_platform(*platforms, platform))?;
-    Some((entry.3.clone(), Arc::clone(&entry.4)))
-}
-
-/// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
-pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
-    let tools = (plugin.language_servers.iter())
-        .chain(&plugin.debuggers)
-        .chain(&plugin.formatters)
-        .chain(&plugin.fixers);
-    let mut bins: Vec<String> = Vec::new();
-    for bin in tools.flat_map(|tool| tool.local_bin.iter().flatten()) {
-        if !bins.contains(bin) {
-            bins.push(bin.clone());
-        }
-    }
-    (!bins.is_empty()).then(|| Arc::from(bins))
-}
-
-/// 返回工具 `tool` 在其各系统上的命令，命令相同的系统共用一项。设置按 `values` 代入，值为空的
-/// 选项代入该系统上的 `discover.auto`。工具命令不经过 shell，路径设置与 `auto` 开头的 `~/` 在
-/// 代入前按 `home` 展开。引用无法代入时返回 `None`。
-fn tool_commands(
-    tool: &plugin::Tool,
-    plugin: &Plugin,
-    values: &BTreeMap<String, String>,
-    home: Option<&str>,
-) -> Option<Vec<(Platforms, String)>> {
-    let mut commands: Vec<(Platforms, String)> = Vec::new();
-    for platform in tool.platforms.iter() {
-        let value = |key: &str| {
-            let setting = plugin.settings.iter().find(|setting| setting.key == key)?;
-            let value = values.get(key)?;
-            let auto = (setting.discover.as_ref())
-                .and_then(|discover| discover.auto_on(Some(platform)))
-                .filter(|_| value.is_empty());
-            Some(match home {
-                Some(home) if setting.is_path() || auto.is_some() => {
-                    plugin::expand_home(auto.unwrap_or(value), home)
-                }
-                _ => auto.unwrap_or(value).to_owned(),
-            })
-        };
-        let command = plugin::tool_command(&tool.command, value)?;
-        match commands.iter_mut().find(|(_, seen)| *seen == command) {
-            Some((platforms, _)) => *platforms = platforms.with(platform),
-            None => commands.push((Platforms::default().with(platform), command)),
-        }
-    }
-    Some(commands)
-}
-
 pub(super) fn uncovered(field: &str, command: &str) -> String {
     t!(
         "config-plugin-uncovered-command",
@@ -582,19 +442,25 @@ impl Contributions {
             return (out, Vec::new(), SyntaxPlan::default());
         };
         let mut notes = vec![Vec::new(); catalog.plugins.len()];
-        let source_plugins = catalog
+        // 只提供语言服务器和调试适配器的插件，末项为 `true`。
+        let tool_plugins = catalog
             .plugins
             .iter()
             .enumerate()
             .filter_map(|(index, installed)| {
-                if plugins.on.get(index) != Some(&PluginStatus::On) {
+                let status = *plugins.on.get(index)?;
+                let tools_only = official::tools_only(installed, status, config, state);
+                if status != PluginStatus::On && !tools_only {
                     return None;
                 }
                 let plugin = installed.manifest.as_ref().ok()?;
                 let key = installed.approval_key(&plugin.id);
                 let grants = state.plugin_grants(key, &plugin.version, &plugin.permissions)?;
-                Some((index, installed, plugin, grants))
+                Some((index, installed, plugin, grants, tools_only))
             });
+        let source_plugins = (tool_plugins.clone())
+            .filter(|(.., tools_only)| !tools_only)
+            .map(|(index, installed, plugin, grants, _)| (index, installed, plugin, grants));
         let WindowLanguages {
             lookup: languages,
             definitions,
@@ -644,7 +510,6 @@ impl Contributions {
                 }
             }
             let (values, arguments) = setting_values(plugin, saved);
-            let plugin_needs = required(&plugin.requires, plugin, &values);
             let bins = plugin_bins(plugin);
             let rememberable: Vec<_> = plugin
                 .inputs
@@ -826,99 +691,20 @@ impl Contributions {
                 &indented,
                 problems,
             );
-            let settings = super::interface::setting_lookup(plugin, config);
-            for (field, tools) in [
-                ("languageServers", &plugin.language_servers),
-                ("debuggers", &plugin.debuggers),
-                ("formatters", &plugin.formatters),
-                ("fixers", &plugin.fixers),
-            ] {
-                for tool in tools {
-                    if !tool.when.settings_hold(&settings) {
-                        continue;
-                    }
-                    if (!grants.contains(&Permission::Process)
-                        && tool
-                            .env
-                            .iter()
-                            .any(|(name, _)| plugin::changes_program_lookup(name)))
-                        || (field == "debuggers" && !grants.contains(&Permission::Process))
-                        || !tool.platforms.iter().all(|platform| {
-                            plugin::permits_tool(
-                                grants,
-                                &tool.command,
-                                platform == Platform::Windows,
-                            )
-                        })
-                    {
-                        problems.push(uncovered(field, &tool.command));
-                        continue;
-                    }
-                    let Some(language) = lookup(&tool.language) else {
-                        if matches_platform(tool.platforms, platform) {
-                            problems.push(t!(
-                                "settings-plugin-unknown-language",
-                                id = tool.language.as_str()
-                            ));
-                        }
-                        continue;
-                    };
-                    let Some(commands) = tool_commands(tool, plugin, &values, home.as_deref())
-                    else {
-                        problems.push(t!(
-                            "settings-plugin-tool-skipped",
-                            field = field,
-                            command = tool.command.as_str()
-                        ));
-                        continue;
-                    };
-                    let mut inserted = Ok(());
-                    let mut conflict_target = language.id.to_owned();
-                    for (platforms, command) in commands {
-                        let source = Arc::clone(&source);
-                        let bins = tool.local_bin.as_deref().map(Arc::from);
-                        let place = (platforms, bins.clone(), Arc::clone(&plugin_needs));
-                        let id = language.id;
-                        let added = match field {
-                            "languageServers" => {
-                                let mut entry = winc_config::LspCommand::from(command);
-                                entry.env.clone_from(&tool.env);
-                                insert_tool(&mut out.lsp, id, place, vec![entry], source)
-                            }
-                            "debuggers" => {
-                                let Some(debugger) = &tool.debugger else {
-                                    continue;
-                                };
-                                conflict_target.clone_from(&debugger.name);
-                                let adapter = Adapter::from_plugin(
-                                    debugger,
-                                    id,
-                                    command,
-                                    bins,
-                                    tool.env.clone(),
-                                );
-                                insert_debugger(
-                                    &mut out.debug,
-                                    &debugger.name,
-                                    place,
-                                    adapter,
-                                    source,
-                                )
-                            }
-                            "formatters" => {
-                                let entry = (command, tool.format_on_save);
-                                insert_tool(&mut out.format, id, place, entry, source)
-                            }
-                            _ => insert_tool(&mut out.fix, id, place, command, source),
-                        };
-                        inserted = inserted.and(added);
-                    }
-                    if let Err(same) = inserted {
-                        let report = if same { repeated } else { conflict };
-                        problems.push(report(field, &conflict_target));
-                    }
-                }
-            }
+        }
+        let place = ToolPlugins {
+            config,
+            platform,
+            home: home.as_deref(),
+        };
+        for (index, _, plugin, grants, tools_only) in tool_plugins {
+            out.add_tools(
+                plugin,
+                (grants, tools_only),
+                &place,
+                lookup,
+                &mut notes[index],
+            );
         }
         out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
         out.snippets.finish();
@@ -1478,6 +1264,10 @@ pub(super) fn load_plugin_localization(
         sources,
     })
 }
+
+mod tools;
+pub(super) use tools::plugin_bins;
+use tools::*;
 
 #[cfg(test)]
 mod tests;

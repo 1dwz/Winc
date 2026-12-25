@@ -1,0 +1,502 @@
+{
+  "Package main": {
+    "prefix": [
+      "pkgm"
+    ],
+    "body": [
+      "package main",
+      "",
+      "func main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A main package with a main function"
+  },
+  "Main function": {
+    "prefix": [
+      "main"
+    ],
+    "body": [
+      "func main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "The main function"
+  },
+  "Main with run": {
+    "prefix": [
+      "mainrun",
+      "run"
+    ],
+    "body": [
+      "func main() {",
+      "\tif err := run(); err != nil {",
+      "\t\tfmt.Fprintln(os.Stderr, err)",
+      "\t\tos.Exit(1)",
+      "\t}",
+      "}",
+      "",
+      "func run() error {",
+      "\t$0",
+      "\treturn nil",
+      "}"
+    ],
+    "description": "A main function that calls run and exits with status 1 on error"
+  },
+  "Function": {
+    "prefix": [
+      "fn",
+      "func"
+    ],
+    "body": [
+      "func ${1:name}(${2})${3: ${4:error}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function"
+  },
+  "Method": {
+    "prefix": [
+      "meth",
+      "method"
+    ],
+    "body": [
+      "func (${1:r} ${2:*Type}) ${3:Name}(${4})${5: ${6:error}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A method"
+  },
+  "Constructor": {
+    "prefix": [
+      "new"
+    ],
+    "body": [
+      "func New${1:Type}(${2}) *$1 {",
+      "\treturn &$1{$0}",
+      "}"
+    ],
+    "description": "A New function that returns a pointer"
+  },
+  "Struct": {
+    "prefix": [
+      "st",
+      "struct"
+    ],
+    "body": [
+      "type ${1:Name} struct {",
+      "\t${2:Field} ${3:string}$0",
+      "}"
+    ],
+    "description": "A struct type"
+  },
+  "Interface": {
+    "prefix": [
+      "iface",
+      "interface"
+    ],
+    "body": [
+      "type ${1:Name} interface {",
+      "\t${2:Method}(${3}) ${4:error}$0",
+      "}"
+    ],
+    "description": "An interface type"
+  },
+  "Stringer": {
+    "prefix": [
+      "stringer"
+    ],
+    "body": [
+      "func (${1:t} ${2:Type}) String() string {",
+      "\treturn $0",
+      "}"
+    ],
+    "description": "A String method for fmt.Stringer"
+  },
+  "Enum with iota": {
+    "prefix": [
+      "iota",
+      "enum"
+    ],
+    "body": [
+      "type ${1:Kind} int",
+      "",
+      "const (",
+      "\t${2:First} $1 = iota",
+      "\t$0",
+      ")"
+    ],
+    "description": "A named integer type with constants from iota"
+  },
+  "JSON field": {
+    "prefix": [
+      "jf",
+      "jsonfield"
+    ],
+    "body": [
+      "${1:Name} ${2:string} `json:\"${3:${1/(.*)/${1:/camelcase}/}}${4:,omitempty}\"`$0"
+    ],
+    "description": "A struct field with a json tag"
+  },
+  "JSON tag": {
+    "prefix": [
+      "json",
+      "tag"
+    ],
+    "body": [
+      "`json:\"${1:name}${2:,omitempty}\"`$0"
+    ],
+    "description": "A json struct tag"
+  },
+  "If err": {
+    "prefix": [
+      "iferr"
+    ],
+    "body": [
+      "if err != nil {",
+      "\treturn ${1:err}",
+      "}$0"
+    ],
+    "description": "Return when err is not nil"
+  },
+  "If err wrap": {
+    "prefix": [
+      "iferrw",
+      "errw"
+    ],
+    "body": [
+      "if err != nil {",
+      "\treturn $1fmt.Errorf(\"${2:doing something}: %w\", err)",
+      "}$0"
+    ],
+    "description": "Return the error wrapped with context"
+  },
+  "If err fatal": {
+    "prefix": [
+      "iferrf"
+    ],
+    "body": [
+      "if err != nil {",
+      "\tlog.Fatal(err)",
+      "}$0"
+    ],
+    "description": "Stop the program when err is not nil"
+  },
+  "If with err": {
+    "prefix": [
+      "ife"
+    ],
+    "body": [
+      "if err := ${1:f()}; err != nil {",
+      "\treturn ${2:err}",
+      "}$0"
+    ],
+    "description": "Call a function and check its error in one statement"
+  },
+  "Error variable": {
+    "prefix": [
+      "errvar"
+    ],
+    "body": [
+      "var Err${1:NotFound} = errors.New(\"${2:not found}\")$0"
+    ],
+    "description": "A sentinel error"
+  },
+  "Errors Is": {
+    "prefix": [
+      "eis",
+      "errorsis"
+    ],
+    "body": [
+      "if errors.Is(err, ${1:os.ErrNotExist}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Check an error chain for a sentinel error"
+  },
+  "Errors As": {
+    "prefix": [
+      "eas",
+      "errorsas"
+    ],
+    "body": [
+      "var ${1:target} ${2:*os.PathError}",
+      "if errors.As(err, &$1) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Find an error of a type in an error chain"
+  },
+  "For range": {
+    "prefix": [
+      "forr",
+      "range"
+    ],
+    "body": [
+      "for ${1:_}, ${2:v} := range ${3:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A for range loop"
+  },
+  "For index": {
+    "prefix": [
+      "fori"
+    ],
+    "body": [
+      "for ${1:i} := 0; $1 < ${2:n}; $1++ {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A counting for loop"
+  },
+  "For range integer": {
+    "prefix": [
+      "forn"
+    ],
+    "body": [
+      "for ${1:i} := range ${2:n} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Loop from 0 to n minus 1. Needs Go 1.22"
+  },
+  "Switch": {
+    "prefix": [
+      "sw",
+      "switch"
+    ],
+    "body": [
+      "switch ${1:value} {",
+      "case ${2:x}:",
+      "\t$3",
+      "default:",
+      "\t$0",
+      "}"
+    ],
+    "description": "A switch statement"
+  },
+  "Type switch": {
+    "prefix": [
+      "tsw",
+      "typeswitch"
+    ],
+    "body": [
+      "switch ${1:v} := ${2:x}.(type) {",
+      "case ${3:string}:",
+      "\t$4",
+      "default:",
+      "\t$0",
+      "}"
+    ],
+    "description": "A type switch"
+  },
+  "Select": {
+    "prefix": [
+      "sel",
+      "select"
+    ],
+    "body": [
+      "select {",
+      "case ${1:v} := <-${2:ch}:",
+      "\t$3",
+      "case <-${4:ctx.Done()}:",
+      "\t${5:return ctx.Err()}",
+      "}$0"
+    ],
+    "description": "A select on a channel and a context"
+  },
+  "Channel": {
+    "prefix": [
+      "ch",
+      "chan"
+    ],
+    "body": [
+      "${1:ch} := make(chan ${2:int}${3:, ${4:1}})$0"
+    ],
+    "description": "Make a channel"
+  },
+  "Goroutine": {
+    "prefix": [
+      "gof"
+    ],
+    "body": [
+      "go func() {",
+      "\t$0",
+      "}()"
+    ],
+    "description": "Start a goroutine"
+  },
+  "WaitGroup": {
+    "prefix": [
+      "wg",
+      "waitgroup"
+    ],
+    "body": [
+      "var wg sync.WaitGroup",
+      "for ${1:_}, ${2:item} := range ${3:items} {",
+      "\twg.Add(1)",
+      "\tgo func() {",
+      "\t\tdefer wg.Done()",
+      "\t\t$0",
+      "\t}()",
+      "}",
+      "wg.Wait()"
+    ],
+    "description": "Run a goroutine per item and wait for all of them. Needs Go 1.22 for the loop variable"
+  },
+  "Defer func": {
+    "prefix": [
+      "deff"
+    ],
+    "body": [
+      "defer func() {",
+      "\t$0",
+      "}()"
+    ],
+    "description": "A deferred function"
+  },
+  "Recover": {
+    "prefix": [
+      "recover"
+    ],
+    "body": [
+      "defer func() {",
+      "\tif r := recover(); r != nil {",
+      "\t\t$0",
+      "\t}",
+      "}()"
+    ],
+    "description": "Recover from a panic in a deferred function"
+  },
+  "Context with timeout": {
+    "prefix": [
+      "ctxt",
+      "timeout"
+    ],
+    "body": [
+      "ctx, cancel := context.WithTimeout(${1:context.Background()}, ${2:5*time.Second})",
+      "defer cancel()",
+      "$0"
+    ],
+    "description": "A context that is canceled after a timeout"
+  },
+  "HTTP handler": {
+    "prefix": [
+      "hf",
+      "handler"
+    ],
+    "body": [
+      "func ${1:handler}(w http.ResponseWriter, r *http.Request) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "An HTTP handler function"
+  },
+  "HTTP server": {
+    "prefix": [
+      "server",
+      "serve"
+    ],
+    "body": [
+      "http.HandleFunc(\"${1:GET /}\", ${2:handler})",
+      "log.Fatal(http.ListenAndServe(\":${3:8080}\", nil))$0"
+    ],
+    "description": "Register a handler and start an HTTP server. Method patterns need Go 1.22"
+  },
+  "Read file": {
+    "prefix": [
+      "readfile"
+    ],
+    "body": [
+      "data, err := os.ReadFile(${1:\"input.txt\"})",
+      "if err != nil {",
+      "\treturn ${2:err}",
+      "}",
+      "$0"
+    ],
+    "description": "Read a whole file"
+  },
+  "Printf": {
+    "prefix": [
+      "pf",
+      "printf"
+    ],
+    "body": [
+      "fmt.Printf(\"${1:%v}\\n\", ${2})$0"
+    ],
+    "description": "fmt.Printf with a newline"
+  },
+  "Debug print": {
+    "prefix": [
+      "pd",
+      "dbg"
+    ],
+    "body": [
+      "fmt.Printf(\"${1:x} = %+v\\n\", $1)$0"
+    ],
+    "description": "Print a variable with its field names"
+  },
+  "Test": {
+    "prefix": [
+      "test"
+    ],
+    "body": [
+      "func Test${1:Name}(t *testing.T) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A test function"
+  },
+  "Table driven test": {
+    "prefix": [
+      "tdt",
+      "ttest"
+    ],
+    "body": [
+      "func Test${1:Name}(t *testing.T) {",
+      "\ttests := []struct {",
+      "\t\tname string",
+      "\t\t${2:input} ${3:int}",
+      "\t\twant ${4:int}",
+      "\t}{",
+      "\t\t{name: \"${5:basic}\", $2: ${6:1}, want: ${7:1}},",
+      "\t}",
+      "\tfor _, tt := range tests {",
+      "\t\tt.Run(tt.name, func(t *testing.T) {",
+      "\t\t\tif got := ${8:fn}(tt.$2); got != tt.want {",
+      "\t\t\t\tt.Errorf(\"$8(%v) = %v, want %v\", tt.$2, got, tt.want)",
+      "\t\t\t}",
+      "\t\t})",
+      "\t}",
+      "}$0"
+    ],
+    "description": "A table driven test with subtests"
+  },
+  "Benchmark": {
+    "prefix": [
+      "bench"
+    ],
+    "body": [
+      "func Benchmark${1:Name}(b *testing.B) {",
+      "\tfor b.Loop() {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "A benchmark. b.Loop needs Go 1.24"
+  },
+  "Example": {
+    "prefix": [
+      "example"
+    ],
+    "body": [
+      "func Example${1:Name}() {",
+      "\t$0",
+      "\t// Output:",
+      "\t// ${2}",
+      "}"
+    ],
+    "description": "A testable example with its expected output"
+  }
+}

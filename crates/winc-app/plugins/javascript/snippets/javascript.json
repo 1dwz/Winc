@@ -1,0 +1,70 @@
+{
+  "Class": {
+    "prefix": [
+      "class"
+    ],
+    "body": [
+      "class ${1:Name} {",
+      "\tconstructor(${2:value}) {",
+      "\t\tthis.${2:value} = ${2:value}",
+      "\t}",
+      "",
+      "\t${3:method}() {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "A class with a constructor and a method"
+  },
+  "Require": {
+    "prefix": [
+      "req",
+      "require"
+    ],
+    "body": [
+      "const ${2:name} = require('${1:module}')$0"
+    ],
+    "description": "Load a CommonJS module"
+  },
+  "Module exports": {
+    "prefix": [
+      "mexp"
+    ],
+    "body": [
+      "module.exports = { ${1:name} }$0"
+    ],
+    "description": "Export values from a CommonJS module"
+  },
+  "Documented function": {
+    "prefix": [
+      "jsdoc"
+    ],
+    "body": [
+      "/**",
+      " * ${1:Describe the function.}",
+      " * @param {${3:string}} ${2:value}",
+      " * @returns {${4:void}}",
+      " */",
+      "function ${5:name}(${2:value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function with JSDoc types"
+  },
+  "React component": {
+    "prefix": [
+      "rfc",
+      "component"
+    ],
+    "body": [
+      "export function ${1:Component}({ ${2:title} }) {",
+      "\treturn (",
+      "\t\t<div>",
+      "\t\t\t${0:{${2:title}\\}}",
+      "\t\t</div>",
+      "\t)",
+      "}"
+    ],
+    "description": "A React function component"
+  }
+}

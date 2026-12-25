@@ -1,0 +1,314 @@
+{
+  "Import named": {
+    "prefix": [
+      "imp",
+      "import"
+    ],
+    "body": [
+      "import { ${2:name} } from '${1:module}'$0"
+    ],
+    "description": "Import named exports from a module"
+  },
+  "Import default": {
+    "prefix": [
+      "impd"
+    ],
+    "body": [
+      "import ${2:name} from '${1:module}'$0"
+    ],
+    "description": "Import the default export of a module"
+  },
+  "Function": {
+    "prefix": [
+      "fn",
+      "function"
+    ],
+    "body": [
+      "function ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function declaration"
+  },
+  "Async function": {
+    "prefix": [
+      "afn"
+    ],
+    "body": [
+      "async function ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "An async function declaration"
+  },
+  "Arrow function": {
+    "prefix": [
+      "af",
+      "arrow"
+    ],
+    "body": [
+      "const ${1:name} = (${2:params}) => {",
+      "\t$0",
+      "}"
+    ],
+    "description": "An arrow function assigned to a constant"
+  },
+  "Async arrow function": {
+    "prefix": [
+      "aaf"
+    ],
+    "body": [
+      "const ${1:name} = async (${2:params}) => {",
+      "\t$0",
+      "}"
+    ],
+    "description": "An async arrow function assigned to a constant"
+  },
+  "For of": {
+    "prefix": [
+      "forof"
+    ],
+    "body": [
+      "for (const ${1:item} of ${2:items}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Loop over the values of an iterable"
+  },
+  "For loop": {
+    "prefix": [
+      "fori",
+      "for"
+    ],
+    "body": [
+      "for (let ${1:i} = 0; ${1:i} < ${2:items}.length; ${1:i}++) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A for loop with an index"
+  },
+  "Switch": {
+    "prefix": [
+      "switch"
+    ],
+    "body": [
+      "switch (${1:value}) {",
+      "\tcase ${2:'a'}:",
+      "\t\t${3}",
+      "\t\tbreak",
+      "\tdefault:",
+      "\t\t$0",
+      "}"
+    ],
+    "description": "A switch statement with a default branch"
+  },
+  "Try catch": {
+    "prefix": [
+      "try"
+    ],
+    "body": [
+      "try {",
+      "\t${1}",
+      "} catch (${2:error}) {",
+      "\t${0:console.error(${2:error})}",
+      "}"
+    ],
+    "description": "A try and catch block"
+  },
+  "Try catch finally": {
+    "prefix": [
+      "tryf"
+    ],
+    "body": [
+      "try {",
+      "\t${1}",
+      "} catch (${2:error}) {",
+      "\t${3:console.error(${2:error})}",
+      "} finally {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A try, catch and finally block"
+  },
+  "New promise": {
+    "prefix": [
+      "promise"
+    ],
+    "body": [
+      "new Promise((resolve, reject) => {",
+      "\t$0",
+      "})"
+    ],
+    "description": "Create a promise from a callback API"
+  },
+  "Promise all": {
+    "prefix": [
+      "pall"
+    ],
+    "body": [
+      "const [${1:a}, ${2:b}] = await Promise.all([${3:taskA()}, ${4:taskB()}])$0"
+    ],
+    "description": "Wait for several promises at once"
+  },
+  "Fetch JSON": {
+    "prefix": [
+      "fetchj",
+      "fetch"
+    ],
+    "body": [
+      "const ${1:response} = await fetch(${2:url})",
+      "if (!${1:response}.ok) throw new Error(`HTTP \\${${1:response}.status}`)",
+      "const ${3:data} = await ${1:response}.json()$0"
+    ],
+    "description": "Fetch a URL and parse the JSON body"
+  },
+  "Map": {
+    "prefix": [
+      "map"
+    ],
+    "body": [
+      "const ${1:result} = ${2:items}.map((${3:item}) => ${0:${3:item}})"
+    ],
+    "description": "Transform each element of an array"
+  },
+  "Filter": {
+    "prefix": [
+      "filter"
+    ],
+    "body": [
+      "const ${1:result} = ${2:items}.filter((${3:item}) => ${0:true})"
+    ],
+    "description": "Keep the elements that pass a test"
+  },
+  "Reduce": {
+    "prefix": [
+      "reduce"
+    ],
+    "body": [
+      "const ${1:total} = ${2:items}.reduce((${3:sum}, ${4:item}) => ${0:${3:sum} + ${4:item}}, ${5:0})"
+    ],
+    "description": "Combine the elements of an array into one value"
+  },
+  "Destructure object": {
+    "prefix": [
+      "dob",
+      "destructure"
+    ],
+    "body": [
+      "const { ${2:a}, ${3:b} } = ${1:object}$0"
+    ],
+    "description": "Read properties of an object into constants"
+  },
+  "Console log": {
+    "prefix": [
+      "clg",
+      "log"
+    ],
+    "body": [
+      "console.log(${1})$0"
+    ],
+    "description": "Print to the console"
+  },
+  "Console log value": {
+    "prefix": [
+      "clv"
+    ],
+    "body": [
+      "console.log('${1:value}:', ${1:value})$0"
+    ],
+    "description": "Print a value with its name for debugging"
+  },
+  "Set timeout": {
+    "prefix": [
+      "st",
+      "timeout"
+    ],
+    "body": [
+      "setTimeout(() => {",
+      "\t$0",
+      "}, ${1:1000})"
+    ],
+    "description": "Run a callback after a delay in milliseconds"
+  },
+  "Sleep": {
+    "prefix": [
+      "sleep"
+    ],
+    "body": [
+      "await new Promise((resolve) => setTimeout(resolve, ${1:1000}))$0"
+    ],
+    "description": "Wait for a number of milliseconds"
+  },
+  "Event listener": {
+    "prefix": [
+      "ael",
+      "listener"
+    ],
+    "body": [
+      "${1:element}.addEventListener('${2:click}', (${3:event}) => {",
+      "\t$0",
+      "})"
+    ],
+    "description": "Listen for a DOM event"
+  },
+  "Read file": {
+    "prefix": [
+      "readf"
+    ],
+    "body": [
+      "import { readFile } from 'node:fs/promises'",
+      "import path from 'node:path'",
+      "",
+      "const ${1:text} = await readFile(path.join(import.meta.dirname, '${2:data.txt}'), 'utf8')$0"
+    ],
+    "description": "Read a text file next to the module with node:fs and node:path"
+  },
+  "Express route": {
+    "prefix": [
+      "exr",
+      "route"
+    ],
+    "body": [
+      "app.${1|get,post,put,patch,delete|}('${2:/path}', async (req, res) => {",
+      "\t${0:res.json({ ok: true })}",
+      "})"
+    ],
+    "description": "An Express route handler"
+  },
+  "Describe": {
+    "prefix": [
+      "desc",
+      "describe"
+    ],
+    "body": [
+      "describe('${1:subject}', () => {",
+      "\tit('${2:does something}', () => {",
+      "\t\texpect(${3:actual}).toBe(${4:expected})",
+      "\t})$0",
+      "})"
+    ],
+    "description": "A test suite with one test for Vitest or Jest"
+  },
+  "Test case": {
+    "prefix": [
+      "it",
+      "test"
+    ],
+    "body": [
+      "it('${1:does something}', async () => {",
+      "\t$0",
+      "})"
+    ],
+    "description": "A test case"
+  },
+  "Expect": {
+    "prefix": [
+      "exp",
+      "expect"
+    ],
+    "body": [
+      "expect(${1:actual}).${2|toBe,toEqual,toStrictEqual,toContain,toThrow,toBeTruthy|}(${3})$0"
+    ],
+    "description": "An assertion for Vitest or Jest"
+  }
+}

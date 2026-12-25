@@ -1,0 +1,4 @@
+{
+  "plugin.name": "QML",
+  "plugin.description": "Completion, diagnostics and navigation for QML files through the QML language server."
+}

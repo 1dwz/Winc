@@ -14,6 +14,7 @@ fn manifest(id: &str, entries: &str) -> InstalledPlugin {
         manifest: Plugin::parse(&text, winc_version::VERSION),
         assets: Arc::default(),
         development: false,
+        shipped: false,
         overridden: false,
         duplicate: None,
         docs: Default::default(),

@@ -1,0 +1,163 @@
+{
+  "Interface": {
+    "prefix": [
+      "intf",
+      "interface"
+    ],
+    "body": [
+      "interface ${1:Name} {",
+      "\t${2:id}: ${3:string}$0",
+      "}"
+    ],
+    "description": "An interface"
+  },
+  "Type alias": {
+    "prefix": [
+      "type"
+    ],
+    "body": [
+      "type ${1:Name} = ${0:string}"
+    ],
+    "description": "A type alias"
+  },
+  "Discriminated union": {
+    "prefix": [
+      "union"
+    ],
+    "body": [
+      "type ${1:Shape} =",
+      "\t| { kind: '${2:circle}', ${3:radius}: number }",
+      "\t| { kind: '${4:square}', ${5:size}: number }$0"
+    ],
+    "description": "A union of object types told apart by a kind field"
+  },
+  "Enum": {
+    "prefix": [
+      "enum"
+    ],
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:First},",
+      "\t${3:Second},$0",
+      "}"
+    ],
+    "description": "An enum"
+  },
+  "As const object": {
+    "prefix": [
+      "asconst"
+    ],
+    "body": [
+      "const ${1:Colors} = {",
+      "\t${2:red}: '${3:#f00}',$0",
+      "} as const",
+      "type ${4:Color} = (typeof ${1:Colors})[keyof typeof ${1:Colors}]"
+    ],
+    "description": "A constant object and the union of its values"
+  },
+  "Typed function": {
+    "prefix": [
+      "tfn"
+    ],
+    "body": [
+      "function ${1:name}(${2:value}: ${3:string}): ${4:void} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "A function with parameter and return types"
+  },
+  "Typed async function": {
+    "prefix": [
+      "tafn"
+    ],
+    "body": [
+      "async function ${1:name}(${2:value}: ${3:string}): Promise<${4:void}> {",
+      "\t$0",
+      "}"
+    ],
+    "description": "An async function that returns a typed promise"
+  },
+  "Generic function": {
+    "prefix": [
+      "gfn",
+      "generic"
+    ],
+    "body": [
+      "function ${1:name}<${2:T}>(${3:value}: ${2:T}): ${4:${2:T}} {",
+      "\t${0:return ${3:value}}",
+      "}"
+    ],
+    "description": "A generic function"
+  },
+  "Type guard": {
+    "prefix": [
+      "guard"
+    ],
+    "body": [
+      "function is${1:Name}(value: unknown): value is ${1:Name} {",
+      "\treturn ${0:typeof value === 'object' && value !== null && '${2:id}' in value}",
+      "}"
+    ],
+    "description": "A function that narrows unknown to a type"
+  },
+  "Satisfies": {
+    "prefix": [
+      "sat",
+      "satisfies"
+    ],
+    "body": [
+      "const ${1:config} = {",
+      "\t$0",
+      "} satisfies ${2:Config}"
+    ],
+    "description": "Check an object against a type and keep its literal types"
+  },
+  "Class with fields": {
+    "prefix": [
+      "class"
+    ],
+    "body": [
+      "class ${1:Name} {",
+      "\tconstructor(private readonly ${2:value}: ${3:string}) {}",
+      "",
+      "\t${4:method}(): ${5:void} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "A class with a parameter property and a typed method"
+  },
+  "Exhaustive check": {
+    "prefix": [
+      "never"
+    ],
+    "body": [
+      "default: {",
+      "\tconst unreachable: never = ${1:value}",
+      "\tthrow new Error(`Unhandled case: \\${String(unreachable)}`)",
+      "}$0"
+    ],
+    "description": "A switch default that fails to compile when a case is missing"
+  },
+  "React component": {
+    "prefix": [
+      "rfc",
+      "component"
+    ],
+    "body": [
+      "interface ${1:Component}Props {",
+      "\t${2:title}: ${3:string}",
+      "}",
+      "",
+      "export function ${1:Component}({ ${2:title} }: ${1:Component}Props) {",
+      "\treturn (",
+      "\t\t<div>",
+      "\t\t\t${0:{${2:title}\\}}",
+      "\t\t</div>",
+      "\t)",
+      "}"
+    ],
+    "description": "A React function component with typed props",
+    "scope": "tsx"
+  }
+}

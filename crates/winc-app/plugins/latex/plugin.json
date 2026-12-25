@@ -1,0 +1,120 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.latex",
+  "name": "%plugin.name%",
+  "version": "1.2.0",
+  "winc": ">=0.3.1030",
+  "description": "%plugin.description%",
+  "permissions": [{ "kind": "process", "command": "latexmk" }],
+  "problemPatterns": {
+    "build": {
+      "regexp": "^((?:[A-Za-z]:)?[^(:\\s][^:]*?\\.(?:tex|sty|cls|ltx|dtx|bib|bbl)):(\\d+): (.+)$",
+      "file": 1,
+      "line": 2,
+      "message": 3
+    }
+  },
+  "contributes": {
+    "settings": [
+      {
+        "key": "engine",
+        "title": "%setting.engine.title%",
+        "description": "%setting.engine.description%",
+        "type": "choice",
+        "options": ["pdf", "xelatex", "lualatex"],
+        "optionLabels": ["%setting.engine.pdf%", "%setting.engine.xelatex%", "%setting.engine.lualatex%"],
+        "default": "pdf"
+      }
+    ],
+    "commands": [
+      {
+        "id": "build-pdf",
+        "title": "%command.buildPdf%",
+        "shell": false,
+        "command": "latexmk",
+        "args": [
+          "-${setting:engine}",
+          "-interaction=nonstopmode",
+          "-file-line-error",
+          "-synctex=1",
+          "./${file:name}"
+        ],
+        "cwd": "${file:dir}",
+        "in": "background",
+        "save": "all",
+        "output": { "to": "open", "path": "${file:dir}/${file:stem}.pdf" },
+        "when": { "extensions": ["tex"] },
+        "problemPattern": "build"
+      },
+      {
+        "id": "watch",
+        "title": "%command.watch%",
+        "shell": false,
+        "command": "latexmk",
+        "args": [
+          "-pvc",
+          "-view=none",
+          "-${setting:engine}",
+          "-interaction=nonstopmode",
+          "-file-line-error",
+          "-synctex=1",
+          "./${file:name}"
+        ],
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["tex"] },
+        "problemPattern": "build"
+      },
+      {
+        "id": "clean",
+        "title": "%command.clean%",
+        "shell": false,
+        "command": "latexmk",
+        "args": ["-c", "-${setting:engine}", "./${file:name}"],
+        "cwd": "${file:dir}",
+        "in": "background",
+        "when": { "extensions": ["tex"] }
+      }
+    ],
+    "buttons": [
+      {
+        "command": "winc.latex.build-pdf",
+        "where": "toolbar",
+        "title": "%button.buildPdf%",
+        "icon": "icons/build.svg",
+        "when": { "extensions": ["tex"] }
+      },
+      {
+        "command": "winc.latex.watch",
+        "where": "toolbar",
+        "title": "%button.watch%",
+        "icon": "winc:refresh",
+        "when": { "extensions": ["tex"] }
+      }
+    ],
+    "menus": [
+      {
+        "command": "winc.latex.build-pdf",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.buildPdf%",
+        "when": { "extensions": ["tex"] }
+      },
+      {
+        "command": "winc.latex.watch",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.watch%",
+        "when": { "extensions": ["tex"] }
+      },
+      {
+        "command": "winc.latex.clean",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.clean%",
+        "when": { "extensions": ["tex"] }
+      }
+    ]
+  }
+}

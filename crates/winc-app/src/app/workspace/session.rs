@@ -1041,7 +1041,7 @@ impl App {
             .is_some_and(|path| state.recent_alias(path) != self.state.recent_alias(path));
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
-        let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
+        let plugins_changed = self.plugins_wanted() && self.state.plugin_approvals_changed(&state);
         let changelists_changed = self.state.changelists != state.changelists;
         self.adopt_state(state);
         if changelists_changed {

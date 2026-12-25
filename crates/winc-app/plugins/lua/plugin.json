@@ -1,0 +1,105 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.lua",
+  "name": "%plugin.name%",
+  "version": "1.2.0",
+  "winc": ">=0.3.1030",
+  "description": "%plugin.description%",
+  "permissions": [
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "lua" },
+    { "kind": "process", "command": "luajit" },
+    { "kind": "process", "command": "luarocks" }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "interpreter",
+        "title": "%setting.interpreter.title%",
+        "description": "%setting.interpreter.description%",
+        "type": "choice",
+        "options": ["lua", "luajit"],
+        "optionLabels": ["%setting.interpreter.lua%", "%setting.interpreter.luajit%"],
+        "default": "lua"
+      }
+    ],
+    "commands": [
+      {
+        "id": "run-file",
+        "title": "%command.runFile%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "case $1 in lua|luajit) ;; *) echo \"unsupported interpreter: $1\" >&2; exit 2 ;; esac\nexec \"$1\" \"./$2\"",
+            "sh",
+            "${setting:interpreter}",
+            "${file:name}"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $i = $env:PLUGIN_LUA; if ($i -cnotin @('lua', 'luajit')) { [Console]::Error.WriteLine('unsupported interpreter: ' + $i); exit 2 }; & $i ('./' + $env:PLUGIN_FILE); exit $LASTEXITCODE"
+          ]
+        },
+        "env": {
+          "default": {},
+          "windows": { "PLUGIN_LUA": "${setting:interpreter}", "PLUGIN_FILE": "${file:name}" }
+        },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "file",
+        "when": { "extensions": ["lua"] },
+        "problemPattern": [
+          { "regexp": "^(?:\\S+: |\\s+)?((?:[A-Za-z]:)?[^\\s:\\[][^:]*?\\.lua):(\\d+): (.*)$", "file": 1, "line": 2, "message": 3 }
+        ]
+      },
+      {
+        "id": "luarocks-make",
+        "title": "%command.luarocksMake%",
+        "shell": false,
+        "command": "luarocks",
+        "args": ["make"],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": { "projectFiles": ["*.rockspec"] },
+        "problemPattern": [
+          { "regexp": "^(?:\\S+: |\\s+)?((?:[A-Za-z]:)?[^\\s:\\[][^:]*?\\.lua):(\\d+): (.*)$", "file": 1, "line": 2, "message": 3 },
+          "winc:gcc"
+        ]
+      }
+    ],
+    "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.lua.run-file", "language": "lua" }],
+    "buttons": [
+      {
+        "command": "winc.lua.run-file",
+        "where": "toolbar",
+        "title": "%button.runFile%",
+        "icon": "winc:run",
+        "when": { "languages": ["lua"] }
+      },
+      {
+        "command": "winc.lua.luarocks-make",
+        "where": "toolbar",
+        "title": "%button.luarocksMake%",
+        "icon": "icons/build.svg",
+        "when": { "languages": ["lua"], "projectFiles": ["*.rockspec"] }
+      }
+    ],
+    "menus": [
+      {
+        "command": "winc.lua.run-file",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.runFile%",
+        "when": { "extensions": ["lua"] }
+      },
+      { "command": "winc.lua.luarocks-make", "where": ["folder"], "title": "%menu.luarocksMake%" }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "plugin.name": "LaTeX",
+  "plugin.description": "Build LaTeX documents to PDF with latexmk, rebuild them on every save, and clean auxiliary files.",
+
+  "setting.engine.title": "TeX engine",
+  "setting.engine.description": "The engine latexmk uses. XeLaTeX and LuaLaTeX handle Unicode text and system fonts, including Chinese, Japanese and Korean.",
+  "setting.engine.pdf": "pdfLaTeX",
+  "setting.engine.xelatex": "XeLaTeX",
+  "setting.engine.lualatex": "LuaLaTeX",
+
+  "command.buildPdf": "LaTeX: Build PDF",
+  "command.watch": "LaTeX: Watch and Rebuild",
+  "command.clean": "LaTeX: Clean Auxiliary Files",
+
+  "button.buildPdf": "Build PDF",
+  "button.watch": "Watch and Rebuild",
+
+  "menu.buildPdf": "Build PDF",
+  "menu.watch": "Watch and Rebuild",
+  "menu.clean": "Clean Auxiliary Files"
+}

@@ -882,6 +882,7 @@ settings-plugin-settings-palette = { $name }: Open Plugin Settings
 settings-plugin-remove = Remove
 settings-plugin-on = On
 settings-plugin-off = Off
+settings-plugin-tools-only = Language Tools Only
 settings-plugin-project-off = Off in This Project
 settings-plugin-project-pending = Requested by this project
 settings-plugin-incompatible = Incompatible
