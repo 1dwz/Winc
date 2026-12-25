@@ -12,7 +12,7 @@ use winc_core::{Change, LineEnding};
 use winc_editor::LargeText;
 use winc_editor::format::{
     Cancel, FormatError, FormatRange, Formatted, Formatter, Job, LargeJob, Plan, Program, Survey,
-    Task,
+    Task, has_signs,
 };
 use winc_i18n::t;
 
@@ -274,6 +274,8 @@ struct Launch {
     plugin: Option<(&'static str, String, Bins)>,
     /// 插件需要而找不到的程序，这时不选择工具，也不运行。
     missing: Option<Need>,
+    /// 项目中没有使用其他工具的迹象时，是否交给语言服务器（见 [`App::launch_lsp`]）。
+    server: bool,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -669,6 +671,7 @@ impl App {
         let plugin = plugin.map(|command| (language.id, command.clone(), bins));
         let configured = configured.cloned();
         let project = project.cloned();
+        let mut server = false;
         let source = if task == Task::Format && range.is_none() && is_large {
             let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
             let large = doc
@@ -681,14 +684,12 @@ impl App {
         } else {
             let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
             let sent = doc.format_source().map_err(FormatError::Unavailable)?;
-            let step = match task {
-                Task::Format => LspTaskStep::Format,
-                Task::Fix => LspTaskStep::Source(lsp::FIX_ALL),
-            };
-            if configured.is_none()
-                && self.start_lsp_task(step, id, sent.clone(), save, range.is_some())
-            {
-                return Ok(());
+            if configured.is_none() {
+                server = has_signs(task, language.id);
+                let step = lsp::task_step(task);
+                if !server && self.start_lsp_task(step, id, sent.clone(), save, range.is_some()) {
+                    return Ok(());
+                }
             }
             LaunchSource::Rope(sent)
         };
@@ -726,6 +727,7 @@ impl App {
             project,
             plugin,
             missing: None,
+            server,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
@@ -991,6 +993,9 @@ impl App {
                 Some(need) if save => self.notify_missing_program_once(&need),
                 Some(need) => self.notify_missing_program(&need),
                 None => {}
+            }
+            if launch.server && self.launch_lsp(&launch, plan.as_ref().ok()) {
+                continue;
             }
             if let Err(e) = plan.and_then(|plan| self.launch(launch, plan)) {
                 if save {

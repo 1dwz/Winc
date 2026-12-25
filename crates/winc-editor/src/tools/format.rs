@@ -22,7 +22,7 @@ pub use install::{
 };
 pub use place::ToolPlace;
 pub use required::ProgramDirs;
-pub use tools::{Auto, PRESETS, Preset, Survey, presets, presets_for};
+pub use tools::{Auto, PRESETS, Preset, Survey, has_signs, presets, presets_for};
 pub(crate) use tools::{find_in_bins, find_in_project};
 
 /// 把可以任选其一的工具名写成一句话中的并列项：最后两个之间写「或」，其余用顿号（英文逗号）。
@@ -342,6 +342,11 @@ impl Plan {
     /// （见 [`Formatter::resolve`]）。
     pub fn is_guess(&self) -> bool {
         !self.guesses.is_empty()
+    }
+
+    /// 是否因项目中有使用该工具的迹象而自动选中。
+    pub fn has_sign(&self) -> bool {
+        matches!(self.auto, Some((_, Some(_))))
     }
 
     /// 返回自动选择需要按 `PATH` 查找的候选程序。

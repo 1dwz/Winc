@@ -1,7 +1,8 @@
 //! 由已关联的语言服务器格式化、全文修复（`source.fixAll`）文档，或在保存时整理导入
 //! （`source.organizeImports`）。
 //!
-//! 格式化和修复仅在未配置外部命令、也无代码插件格式化该语言时使用，整理导入只由语言服务器执行。
+//! 格式化和修复仅在未配置外部命令、无代码插件格式化该语言，项目中也没有使用其他工具的迹象时使用，
+//! 整理导入只由语言服务器执行。
 //! 请求、超时与结果应用接入统一的 [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
 
 use winc_core::Indent;
@@ -19,6 +20,24 @@ use crate::app::lsp::edits::changes;
 pub(super) const FIX_ALL: &str = "source.fixAll";
 /// 整理导入的代码操作类别。
 const ORGANIZE_IMPORTS: &str = "source.organizeImports";
+
+/// 返回由语言服务器执行 `task` 时的第一步。
+pub(super) fn task_step(task: Task) -> LspTaskStep {
+    match task {
+        Task::Format => LspTaskStep::Format,
+        Task::Fix => LspTaskStep::Source(FIX_ALL),
+    }
+}
+
+/// 语言服务器 `server` 是否就是命令行工具 `tool`，或自己会按该工具的配置处理。
+fn runs_tool(server: &str, tool: &str) -> bool {
+    server.contains(tool)
+        || match tool {
+            "clang-format" => server.starts_with("clangd"),
+            "swift-format" => server.starts_with("sourcekit-lsp"),
+            _ => false,
+        }
+}
 
 /// 等待语言服务器应答的格式化或全文修复请求。
 pub(super) struct LspCall {
@@ -171,6 +190,33 @@ impl App {
             }),
         });
         true
+    }
+
+    /// 后台选择工具之后，尝试把任务 `launch` 交给已就绪的语言服务器，返回是否已交给它。
+    ///
+    /// 项目中有使用工具 `plan` 的迹象（如 `.prettierrc`），且它不是该服务器自己的工具时返回
+    /// `false`。
+    pub(super) fn launch_lsp(&mut self, launch: &Launch, plan: Option<&Plan>) -> bool {
+        let (id, step) = (launch.id, task_step(launch.task));
+        let selection = launch.range.is_some();
+        let Some(server) = self.lsp_task_tool(step, id, selection) else {
+            return false;
+        };
+        if plan.is_some_and(|plan| plan.has_sign() && !runs_tool(&server, &plan.tool())) {
+            return false;
+        }
+        // 选择工具期间文档可能已修改，请求针对当前内容。选区已改变时不再处理。
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let Ok(sent) = doc.format_source() else {
+            return false;
+        };
+        let (from, to) = (doc.selection.from(), doc.selection.to());
+        if (launch.range.as_ref()).is_some_and(|r| *r != FormatRange::new(&sent, from, to)) {
+            return false;
+        }
+        self.start_lsp_task(step, id, sent, launch.save, selection)
     }
 
     /// 处理语言服务器对格式化或全文修复任务 `token` 的应答。
