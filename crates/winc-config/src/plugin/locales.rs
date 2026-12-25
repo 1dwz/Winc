@@ -1,6 +1,7 @@
 //! 插件多语言翻译表的解析与清单引用替换。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use winc_i18n::{Locale, t};
 
@@ -260,6 +261,12 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
     for requirement in plugin.requires.iter_mut().chain(own) {
         if let Some(text) = &mut requirement.message {
             resolve(text, message, problems);
+        }
+    }
+    let servers = plugin.language_servers.iter_mut();
+    for server in servers.filter_map(|tool| tool.server.as_mut()) {
+        for text in Arc::make_mut(server).texts() {
+            resolve(text, REQUIRED, problems);
         }
     }
     for setting in &mut plugin.settings {

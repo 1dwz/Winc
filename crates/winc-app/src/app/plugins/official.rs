@@ -159,8 +159,12 @@ pub(super) fn tools_only(
         _ => false,
     };
     let modules = config.lsp_enabled == Some(true) || config.debug_enabled == Some(true);
-    off && modules
-        && !installed.development
+    off && modules && provides(installed, state)
+}
+
+/// 插件 `installed` 是否为来自官方仓库的官方插件，不包括开发插件。
+pub(super) fn provides(installed: &InstalledPlugin, state: &State) -> bool {
+    !installed.development
         && (installed.manifest.as_ref()).is_ok_and(|plugin| {
             by_id(&plugin.id).is_some_and(|official| {
                 installed.shipped
@@ -442,9 +446,10 @@ impl App {
         self.need_official_language(language);
     }
 
-    /// 官方插件无需安装或安装失败，不会再有新的插件清单。
+    /// 官方插件的安装或读取已结束，继续等待它们的查找。
     pub(crate) fn official_plugins_settled(&mut self) {
         self.resume_waiting_debug();
+        self.official_lsp_settled();
         self.request_redraw();
     }
 
@@ -528,7 +533,7 @@ impl App {
 }
 
 /// 把全部官方插件装进插件目录 `root`，返回其中的插件清单。
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(in crate::app) fn shipped_catalog(root: &Path) -> Arc<PluginCatalog> {
     for official in &OFFICIAL {
         assert_eq!(install_shipped(root, official, true, false), Ok(true));

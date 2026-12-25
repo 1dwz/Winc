@@ -20,7 +20,10 @@
     { "kind": "process", "command": "bun" },
     { "kind": "process", "command": "bun.cmd" },
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "typescript-language-server" },
+    { "kind": "process", "command": "tsc" },
+    { "kind": "process", "command": "oxlint" }
   ],
   "problemPatterns": {
     "stack-trace": [
@@ -62,6 +65,41 @@
     ]
   },
   "contributes": {
+    "languageServers": [
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "typescript-language-server",
+        "args": ["--stdio"],
+        "versionArgs": ["--version"],
+        "rootMarkers": [{ "files": ["package.json", "tsconfig.json", "jsconfig.json"] }],
+        "npmPackage": {
+          "name": "typescript-language-server",
+          "loads": {
+            "package": "typescript",
+            "file": "lib/tsserver.js",
+            "message": "%server.noTsserver%",
+            "installMessage": "%server.installTypescript%"
+          }
+        },
+        "install": [{ "via": "npm", "command": "npm install -g typescript-language-server" }]
+      },
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "tsc",
+        "args": ["--lsp", "--stdio"],
+        "versionArgs": ["--version"],
+        "npmPackage": { "name": "typescript", "without": "lib/tsserver.js" }
+      },
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "oxlint",
+        "args": ["--lsp"],
+        "auto": false,
+        "versionArgs": ["--version"],
+        "settingsSection": "oxc_language_server",
+        "install": [{ "via": "npm", "command": "npm install -g oxlint" }]
+      }
+    ],
     "settings": [
       {
         "key": "typescriptRunner",

@@ -8,7 +8,12 @@
   "version": "1.2.0",
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
-  "permissions": [{ "kind": "process", "command": "latexmk" }],
+  "permissions": [
+    { "kind": "process", "command": "latexmk" },
+    { "kind": "process", "command": "texlab" },
+    { "kind": "process", "command": "brew" },
+    { "kind": "process", "command": "cargo" }
+  ],
   "problemPatterns": {
     "build": {
       "regexp": "^((?:[A-Za-z]:)?[^(:\\s][^:]*?\\.(?:tex|sty|cls|ltx|dtx|bib|bbl)):(\\d+): (.+)$",
@@ -18,6 +23,23 @@
     }
   },
   "contributes": {
+    "languageServers": [
+      {
+        "language": "latex",
+        "command": "texlab",
+        "versionArgs": ["--version"],
+        "settingsSection": "texlab",
+        "rootMarkers": [
+          {
+            "files": [".texlabroot", "texlabroot", "Tectonic.toml", ".latexmkrc", "latexmkrc"]
+          }
+        ],
+        "install": [
+          { "via": "brew", "command": "brew install texlab" },
+          { "via": "cargo", "command": "cargo install --locked texlab" }
+        ]
+      }
+    ],
     "settings": [
       {
         "key": "engine",

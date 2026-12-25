@@ -9,8 +9,18 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "categories": ["languages"],
-  "permissions": [],
+  "permissions": [
+    { "kind": "process", "command": "qmlls" },
+    { "kind": "process", "command": "qmlls6" }
+  ],
   "contributes": {
-    "languageServers": []
+    "languageServers": [
+      {
+        "language": "qml",
+        "command": "qmlls",
+        "rootMarkers": [{ "files": [".qmlls.ini", "CMakeLists.txt"] }]
+      },
+      { "language": "qml", "command": "qmlls6" }
+    ]
   }
 }

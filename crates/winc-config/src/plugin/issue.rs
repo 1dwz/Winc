@@ -288,6 +288,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
     let key = match field {
         "commands" | "dialogs" | "pages" => "id",
         "languages" if object.contains_key("id") => "id",
+        "languageServers" if object.contains_key("languages") => "command",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
         "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",

@@ -13,9 +13,25 @@
     { "kind": "process", "command": "powershell" },
     { "kind": "process", "command": "lua" },
     { "kind": "process", "command": "luajit" },
-    { "kind": "process", "command": "luarocks" }
+    { "kind": "process", "command": "luarocks" },
+    { "kind": "process", "command": "lua-language-server" },
+    { "kind": "process", "command": "brew" },
+    { "kind": "process", "command": "winget" }
   ],
   "contributes": {
+    "languageServers": [
+      {
+        "language": "lua",
+        "command": "lua-language-server",
+        "versionArgs": ["--version"],
+        "settingsSection": "Lua",
+        "rootMarkers": [{ "files": [".luarc.json", ".luarc.jsonc"] }],
+        "install": [
+          { "via": "brew", "command": "brew install lua-language-server" },
+          { "via": "winget", "command": "winget install LuaLS.lua-language-server" }
+        ]
+      }
+    ],
     "settings": [
       {
         "key": "interpreter",

@@ -475,7 +475,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ToolInstall => t!("format-install-link"),
         MenuCommand::ToolRemove => t!("format-tool-remove"),
         MenuCommand::ToolDisable => t!("format-tool-disable"),
-        MenuCommand::LspServerChoice(i) => winc_lsp::SERVERS.get(i).map_or("", |s| s.name),
+        // 文字由 `App::lsp_server_label` 给出。
+        MenuCommand::LspServerChoice(_) => "",
         MenuCommand::LspDefault => t!("settings-reset"),
         MenuCommand::LspAddServer => t!("settings-lsp-add-server"),
         MenuCommand::LspServerSettings => t!("settings-lsp-server-settings"),

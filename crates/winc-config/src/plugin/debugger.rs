@@ -16,7 +16,7 @@ use super::{
     local_bins, relative_path, tool_env, valid_file_name, valid_language_id,
 };
 
-/// `interpreter` 的 `paths` 与 `rootMarkers` 各自最多的项数。
+/// 名称和路径的列表各自最多的项数。
 const MAX_PATHS: usize = 32;
 
 /// 调试适配器条目中命令以外的声明。
@@ -85,7 +85,7 @@ impl Interpreter {
 
 /// 读取可选的字符串列表 `key`：写出时不能为空，至多 [`MAX_PATHS`] 项，不能重复，各项由 `valid`
 /// 检查。
-fn list(
+pub(super) fn list(
     item: &Json,
     key: &'static str,
     reason: fn(String) -> Reason,
@@ -121,7 +121,7 @@ fn writes_second(item: &Json, keys: &'static [&'static str; 2]) -> Result<bool, 
 }
 
 /// 读取 `language` 或 `languages`。
-fn languages(item: &Json) -> Result<Vec<String>, Issue> {
+pub(super) fn languages(item: &Json) -> Result<Vec<String>, Issue> {
     if writes_second(item, &["language", "languages"])? {
         list(item, "languages", Reason::BadLanguage, valid_language_id)
     } else {
@@ -259,6 +259,7 @@ pub(super) fn parse(
             format_on_save: None,
             local_bin: local_bin.clone(),
             when: when.clone(),
+            server: None,
             debugger: Some(Arc::clone(&debugger)),
         })
         .collect())

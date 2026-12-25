@@ -39,7 +39,7 @@ pub(super) struct Problem {
 }
 
 impl App {
-    /// 语言服务器模块开启，并且有适用于该语言的内置命令或配置覆盖。
+    /// 语言服务器模块开启，并且插件或配置提供了该语言的服务器，或官方插件仍在安装。
     fn lsp_language(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         self.lsp_enabled()
@@ -47,7 +47,8 @@ impl App {
             && (self
                 .lsp_commands_at(language, doc.path.as_deref())
                 .is_some()
-                || winc_lsp::servers_for(language).next().is_some())
+                || self.lsp_servers().for_language(language).next().is_some()
+                || self.official_pending_language(language))
     }
 
     /// 说明当前文档不适合交给服务器的原因。

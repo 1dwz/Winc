@@ -14,7 +14,15 @@
     { "kind": "process", "command": "powershell" },
     { "kind": "process", "command": "uv" },
     { "kind": "process", "command": "poetry" },
-    { "kind": "process", "command": "jupyter" }
+    { "kind": "process", "command": "jupyter" },
+    { "kind": "process", "command": "basedpyright-langserver" },
+    { "kind": "process", "command": "pipx" },
+    { "kind": "process", "command": "pyright-langserver" },
+    { "kind": "process", "command": "npm" },
+    { "kind": "process", "command": "ty" },
+    { "kind": "process", "command": "pylsp" },
+    { "kind": "process", "command": "ruff" },
+    { "kind": "process", "command": "brew" }
   ],
   "problemPatterns": {
     "pytest": [
@@ -31,6 +39,66 @@
     }
   },
   "contributes": {
+    "languageServers": [
+      {
+        "language": "python",
+        "command": "basedpyright-langserver",
+        "args": ["--stdio"],
+        "settingsSection": "basedpyright",
+        "rootMarkers": [
+          {
+            "files": ["pyproject.toml", "pyrightconfig.json", "setup.py", "setup.cfg", "Pipfile"]
+          }
+        ],
+        "settings": { "python": { "pythonPath": "${project:python}" } },
+        "install": [
+          { "via": "uv", "command": "uv tool install basedpyright" },
+          { "via": "pipx", "command": "pipx install basedpyright" }
+        ]
+      },
+      {
+        "language": "python",
+        "command": "pyright-langserver",
+        "args": ["--stdio"],
+        "settingsSection": "python",
+        "settings": { "python": { "pythonPath": "${project:python}" } },
+        "install": [{ "via": "npm", "command": "npm install -g pyright" }]
+      },
+      {
+        "language": "python",
+        "command": "ty",
+        "args": ["server"],
+        "versionArgs": ["--version"],
+        "settingsSection": "ty",
+        "settings": {
+          "ty": { "configuration": { "environment": { "python": "${project:python}" } } }
+        },
+        "install": [{ "via": "uv", "command": "uv tool install ty" }]
+      },
+      {
+        "language": "python",
+        "command": "pylsp",
+        "versionArgs": ["--version"],
+        "settingsSection": "pylsp",
+        "settings": { "pylsp": { "plugins": { "jedi": { "environment": "${project:python}" } } } },
+        "install": [
+          { "via": "uv", "command": "uv tool install python-lsp-server" },
+          { "via": "pipx", "command": "pipx install python-lsp-server" }
+        ]
+      },
+      {
+        "language": "python",
+        "command": "ruff",
+        "args": ["server"],
+        "auto": false,
+        "versionArgs": ["--version"],
+        "install": [
+          { "via": "uv", "command": "uv tool install ruff" },
+          { "via": "pipx", "command": "pipx install ruff" },
+          { "via": "brew", "command": "brew install ruff" }
+        ]
+      }
+    ],
     "settings": [
       {
         "key": "interpreter",

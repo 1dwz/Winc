@@ -487,10 +487,55 @@ pub(super) fn input_accepts(kind: &str, field: &str) -> bool {
 /// 语言服务器条目接受的字段。
 pub const SERVER_FIELDS: &[&str] = &[
     "language",
+    "languages",
     "command",
     "args",
     "env",
     "platforms",
     "localBin",
     "when",
+    "auto",
+    "versionArgs",
+    "settingsSection",
+    "initializationOptions",
+    "settings",
+    "rootMarkers",
+    "install",
+    "features",
+    "tools",
+    "npmPackage",
+    "companion",
 ];
+
+/// 语言服务器 `features` 的取值。
+pub const SERVER_FEATURES: &[&str] = &["switchSourceHeader"];
+
+/// 语言服务器 `rootMarkers` 一项接受的字段。
+pub const ROOT_MARKER_FIELDS: &[&str] = &["files", "pick"];
+
+/// 语言服务器 `rootMarkers` 中 `pick` 的取值。
+pub const ROOT_PICKS: &[&str] = &["nearest", "outermost", "cargoWorkspace"];
+
+/// 语言服务器 `install` 一项接受的字段。
+pub const SERVER_INSTALL_FIELDS: &[&str] = &["via", "command"];
+
+/// 语言服务器 `npmPackage` 接受的字段。
+pub const NPM_PACKAGE_FIELDS: &[&str] = &["name", "loads", "without"];
+
+/// 语言服务器 `npmPackage.loads` 接受的字段。
+pub const SERVER_LOADS_FIELDS: &[&str] = &["package", "file", "message", "installMessage"];
+
+/// 语言服务器 `companion` 接受的字段。
+pub const COMPANION_FIELDS: &[&str] = &[
+    "language",
+    "server",
+    "initializationOptions",
+    "dependency",
+    "peer",
+    "missing",
+    "unusable",
+    "packageMissing",
+];
+
+/// 语言服务器 `companion.peer` 接受的字段。
+pub const PEER_FIELDS: &[&str] = &["package", "minimum", "since", "unless", "message"];

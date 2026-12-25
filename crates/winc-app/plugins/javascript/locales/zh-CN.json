@@ -51,5 +51,7 @@
   "menu.runScript": "运行脚本",
   "menu.typeCheck": "类型检查",
   "menu.lint": "以 ESLint 检查项目",
-  "menu.lintFix": "以 ESLint 修复项目"
+  "menu.lintFix": "以 ESLint 修复项目",
+  "server.noTsserver": "TypeScript 7 不再提供「typescript-language-server」所需的 tsserver.js。请在项目中或全局安装 typescript 7 以使用它自带的语言服务器（「tsc --lsp --stdio」），或安装 5.x 或 6.x 版本的 typescript",
+  "server.installTypescript": "TypeScript 7 请选择「tsc --lsp --stdio」。如要使用旧版服务器，请在项目中使用 TypeScript 5 或 6，再运行「${command}」。"
 }

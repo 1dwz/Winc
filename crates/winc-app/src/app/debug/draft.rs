@@ -48,7 +48,11 @@ impl App {
         let slot = Arc::clone(&drafted);
         self.spawn_blocking_then(UserEvent::DebugDrafted(drafted), move || {
             let windows = winc_backend::host_path::from_windows_text(&host_text(&folder)).is_some();
-            let finds = |name: &str| shell.lsp_program("debug", &folder, Some(name), &[]).is_ok();
+            let finds = |name: &str| {
+                shell
+                    .lsp_program(&Default::default(), "debug", &folder, Some(name), &[])
+                    .is_ok()
+            };
             let draft = debug_draft(&folder, &file, windows, finds);
             let _ = slot.set(draft.map(|config| Draft {
                 folder: folder.clone(),

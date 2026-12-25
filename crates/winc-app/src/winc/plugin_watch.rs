@@ -316,6 +316,7 @@ impl Winc {
         self.plugin_catalog = Some(Arc::clone(&catalog));
         for slot in &mut self.windows {
             slot.app.receive_plugins(Some(Arc::clone(&catalog)));
+            slot.app.official_plugins_settled();
         }
     }
 }

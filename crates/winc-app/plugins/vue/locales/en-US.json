@@ -1,4 +1,8 @@
 {
   "plugin.name": "Vue",
-  "plugin.description": "Completion, diagnostics and navigation for Vue files through the Vue language server."
+  "plugin.description": "Completion, diagnostics and navigation for Vue files through the Vue language server.",
+  "server.oldTypescript": "Vue script features need TypeScript ${required}+ (project uses ${found}); upgrade TypeScript or set “tsserver.path” in typescript-language-server initialization options",
+  "server.noTypescriptServer": "Vue script features need “typescript-language-server”; install it first",
+  "server.nativeTypescript": "Vue script features need “typescript-language-server” with typescript 5.x or 6.x. TypeScript 7’s language server can’t load the Vue plugin",
+  "server.noPlugin": "Couldn’t find “@vue/typescript-plugin”; reinstall “@vue/language-server”"
 }

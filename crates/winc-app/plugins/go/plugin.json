@@ -12,7 +12,8 @@
     "process",
     { "kind": "process", "command": "go" },
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "gopls" }
   ],
   "problemPatterns": {
     "run": [
@@ -26,6 +27,18 @@
     ]
   },
   "contributes": {
+    "languageServers": [
+      {
+        "language": "go",
+        "command": "gopls",
+        "versionArgs": ["version"],
+        "settingsSection": "gopls",
+        "rootMarkers": [{ "files": ["go.work"], "pick": "nearest" }, { "files": ["go.mod"] }],
+        "initializationOptions": { "semanticTokens": true },
+        "settings": { "gopls": { "semanticTokens": true } },
+        "install": [{ "via": "go", "command": "go install golang.org/x/tools/gopls@latest" }]
+      }
+    ],
     "inputs": [
       {
         "key": "runArgs",

@@ -602,12 +602,7 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        // 语言服务器的一行同样按内置服务器的名称查找。
-        let server = match self {
-            Setting::LspCommand(id, _) => winc_lsp::servers_for(id).any(|server| has(server.name)),
-            _ => false,
-        };
-        server || has(self.label()) || self.description().is_some_and(|text| has(&text))
+        has(self.label()) || self.description().is_some_and(|text| has(&text))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见

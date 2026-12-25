@@ -49,8 +49,11 @@ pub(in crate::app) struct Contributions {
     /// 格式化命令及条目中的 `formatOnSave`。
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
+    /// 代替官方插件的语言服务器。同一插件为一种语言提供的多个命令依次尝试，使用第一个找到的。
     lsp: ToolTable<Vec<winc_config::LspCommand>>,
     debug: Debuggers,
+    /// 各插件声明的全部语言服务器，官方插件的排在最后。
+    pub(in crate::app) servers: Arc<plugin::Servers>,
     pub(super) shortcuts: Shortcuts,
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
@@ -696,15 +699,18 @@ impl Contributions {
             platform,
             home: home.as_deref(),
         };
-        for (index, _, plugin, grants, tools_only) in tool_plugins {
+        let mut servers = ServerLists::default();
+        for (index, installed, plugin, grants, tools_only) in tool_plugins {
+            let servers = servers.of(official::provides(installed, state));
             out.add_tools(
                 plugin,
                 (grants, tools_only),
                 &place,
-                lookup,
+                (lookup, servers),
                 &mut notes[index],
             );
         }
+        out.servers = Arc::new(servers.finish());
         out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
         out.snippets.finish();
         let (dialogs, dialog_ids) = super::dialogs::collect(
@@ -1047,8 +1053,13 @@ impl App {
         if localizations_changed {
             self.sync_active_locale();
         }
+        let servers = self.lsp_servers();
+        let changed = old.servers.changed_languages(&servers);
+        if !changed.is_empty() {
+            self.forget_lsp_checks(&changed);
+        }
         let current = self.contributions().map(|current| &current.lsp);
-        let affected: Vec<_> = old
+        let mut affected: Vec<&str> = old
             .lsp
             .keys()
             .chain(current.into_iter().flat_map(|map| map.keys()))
@@ -1060,6 +1071,7 @@ impl App {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
+        affected.extend((changed.iter()).filter(|id| self.lsp_commands_for(id).is_none()));
         if files_changed || !affected.is_empty() {
             self.plugin_lsp_changed(&affected);
         }

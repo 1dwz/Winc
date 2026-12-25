@@ -12,9 +12,31 @@
     "process",
     { "kind": "process", "command": "cargo" },
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "rust-analyzer" },
+    { "kind": "process", "command": "rustup" },
+    { "kind": "process", "command": "rust-glancer" }
   ],
   "contributes": {
+    "languageServers": [
+      {
+        "language": "rust",
+        "command": "rust-analyzer",
+        "versionArgs": ["--version"],
+        "settingsSection": "rust-analyzer",
+        "rootMarkers": [{ "files": ["Cargo.toml", "rust-project.json"], "pick": "cargoWorkspace" }],
+        "install": [{ "via": "rustup", "command": "rustup component add rust-analyzer" }]
+      },
+      {
+        "language": "rust",
+        "command": "rust-glancer",
+        "args": ["lsp"],
+        "auto": false,
+        "versionArgs": ["--version"],
+        "settingsSection": "rust-glancer",
+        "install": [{ "via": "cargo", "command": "cargo install rust-glancer" }]
+      }
+    ],
     "settings": [
       {
         "key": "edition",

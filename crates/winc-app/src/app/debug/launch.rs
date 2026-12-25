@@ -359,7 +359,7 @@ fn resolve(
                 .lsp_plugin_program("debug", root, command, bins)
                 .map(|(program, args, _)| (program, args))
         } else {
-            shell.lsp_program("debug", root, Some(command), &[])
+            shell.lsp_program(&Default::default(), "debug", root, Some(command), &[])
         };
         match found {
             Ok((_, args)) if args.iter().any(|arg| arg.starts_with("~/")) => {}
@@ -476,7 +476,7 @@ impl App {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::app::plugins::shipped_catalog;
@@ -494,7 +494,6 @@ mod tests {
     }
 
     /// 官方插件的各适配器收到的启动参数。
-    #[cfg(unix)]
     #[test]
     fn official_adapters_get_their_launch_arguments() {
         let dir = tempfile::tempdir().unwrap();

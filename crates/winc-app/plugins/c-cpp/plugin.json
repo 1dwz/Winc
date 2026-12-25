@@ -11,7 +11,10 @@
   "permissions": [
     "process",
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "clangd" },
+    { "kind": "process", "command": "brew" },
+    { "kind": "process", "command": "winget" }
   ],
   "problemPatterns": {
     "run": [
@@ -26,6 +29,24 @@
     ]
   },
   "contributes": {
+    "languageServers": [
+      {
+        "languages": ["c", "cpp"],
+        "command": "clangd",
+        "versionArgs": ["--version"],
+        "rootMarkers": [
+          {
+            "files": ["compile_commands.json", "compile_flags.txt", ".clangd", "CMakeLists.txt"]
+          }
+        ],
+        "features": ["switchSourceHeader"],
+        "tools": ["clang-format"],
+        "install": [
+          { "via": "brew", "command": "brew install llvm" },
+          { "via": "winget", "command": "winget install LLVM.LLVM" }
+        ]
+      }
+    ],
     "settings": [
       {
         "key": "cCompiler",

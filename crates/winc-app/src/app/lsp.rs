@@ -5,7 +5,9 @@
 pub(in crate::app) mod actions;
 mod association;
 pub(crate) mod card;
+pub(crate) mod catalog;
 mod commands;
+mod companion;
 mod completion;
 mod config_fix;
 mod configured;
@@ -35,7 +37,6 @@ mod symbols;
 pub(crate) mod tip;
 mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
-mod vue;
 mod workspace;
 mod workspace_symbols;
 
@@ -77,6 +78,8 @@ struct Lookup {
     path: PathBuf,
     language: &'static str,
     request: ProbeRequest,
+    /// 尚未开始，等待语言的官方插件装好。
+    waiting: bool,
 }
 
 /// 工作区内的一种服务器命令。共享可执行文件的语言可以使用同一个进程。
@@ -126,7 +129,7 @@ pub struct Probe {
     language: &'static str,
     /// 查找时使用的工作区边界。
     folder: Option<PathBuf>,
-    /// 查找时配置的命令；未配置时为 `None`，按内置顺序选取一个服务器。
+    /// 查找时配置的命令，未配置时为 `None`，按插件声明的顺序选取一个服务器。
     configured: Option<Vec<winc_config::LspCommand>>,
     plugin: bool,
     platform: Option<winc_config::plugin::Platform>,
@@ -138,12 +141,14 @@ pub struct Probe {
     navigated: bool,
     /// 查找得到的根目录仅为无项目/仓库标记时退回的文件父目录。
     fallback_root: bool,
-    /// 各条命令的查找结果按配置顺序排列，Vue 的配套服务器追加在末尾。
+    /// 各条命令的查找结果按配置顺序排列，配合的服务器追加在末尾。
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
     missing: Option<Need>,
-    /// 项目的 `lsp.select` 值无法匹配任何命令或内置服务器时的警告文本；查找已降级到默认链。
+    /// 项目的 `lsp.select` 值无法匹配任何命令或服务器时的警告文本，查找已降级到默认链。
     selection_warning: Option<String>,
+    /// 与找到的服务器配合、项目需要而插件尚未安装的服务器的语言。
+    missing_partner: Option<&'static str>,
 }
 
 /// 一条服务器命令的查找结果。
@@ -151,8 +156,8 @@ pub struct Probe {
 struct Found {
     /// 文档所在项目的查找结果。
     server: Result<ServerKey, String>,
-    /// 是否为需要 TypeScript 服务器配合的 Vue 服务器。
-    vue: bool,
+    /// 是否为需要另一个服务器配合的服务器。
+    paired: bool,
     /// 当前复用的服务器。
     reuse: Option<Reuse>,
     /// 程序由项目配置选定，或在插件指定的项目目录中找到。
@@ -399,7 +404,11 @@ impl App {
                 self.offer_lsp(key.clone());
                 continue;
             }
+            let servers = self.lsp_servers();
+            let python = || self.lsp_python_for(key);
             let launch = hub::Launch {
+                initialization: configured::default_initialization(&servers, key, python),
+                servers,
                 shell: self.format.formatter.shell().clone(),
                 proxy: self.link.proxy.clone(),
                 settings: self.lsp_settings_for(key),
@@ -453,7 +462,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 为内置 Python 语言服务器解析默认的解释器（主机路径）：
+    /// 为 Python 语言服务器解析默认的解释器（主机路径）：
     /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
     /// 所属工作区根目录中的 `.venv` / `venv`。
     fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
@@ -481,7 +490,8 @@ impl App {
 
     /// 计算服务器 `key` 应使用的设置（JSON 原文）。
     fn lsp_settings_for(&self, key: &ServerKey) -> Option<String> {
-        configured::settings_of(&self.config.lsp_servers, key, || self.lsp_python_for(key))
+        let python = || self.lsp_python_for(key);
+        configured::settings_of(&self.lsp_servers(), &self.config.lsp_servers, key, python)
     }
 
     /// 将当前计算出的服务器设置同步给运行中的服务器（如切换 Python 解释器后）。

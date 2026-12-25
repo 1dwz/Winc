@@ -51,5 +51,7 @@
   "menu.runScript": "Run Script",
   "menu.typeCheck": "Type Check",
   "menu.lint": "Lint Project with ESLint",
-  "menu.lintFix": "Fix Project with ESLint"
+  "menu.lintFix": "Fix Project with ESLint",
+  "server.noTsserver": "TypeScript 7 no longer includes the tsserver.js that “typescript-language-server” needs. Install typescript 7 in the project or globally to use its own language server (“tsc --lsp --stdio”), or install typescript 5.x or 6.x",
+  "server.installTypescript": "For TypeScript 7, select “tsc --lsp --stdio”. For the legacy server, use TypeScript 5 or 6 in the project, then run “${command}”."
 }

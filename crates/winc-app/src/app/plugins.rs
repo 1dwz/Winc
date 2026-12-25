@@ -40,7 +40,6 @@ mod key_rows;
 mod locales;
 pub(crate) mod logs;
 pub(crate) mod nearest;
-#[allow(dead_code)]
 mod official;
 pub(crate) mod page_images;
 pub(crate) mod page_input;
@@ -117,7 +116,7 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(in crate::app) use official::shipped_catalog;
 pub(crate) use official::{CatalogScope, OfficialInstalls};
 pub(in crate::app) use official::{ToolModule, shipped as shipped_plugins};

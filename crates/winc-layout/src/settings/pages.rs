@@ -943,7 +943,7 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
                 let whole = whole || section.title.is_some_and(named);
                 (section.items.into_iter())
                     .filter(|s| s.control() != SettingControl::Action)
-                    .filter(move |s| whole || s.matches(query))
+                    .filter(move |s| whole || s.matches(query) || listed.names_server(*s, query))
             });
             items.collect()
         };

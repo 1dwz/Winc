@@ -37,6 +37,7 @@ mod platforms;
 mod problem_pattern;
 mod requires;
 mod scope;
+mod server;
 mod settings;
 mod snippets;
 mod variables;
@@ -80,6 +81,10 @@ pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub use requires::{
     MAX_REQUIREMENT_MESSAGE_CHARS, MAX_REQUIREMENTS, Requirement, Wanted, merged, setting_program,
+};
+pub use server::{
+    Companion, Loads, NpmPackage, PROJECT_PYTHON, Peer, RootMarkers, RootPick, SERVER_PACKAGE,
+    Server, ServerInstall, Servers, fill, server_name,
 };
 pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};
@@ -220,6 +225,8 @@ pub struct Tool {
     pub local_bin: Option<Vec<String>>,
     /// 使用该工具的条件，只含 `settings`。
     pub when: When,
+    /// 语言服务器的其余声明，其他条目为 `None`。
+    pub server: Option<Arc<Server>>,
     /// 调试适配器的其余声明，其他条目为 `None`。
     pub debugger: Option<Arc<Debugger>>,
 }
@@ -561,12 +568,12 @@ impl Plugin {
         let tool = |kind, fields| {
             move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, fields, notes)
         };
-        let language_servers = items(
-            contributes,
-            "languageServers",
-            report,
-            tool(ToolKind::Server, keys::SERVER_FIELDS),
-        );
+        let language_servers = items(contributes, "languageServers", report, |item, notes| {
+            server::parse(item, &scope, notes)
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         let debuggers = items(contributes, "debuggers", report, |item, notes| {
             debugger::parse(item, &scope, notes)
         })
@@ -1105,7 +1112,12 @@ fn tool(
     notes: &mut Vec<Issue>,
 ) -> Result<Tool, Issue> {
     notes.extend(unknown_keys(item, fields));
-    let language = language_field(item, "language")?;
+    // 语言服务器的 `languages` 由调用方读取。
+    let language = if fields.contains(&"languages") && item.get("languages").is_some() {
+        String::new()
+    } else {
+        language_field(item, "language")?
+    };
     let mut command = text_field(item, "command")?;
     let mut env = Vec::new();
     if kind == ToolKind::Server {
@@ -1147,6 +1159,7 @@ fn tool(
         format_on_save,
         local_bin,
         when,
+        server: None,
         debugger: None,
     })
 }

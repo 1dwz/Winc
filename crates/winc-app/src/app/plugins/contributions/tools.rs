@@ -44,6 +44,78 @@ pub(super) fn insert_tool<T>(
     push_tool_entry(map.entry(id).or_default(), place, value, source)
 }
 
+/// 收集中的各插件的语言服务器声明。
+#[derive(Default)]
+pub(super) struct ServerLists {
+    other: Vec<Arc<plugin::Server>>,
+    official: Vec<Arc<plugin::Server>>,
+}
+
+impl ServerLists {
+    /// 返回收集官方插件（`official` 为 `true`）或其他插件的声明的列表。
+    pub(super) fn of(&mut self, official: bool) -> OwnServers<'_> {
+        let list = if official {
+            &mut self.official
+        } else {
+            &mut self.other
+        };
+        OwnServers { list, official }
+    }
+
+    /// 返回全部声明，官方插件的排在最后。
+    pub(super) fn finish(mut self) -> plugin::Servers {
+        self.other.append(&mut self.official);
+        plugin::Servers::new(self.other)
+    }
+}
+
+/// 一个插件的语言服务器声明加入的列表。
+pub(super) struct OwnServers<'a> {
+    list: &'a mut Vec<Arc<plugin::Server>>,
+    official: bool,
+}
+
+impl OwnServers<'_> {
+    /// 加入代入设置后命令为 `line` 的声明 `server`。返回是否由它代替官方插件的服务器：来自其他
+    /// 插件，并且参与自动选择。
+    fn add(&mut self, server: &Arc<plugin::Server>, line: &str) -> bool {
+        let mut server = Arc::clone(server);
+        if server.line != line {
+            server = Arc::new(server.with_line(line.to_owned()));
+        }
+        if self.official {
+            Arc::make_mut(&mut server).official = true;
+        }
+        let replaces = server.auto && !self.official;
+        if !self.list.contains(&server) {
+            self.list.push(server);
+        }
+        replaces
+    }
+}
+
+/// 加入插件为语言 `id` 提供的语言服务器命令 `entry`。同一插件在相同系统、相同目录中查找的命令
+/// 排在已有的之后依次尝试，否则按系统重叠报告重复或冲突。
+fn insert_server(
+    map: &mut ToolTable<Vec<winc_config::LspCommand>>,
+    id: &'static str,
+    place: (Platforms, Bins, Requires),
+    entry: winc_config::LspCommand,
+    source: Arc<str>,
+) -> Result<(), bool> {
+    let same =
+        map.get_mut(id).into_iter().flatten().find(|known| {
+            known.0 == place.0 && Arc::ptr_eq(&known.2, &source) && known.3 == place.1
+        });
+    match same {
+        Some((_, commands, ..)) if !commands.contains(&entry) => {
+            commands.push(entry);
+            Ok(())
+        }
+        _ => insert_tool(map, id, place, vec![entry], source),
+    }
+}
+
 pub(super) fn tool_on<'a, T>(
     map: &'a ToolTable<T>,
     id: &str,
@@ -130,7 +202,10 @@ impl Contributions {
         plugin: &Plugin,
         (grants, tools_only): (&[Permission], bool),
         place: &ToolPlugins,
-        lookup: impl Fn(&str) -> Option<&'static winc_syntax::Language>,
+        (lookup, mut servers): (
+            impl Fn(&str) -> Option<&'static winc_syntax::Language>,
+            OwnServers<'_>,
+        ),
         problems: &mut Vec<String>,
     ) {
         let source = Arc::<str>::from(plugin.name.as_str());
@@ -205,9 +280,13 @@ impl Contributions {
                     let command = commands.swap_remove(0);
                     let added = match field {
                         "languageServers" => {
+                            let server = tool.server.as_ref();
+                            if server.is_some_and(|server| !servers.add(server, &command)) {
+                                continue;
+                            }
                             let mut entry = winc_config::LspCommand::from(command);
                             entry.env.clone_from(&tool.env);
-                            insert_tool(&mut self.lsp, id, entry_place, vec![entry], source)
+                            insert_server(&mut self.lsp, id, entry_place, entry, source)
                         }
                         "formatters" => {
                             let entry = (command, tool.format_on_save);

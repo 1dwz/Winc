@@ -248,14 +248,20 @@ impl App {
     /// 只清除指定文档的查找结果，保留其他文档共用的服务器。
     pub(super) fn reprobe_lsp_documents(&mut self, ids: Vec<DocumentId>) {
         let mut unused = std::collections::HashSet::new();
+        let mut waiting = Vec::new();
         for &id in &ids {
             if let Some(probe) = self.lsp.probes.remove(&id) {
                 unused.extend(probe.keys().cloned());
             }
-            self.lsp.pending.remove(&id);
+            let lookup = self.lsp.pending.remove(&id).filter(|lookup| lookup.waiting);
+            waiting.extend(lookup.map(|lookup| (id, lookup.request)));
         }
         self.sync_lsp_documents();
         self.release_unused_lsp(unused);
+        // 等待官方插件的查找保留用户启动服务器的要求。
+        for (id, request) in waiting {
+            self.probe_lsp_requested(id, request);
+        }
         for id in ids {
             self.probe_lsp(id, false);
         }

@@ -6,7 +6,9 @@
 //! 请求、超时与结果应用接入统一的 [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use winc_config::plugin::Server;
 use winc_core::Indent;
 use winc_lsp::{
     Capabilities, CodeAction, Formatting, InteractiveRequest, InteractiveResponse,
@@ -31,16 +33,20 @@ pub(super) fn task_step(task: Task) -> LspTaskStep {
     }
 }
 
-/// 语言服务器 `server` 是否就是命令行工具 `tool`，或自己会按该工具的配置处理。
-fn runs_tool(server: &str, tool: &str) -> bool {
+/// 语言服务器 `server` 是否就是命令行工具 `tool`，或自己会按该工具的配置处理：`known` 中有同名
+/// 或以其名称开头的服务器声明了该工具。
+fn runs_tool(known: &[Arc<Server>], server: &str, tool: &str) -> bool {
     let server = server.to_ascii_lowercase();
     let tool = tool.to_ascii_lowercase();
     server.contains(&tool)
-        || match tool.as_str() {
-            "clang-format" => server.starts_with("clangd"),
-            "swift-format" => server.starts_with("sourcekit-lsp"),
-            _ => false,
-        }
+        || tool == "swift-format" && server.starts_with("sourcekit-lsp")
+        || known.iter().any(|known| {
+            server.starts_with(&known.name.to_ascii_lowercase())
+                && known
+                    .tools
+                    .iter()
+                    .any(|own| own.eq_ignore_ascii_case(&tool))
+        })
 }
 
 /// 等待语言服务器应答的格式化或全文修复请求。
@@ -237,8 +243,9 @@ impl App {
             .as_deref()
             .map(|tool| Path::new(tool).with_extension(""));
         let sign = sign.as_deref().and_then(Path::to_str);
+        let known = self.lsp_choices();
         let server = self.lsp_task_server(step, id, selected.is_some(), |server| {
-            sign.is_none_or(|tool| runs_tool(server, tool))
+            sign.is_none_or(|tool| runs_tool(&known, server, tool))
         });
         let Some(server) = server else {
             return false;

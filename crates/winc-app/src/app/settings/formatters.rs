@@ -297,6 +297,7 @@ impl App {
             (listed.format.iter().map(|&id| (Task::Format, id)))
                 .chain(listed.fix.iter().map(|&id| (Task::Fix, id)))
         };
+        let choices = self.lsp_choices();
         let configured = rows().filter_map(|(task, id)| {
             let (command, _, plugin) = self.format_command(task, id, Some(project));
             let plan = plans
@@ -317,9 +318,9 @@ impl App {
             .filter(|((_, _, command, _), _)| command.is_none())
             .filter_map(|(_, chosen)| chosen.plan.as_ref().ok())
             .flat_map(Plan::guess_programs);
-        // 语言服务器菜单同样按此注明内置服务器是否安装。
+        // 语言服务器菜单同样按此注明服务器是否安装。
         let lsp = self.lsp_enabled();
-        let servers = (winc_lsp::SERVERS.iter().filter(|_| lsp)).map(|server| server.name);
+        let servers = (choices.iter().filter(|_| lsp)).map(|server| server.name.as_str());
         self.settings.probing = self.format.formatter.probe_tools(
             &plans.place,
             configured.chain(presets).chain(guesses).chain(servers),

@@ -39,7 +39,7 @@ pub enum NoticeAction {
     },
     /// 启用提示中列出的服务器。
     EnableLsp(crate::app::lsp::ServerKey),
-    /// 在目标主机的终端中安装内置语言服务器。
+    /// 在目标主机的终端中安装语言服务器。
     InstallLsp {
         install: Box<crate::app::lsp::Install>,
         label: String,

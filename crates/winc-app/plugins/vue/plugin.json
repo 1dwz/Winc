@@ -9,8 +9,44 @@
   "winc": ">=0.3.1030",
   "description": "%plugin.description%",
   "categories": ["languages"],
-  "permissions": [],
+  "permissions": [
+    { "kind": "process", "command": "vue-language-server" },
+    { "kind": "process", "command": "npm" }
+  ],
   "contributes": {
-    "languageServers": []
+    "languageServers": [
+      {
+        "language": "vue",
+        "command": "vue-language-server",
+        "args": ["--stdio"],
+        "rootMarkers": [{ "files": ["package.json", "tsconfig.json", "jsconfig.json"] }],
+        "npmPackage": { "name": "@vue/language-server" },
+        "companion": {
+          "language": "typescript",
+          "server": "typescript-language-server",
+          "initializationOptions": {
+            "plugins": [
+              {
+                "name": "@vue/typescript-plugin",
+                "location": "${server:package}",
+                "languages": ["vue"]
+              }
+            ]
+          },
+          "dependency": "vue",
+          "peer": {
+            "package": "typescript",
+            "minimum": "5.0.0",
+            "since": "2.0.0",
+            "unless": "tsserver.path",
+            "message": "%server.oldTypescript%"
+          },
+          "missing": "%server.noTypescriptServer%",
+          "unusable": "%server.nativeTypescript%",
+          "packageMissing": "%server.noPlugin%"
+        },
+        "install": [{ "via": "npm", "command": "npm install -g \"@vue/language-server\"" }]
+      }
+    ]
   }
 }
