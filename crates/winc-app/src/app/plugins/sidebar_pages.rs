@@ -8,6 +8,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::code::PageIcon;
+use super::interface::IconPixels;
 use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
 use winc_layout::SidebarView;
@@ -203,7 +204,7 @@ impl App {
         match icon {
             PageIcon::Svg(svg) => {
                 let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
-                let Some(pixels) = svg.coloured(self, edge, color) else {
+                let IconPixels::Ready(pixels) = svg.coloured(self, edge, color) else {
                     return;
                 };
                 draw_icon_pixels(frame, &pixels, center, clip);
