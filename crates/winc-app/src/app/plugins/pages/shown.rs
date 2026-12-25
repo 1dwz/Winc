@@ -672,7 +672,7 @@ impl Stops<'_> {
                     }
                 }
             }
-            NodeKind::Tree(_) => {
+            NodeKind::Tree(tree) if !tree.items.is_empty() => {
                 if let Some(id) = &node.id {
                     self.list.push((id.clone(), PageAction::Tree));
                 }

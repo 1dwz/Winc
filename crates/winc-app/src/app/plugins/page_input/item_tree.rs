@@ -38,6 +38,9 @@ impl App {
         };
         self.page_interaction(Some(*doc));
         self.leave_page_field(*doc);
+        if self.preview_page() == Some(*doc) {
+            self.focus_preview(true);
+        }
         self.set_focus(self.page_home_focus(*doc));
         if let Some(page) = self.plugin_page_mut(*doc) {
             page.view.selection = None;
