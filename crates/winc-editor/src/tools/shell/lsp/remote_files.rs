@@ -45,7 +45,13 @@ impl RemoteFiles for HostFiles {
                 Report::Rescan | Report::Limit => RemoteChange::Lost,
             });
         };
-        let helper = watch_remote(&self.local(dir), !recursive, |path| path.into(), record)?;
+        let helper = watch_remote(
+            &self.local(dir),
+            !recursive,
+            true,
+            |path| path.into(),
+            record,
+        )?;
         Ok(Box::new(helper))
     }
 

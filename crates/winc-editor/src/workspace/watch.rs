@@ -234,7 +234,7 @@ impl Watcher {
                     wake();
                 }
             };
-            let helper = watch_remote(root, shallow, to_local, record);
+            let helper = watch_remote(root, shallow, false, to_local, record);
             return Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
@@ -463,6 +463,9 @@ impl Watcher {
 /// 在远端主机上监视虚拟路径 `root` 指向的目录，`shallow` 为真时只监视这一层。报告的路径（连接
 /// 协议的写法）经 `to_local` 转换后在后台线程上交给 `record`，不做过滤。
 ///
+/// `join` 为真时优先加入同一目录上已有的监视，避免重复占用那台主机的监视名额，这时也会收到该监视
+/// 另外监视的目录中的变化。
+///
 /// 须在后台线程上调用。
 ///
 /// # Errors
@@ -471,9 +474,17 @@ impl Watcher {
 pub(crate) fn watch_remote(
     root: &Path,
     shallow: bool,
+    join: bool,
     to_local: impl Fn(&str) -> PathBuf + Send + 'static,
     record: impl FnMut(Report) + Send + 'static,
 ) -> std::io::Result<Helper> {
+    let mut follower = distro::follower(to_local, record);
+    if join {
+        follower = match Helper::join(root, shallow, follower) {
+            Ok(helper) => return Ok(helper),
+            Err(follower) => follower,
+        };
+    }
     let at = winc_backend::locate(root).ok_or(std::io::ErrorKind::InvalidInput)?;
     let mut exec = winc_backend::remote::Exec::this_server().arg("watch");
     if shallow {
@@ -481,7 +492,7 @@ pub(crate) fn watch_remote(
     }
     let exec = exec.arg(&at.path).keep_stdin();
     let running = winc_backend::remote::spawn(root, &exec)?;
-    Helper::remote(running, to_local, record)
+    Helper::remote(running, root, shallow, follower)
 }
 
 /// 按刷新范围从小到大排列，一批通知取覆盖范围最大的一项。
