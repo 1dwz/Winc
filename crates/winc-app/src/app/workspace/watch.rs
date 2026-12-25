@@ -743,6 +743,7 @@ impl App {
         let mut taken = Vec::new();
         let mut compared = Vec::new();
         let mut reloaded = Vec::new();
+        let mut current = Vec::new();
         let active = self.editor.active().map(|d| d.id);
 
         while let Ok((id, ticket, back)) = self.disk.rereads.results.1.try_recv() {
@@ -812,7 +813,11 @@ impl App {
             // 光标在其他位置时不移动。
             let at_end = doc.selection.is_empty()
                 && doc.text().line_of(doc.selection.head) + 1 == doc.text().line_count();
-            match doc.apply_reread(read) {
+            let back = doc.apply_reread(read);
+            if matches!(back, Ok(DiskChange::Reloaded | DiskChange::Appended)) {
+                current.extend(doc.path.clone());
+            }
+            match back {
                 Ok(DiskChange::Reloaded) => {
                     report.reloaded.push(doc.name().into_owned());
                     reloaded.push(id);
@@ -855,6 +860,8 @@ impl App {
             }
         }
         self.sync_lsp_documents();
+        // 插件在文件变化时读到的可能还是标签中原来的文本，换上新内容后再告知一次。
+        self.code_files_changed(false, &current, None);
         self.report_disk(report);
         if !recheck.is_empty() {
             self.sync_documents(|path| recheck.iter().any(|p| p == path));
