@@ -357,6 +357,8 @@ pub enum MenuCommand {
     OpenInNewWindow,
     /// 标签菜单：把标签连同未保存的修改移到新窗口。
     MoveToNewWindow,
+    /// 标签菜单：在新窗口中打开标签副本，保留原窗口中的标签。
+    CopyToNewWindow,
     /// 将选中的标签移到另一个已打开的窗口。
     MoveToOtherWindow,
     OpenFolder,
@@ -966,6 +968,7 @@ impl MenuCommand {
             MenuCommand::MoveToSplitRight => Action::MoveToSplitRight,
             MenuCommand::MoveToSplitDown => Action::MoveToSplitDown,
             MenuCommand::MoveToNewWindow => Action::MoveToNewWindow,
+            MenuCommand::CopyToNewWindow => Action::CopyToNewWindow,
             MenuCommand::MoveToOtherWindow => Action::MoveToOtherWindow,
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,

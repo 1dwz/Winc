@@ -390,6 +390,7 @@ impl Action {
             | MoveToSplitRight
             | MoveToSplitDown
             | MoveToNewWindow
+            | CopyToNewWindow
             | MoveToOtherWindow
             | Unsplit
             | NextPane

@@ -85,6 +85,7 @@ impl Action {
             MoveToSplitRight => "yidaoyoucexinchuangge ydycxcg",
             MoveToSplitDown => "yidaoxiafangxinchuangge ydxfxcg",
             MoveToNewWindow => "yidaoxinchuangkou ydxck",
+            CopyToNewWindow => "fuzhidaoxinchuangkou fzdxck",
             MoveToOtherWindow => "yidaoqitachuangkou ydqtck",
             Unsplit => "hebingquanbuchuangge hbqbcg",
             NextPane => "xiayigechuangge xygcg",
