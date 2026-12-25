@@ -10,7 +10,8 @@ mod server;
 mod transport;
 
 pub use client::{
-    Client, DocumentChanges, Event, Failure, Request, RequestError, RequestId, Response,
+    Client, DocumentChanges, Event, Failure, RemoteChange, RemoteFiles, RemoteReport, RemoteWatch,
+    Request, RequestError, RequestId, Response,
 };
 pub use position::{Change, Position, PositionEncoding, Range};
 pub use protocol::*;

@@ -37,7 +37,7 @@ const FAILED: u8 = 3;
 const LIMITED: u8 = 4;
 
 /// 运行中的监视程序。释放时结束它。
-pub(super) struct Helper {
+pub(crate) struct Helper {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     /// 发给远端主机上的监视的命令，由后台线程写出。
@@ -50,8 +50,7 @@ pub(super) struct Helper {
 impl Helper {
     /// 运行 `command`，在后台线程上把报告的路径（经 `to_local` 转换）交给 `record`。
     ///
-    /// `command` 只需设置程序和参数。程序开始监视时要求重新扫描一次，弥补打开目录到开始监视之间的
-    /// 变化；监视之后意外结束时同样要求一次。
+    /// `command` 只需设置程序和参数。监视之后意外结束时要求重新扫描一次。
     ///
     /// # Errors
     ///
@@ -87,7 +86,7 @@ impl Helper {
     pub(super) fn remote(
         running: winc_backend::remote::Running,
         to_local: impl Fn(&str) -> PathBuf + Send + 'static,
-        record: impl Fn(Report) + Send + 'static,
+        record: impl FnMut(Report) + Send + 'static,
     ) -> io::Result<Helper> {
         let stopper = running.stopper();
         // 写出和关闭输入都可能等待停滞的网络，不能在界面线程上进行。线程持有输入，发送端
@@ -113,7 +112,7 @@ impl Helper {
     }
 
     /// 程序是否正在监视。
-    pub(super) fn live(&self) -> bool {
+    pub(crate) fn live(&self) -> bool {
         self.state.load(Ordering::Relaxed) == LIVE
     }
 
@@ -180,14 +179,11 @@ impl Drop for Helper {
 }
 
 /// 在后台线程上读取监视程序的输出 `stdout`，把报告的路径（经 `to_local` 转换）交给 `record`，
-/// 返回程序的状态。
-///
-/// 程序开始监视时要求重新扫描一次，弥补打开目录到开始监视之间的变化；监视之后意外结束时同样
-/// 要求一次。
+/// 返回程序的状态。监视之后意外结束时要求重新扫描一次。
 fn read(
     stdout: impl io::Read + Send + 'static,
     to_local: impl Fn(&str) -> PathBuf + Send + 'static,
-    record: impl Fn(Report) + Send + 'static,
+    mut record: impl FnMut(Report) + Send + 'static,
 ) -> io::Result<Arc<AtomicU8>> {
     let state = Arc::new(AtomicU8::new(STARTING));
     let shared = Arc::clone(&state);
@@ -203,7 +199,7 @@ fn read(
                             Ordering::Relaxed,
                             Ordering::Relaxed,
                         );
-                        record(Report::Rescan);
+                        record(Report::Started);
                     }
                     Some(Report::Limit) => {
                         shared.store(LIMITED, Ordering::Relaxed);
@@ -227,11 +223,16 @@ fn read(
 
 /// 监视程序报告的一项内容。
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Report {
+pub(crate) enum Report {
     /// 开始监视。
     Started,
     /// 路径发生变化。
-    Path(PathBuf),
+    Path {
+        /// 发生变化的路径。
+        path: PathBuf,
+        /// 是否新建或改名到这里。
+        arrived: bool,
+    },
     /// 需要重新扫描整个目录。
     Rescan,
     /// 超出系统允许的监视数量。
@@ -242,7 +243,10 @@ pub(super) enum Report {
 fn parse(message: &[u8], to_local: &impl Fn(&str) -> PathBuf) -> Option<Report> {
     match message.split_first()? {
         (b'S', _) => Some(Report::Started),
-        (b'P', path) => Some(Report::Path(to_local(&String::from_utf8_lossy(path)))),
+        (kind @ (b'P' | b'C'), path) => Some(Report::Path {
+            path: to_local(&String::from_utf8_lossy(path)),
+            arrived: *kind == b'C',
+        }),
         (b'R', _) => Some(Report::Rescan),
         (b'E', _) => Some(Report::Limit),
         _ => None,
@@ -253,9 +257,9 @@ fn parse(message: &[u8], to_local: &impl Fn(&str) -> PathBuf) -> Option<Report> 
 pub(super) fn apply(pending: &Mutex<Pending>, base: &Path, report: Report) -> bool {
     let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
     match report {
-        Report::Started => {}
-        Report::Path(path) => pending.add_paths(base, [path]),
-        Report::Rescan => pending.rescan = true,
+        Report::Path { path, .. } => pending.add_paths(base, [path]),
+        // 开始监视时重新扫描一次，弥补打开目录到开始监视之间的变化。
+        Report::Started | Report::Rescan => pending.rescan = true,
         Report::Limit => pending.limit = true,
     }
     pending.wake_due()

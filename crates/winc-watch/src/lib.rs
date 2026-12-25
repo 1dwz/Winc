@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! 标准输出：  S            开始监视
-//!            P<路径>       路径发生变化，同一批中的路径不重复，先后顺序不定
+//!            P<路径>       路径发生变化，同一批中的消息不重复，先后顺序不定
+//!            C<路径>       同上，并且是新建或改名到这里
 //!            R            通知丢失或监视出错，需要重新扫描；两次之间至少间隔 `RESCAN_INTERVAL`
 //!            E            超出系统允许的监视数量，随后退出
 //! 标准输入：  W<路径>       另外监视该目录
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use notify::event::EventKind;
+use notify::event::{EventKind, ModifyKind};
 use notify::{ErrorKind, RecursiveMode, Watcher as _};
 
 /// 两次要求重新扫描之间的最短间隔（秒）。
@@ -210,6 +211,14 @@ fn watch_subtree(
     Ok(())
 }
 
+/// 系统通知是否表示路径新建或改名到这里。
+pub fn arrived(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+    )
+}
+
 /// 判断一次通知要做的事；打开、读取文件不算变化，没有消息要发送。
 #[cfg(test)]
 fn classify(event: &notify::Result<notify::Event>) -> Outcome {
@@ -234,7 +243,7 @@ fn classify_mapped(
                         .filter(|_| !path.starts_with(base))
                         .map(|rest| base.join(rest));
                     let path = mapped.as_deref().unwrap_or(path);
-                    let mut message = vec![b'P'];
+                    let mut message = vec![if arrived(&event.kind) { b'C' } else { b'P' }];
                     message.extend_from_slice(&path_bytes(path));
                     message.push(0);
                     message

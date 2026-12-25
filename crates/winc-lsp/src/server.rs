@@ -541,7 +541,7 @@ fn percent_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// 把以 `/` 开头的 URI 路径中的盘符改为大写。Windows 的盘符不区分大小写。
-fn upper_drive(path: &mut [u8]) {
+pub(crate) fn upper_drive(path: &mut [u8]) {
     if let [b'/', drive, b':', ..] = path {
         drive.make_ascii_uppercase();
     }
