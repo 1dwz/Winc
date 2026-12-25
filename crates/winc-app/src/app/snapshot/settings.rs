@@ -149,3 +149,56 @@ fn palette_shortcuts_outline_toggle_and_open_global_config() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 关闭设置后记住上次停留的分类页与滚动位置，普通再打开及重启后恢复；
+/// 明确入口跳转不被覆盖，搜索等临时状态不记入，模块关闭后安全回退到通用页（#2833）。
+#[test]
+fn settings_remembers_page_and_scroll_without_overriding_explicit_targets() {
+    let dir = search_folder("settings-memory");
+    let state_path = dir.join("state.json");
+    let mut app = blank_app(false);
+    app.store.state_path = Some(state_path.clone());
+    app.config.git_enabled = Some(true);
+    app.frame.renderer = Some(offscreen(&app, (860.0, 560.0), SCALE));
+    app.relayout();
+
+    // 1. 切到编辑器页并滚动后关闭，验证持久化并能在重启（重新加载 State）后恢复。
+    app.open_settings_local(crate::winc::SettingsTarget::Default);
+    app.settings_show_page(SettingsPage::Editor);
+    app.settings.scroll = 140.0;
+    app.settings.nav_scroll = 24.0;
+    app.close_settings();
+    winc_config::state_writer::flush();
+
+    app.state = winc_config::State::load_from(&state_path);
+    app.open_settings_local(crate::winc::SettingsTarget::Default);
+    assert_eq!(app.settings.selected.page(), SettingsPage::Editor);
+    assert!((app.settings.scroll - 140.0).abs() < 0.5);
+    assert!(app.settings.nav_scroll >= 0.0);
+
+    // 2. 明确入口仍跳到指定设置项，不被上次记忆覆盖。
+    app.close_settings();
+    app.open_settings_local(crate::winc::SettingsTarget::Setting(Setting::AutoSave));
+    assert_eq!(app.settings.selected, Setting::AutoSave);
+    assert_eq!(app.settings.selected.page(), SettingsPage::General);
+
+    // 3. 在搜索状态下关闭不记住搜索词与搜索滚动，再次打开回到干净分类页。
+    app.settings_show_page(SettingsPage::Markdown);
+    app.settings.search.set_text("font");
+    app.settings_search_changed();
+    app.settings.scroll = 88.0;
+    app.close_settings();
+    app.open_settings_local(crate::winc::SettingsTarget::Default);
+    assert_eq!(app.settings.selected.page(), SettingsPage::Markdown);
+    assert_eq!(app.settings.search.text(), "");
+    assert_eq!(app.settings.scroll, 0.0);
+
+    // 4. 上次停留在 Git 页、随后关闭 Git 模块：再打开回退到通用页。
+    app.settings_show_page(SettingsPage::Git);
+    app.close_settings();
+    app.config.git_enabled = Some(false);
+    app.open_settings_local(crate::winc::SettingsTarget::Default);
+    assert_eq!(app.settings.selected.page(), SettingsPage::General);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

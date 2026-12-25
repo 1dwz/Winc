@@ -476,8 +476,12 @@ impl App {
             winc_config::state_writer::flush();
             self.state = winc_config::State::load_from(path);
         }
+        let fresh = !self.settings.open;
         self.open_settings_now();
         match target {
+            crate::winc::SettingsTarget::Default if fresh => {
+                self.restore_settings_view();
+            }
             crate::winc::SettingsTarget::Default => {}
             crate::winc::SettingsTarget::Page(page) => {
                 self.settings_show_page(page);
@@ -538,6 +542,8 @@ impl App {
         self.settings.logo_played = false;
         self.settings.search.set_text("");
         self.settings.plugin_query.set_text("");
+        self.settings.keys_query.set_text("");
+        self.settings.keys_recorded = false;
         self.settings.before_search = None;
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
@@ -580,6 +586,7 @@ impl App {
             return;
         }
 
+        self.remember_settings_view();
         self.settings_cancel_field();
         self.cancel_key_edit();
         if self.settings_dragging() {
@@ -639,6 +646,67 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// 返回当前设置界面应当记住的分类页与滚动位置：不记录搜索词、插件详情页或快捷键搜索等临时状态。
+    pub(crate) fn settings_view_snapshot(&self) -> winc_config::SettingsView {
+        let nav_scroll = self.settings.nav_scroll.max(0.0);
+        if self.settings_searching() {
+            let page = self
+                .settings
+                .before_search
+                .map_or(SettingsPage::General, |(before, _)| before.page());
+            return winc_config::SettingsView {
+                page: page.key().to_owned(),
+                scroll: 0.0,
+                nav_scroll,
+            };
+        }
+        if self.settings.plugin_page.is_some() {
+            return winc_config::SettingsView {
+                page: SettingsPage::Plugins.key().to_owned(),
+                scroll: self.settings.plugin_list_scroll.unwrap_or(0.0).max(0.0),
+                nav_scroll,
+            };
+        }
+        let page = self.settings.selected.page();
+        let keys_filtering =
+            page == SettingsPage::Keys && !self.settings.keys_query.text().trim().is_empty();
+        let scroll = if keys_filtering {
+            0.0
+        } else {
+            self.settings.scroll.max(0.0)
+        };
+        winc_config::SettingsView {
+            page: page.key().to_owned(),
+            scroll,
+            nav_scroll,
+        }
+    }
+
+    /// 记住当前设置的分类页与滚动位置并写入状态文件。
+    fn remember_settings_view(&mut self) {
+        let view = self.settings_view_snapshot();
+        self.update_state(move |state| {
+            state.settings_view = Some(view);
+        });
+    }
+
+    /// 普通打开设置时恢复上次关闭前停留的分类页与滚动位置；若该分类因模块关闭已不可见则保持通用页。
+    fn restore_settings_view(&mut self) {
+        let Some(view) = self.state.settings_view.clone() else {
+            return;
+        };
+        let Some(page) = SettingsPage::from_key(&view.page) else {
+            return;
+        };
+        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
+            return;
+        }
+        self.settings_show_page(page);
+        self.settings.nav_scroll = view.nav_scroll.max(0.0);
+        self.settings.scroll = view.scroll.max(0.0);
+        self.settings_nav_into_view();
     }
 
     /// 返回设置浮层中窗口坐标 (`x`, `y`) 处的部件。
