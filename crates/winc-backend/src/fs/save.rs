@@ -185,7 +185,9 @@ fn save_local_with(
     write_local(path, options, false, write, |tmp, dest| {
         publish(tmp, dest)?;
         sync_dir(dest.parent().unwrap_or(Path::new(".")));
-        Ok(())
+        // 透明加密等过滤驱动（如 E-SafeNet）会在改名替换成受保护扩展名时改写文件并推进 mtime，
+        // 重新读取发布后的目标文件信息，避免沿用临时文件的旧 mtime 触发保存后误重载。
+        Ok(std::fs::metadata(dest).ok().map(|m| Metadata::from(&m)))
     })
 }
 
@@ -199,7 +201,9 @@ pub(super) fn save_local_bounded(
     write_local(path, options, true, write, |tmp, dest| {
         publish(tmp, dest)?;
         sync_dir(dest.parent().unwrap_or(Path::new(".")));
-        Ok(())
+        Ok(std::fs::symlink_metadata(dest)
+            .ok()
+            .map(|m| Metadata::from(&m)))
     })
 }
 
@@ -248,7 +252,7 @@ impl StagedSave {
         let mut temporary = PathBuf::new();
         let written = write_local(&anchor.path, options, true, write, |tmp, _| {
             temporary = tmp.to_owned();
-            Ok(())
+            Ok(None)
         })?;
         Ok(Self {
             target: real,
@@ -303,7 +307,7 @@ fn write_local(
     options: &SaveOptions<'_>,
     bounded: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<Option<Metadata>>,
 ) -> Result<Metadata, SaveError> {
     let private = cfg!(unix) && options.private;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -398,7 +402,7 @@ fn write_local(
         if !overwrite {
             match publish(&tmp, path) {
                 Err(e) if in_place && replace_refused(&e) => {}
-                result => return result.map(|()| written),
+                result => return result.map(|fresh| fresh.unwrap_or(written)),
             }
         }
         overwrite_from(&tmp, path, &mut keep)

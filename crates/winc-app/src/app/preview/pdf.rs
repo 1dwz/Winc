@@ -164,6 +164,8 @@ pub(crate) enum PdfTool {
     ZoomReset,
     /// 放大一档。
     ZoomIn,
+    /// 在深色主题下切换页面是否按深色重着色（关闭时保持白底原色）。
+    Colors,
 }
 
 /// 缩放的过渡：从倍数 `from` 到 [`PdfPreview::zoom`]，期间第 `page` 页内相对位置 `at` 处
@@ -984,6 +986,12 @@ impl App {
         self.request_redraw();
     }
 
+    /// 在深色主题下切换 PDF 页面是否按深色重着色（关闭时保持白底原色，避免内嵌照片反色），并记入状态文件。
+    pub(in crate::app) fn toggle_pdf_colors(&mut self) {
+        self.update_state(move |state| state.pdf_original_colors = !state.pdf_original_colors);
+        self.request_redraw();
+    }
+
     /// 处理点击右下角工具栏上的按钮 `tool`。
     pub(in crate::app) fn press_pdf_tool(&mut self, tool: PdfTool) {
         match tool {
@@ -991,6 +999,7 @@ impl App {
             PdfTool::ZoomOut => drop(self.zoom_pdf(Some(false), None)),
             PdfTool::ZoomReset => drop(self.zoom_pdf(None, None)),
             PdfTool::ZoomIn => drop(self.zoom_pdf(Some(true), None)),
+            PdfTool::Colors => self.toggle_pdf_colors(),
         }
     }
 

@@ -176,6 +176,30 @@ fn hard_links_stay_together() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 替换发布阶段文件被透明加密驱动改写并推进 `mtime` 时，返回发布后的最新文件信息。
+#[test]
+fn publish_mutation_updates_returned_metadata() {
+    let dir = scratch("publish-mtime");
+    let file = dir.join("secret.c");
+    std::fs::write(&file, "old").unwrap();
+    let bumped = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    let written = save_local_with(
+        &file,
+        &in_memory(),
+        |out| out.write_all(b"int main(void) { return 0; }\n"),
+        |tmp, dest| {
+            crate::local::replace_file_within(tmp, dest, 1)?;
+            std::fs::File::options()
+                .write(true)
+                .open(dest)?
+                .set_modified(bumped)
+        },
+    )
+    .unwrap();
+    assert_eq!(written, super::super::metadata(&file).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn virtual_paths_need_a_connection() {
     let file = virtual_path(&Target::new("unconnected-save").unwrap(), b"/tmp/note.txt");
