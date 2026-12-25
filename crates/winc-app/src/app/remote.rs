@@ -778,37 +778,25 @@ fn open(
             Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(TURN_POLL),
         }
     };
-    let existing = remote::is_connected(target);
-    if !existing {
-        connect(
-            target,
-            integrate,
-            login,
-            notify,
-            abort,
-            report,
-            Arc::clone(on_progress),
-            Arc::clone(on_failure),
-        )?;
-    }
-    match resolve(target, folder, abort) {
-        Ok(outcome) => outcome,
-        // 沿用的连接已经中断：重新连接一次。用户取消之后不再连接。
-        Err(_) if existing && !abort.is_aborted() => {
-            connect(
-                target,
-                integrate,
-                login,
-                notify,
-                abort,
-                report,
-                Arc::clone(on_progress),
-                Arc::clone(on_failure),
-            )?;
-            resolve(target, folder, abort).map_err(|e| e.to_string())?
+    if remote::is_connected(target) {
+        match resolve(target, folder, abort) {
+            Ok(outcome) => return outcome,
+            Err(error) if abort.is_aborted() => return Err(error.to_string()),
+            // 沿用的连接已经中断：重新连接一次。用户取消之后不再连接。
+            Err(_) => {}
         }
-        Err(error) => Err(error.to_string()),
     }
+    connect(
+        target,
+        integrate,
+        login,
+        notify,
+        abort,
+        report,
+        Arc::clone(on_progress),
+        Arc::clone(on_failure),
+    )?;
+    resolve(target, folder, abort).map_err(|e| e.to_string())?
 }
 
 impl App {
@@ -1107,7 +1095,11 @@ impl App {
             self.notify(NoticeKind::Warning, t!("workspace-remote-disabled"));
             return;
         }
-        // 已有连接在进行时 `remote_open` 只提示，这次的文件不记下。
+        if self.connecting_to(&open.folder) {
+            let (_, files) = self.remote.files.get_or_insert((open.folder, Vec::new()));
+            files.extend(open.files);
+            return;
+        }
         if self.remote.connecting.is_none() {
             self.remote.files = Some((open.folder, open.files));
         }
@@ -1363,13 +1355,24 @@ impl App {
             other => other,
         };
         self.settle_remote_password(target.as_str(), outcome.is_ok());
-        let allowed = self.target_allowed(&target);
-        if outcome.is_ok() && allowed {
-            self.restore_port_forwards(&target);
-        }
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
         self.dismiss_notice(NoticeKey::Connect);
+        // 连接期间模块被关闭：关闭时这条连接尚未登记，在这里断开。
+        if !self.target_allowed(&target) {
+            self.finish_connect_dialog();
+            remote::disconnect(&target);
+            return;
+        }
         self.return_connect_dialog(&target);
+        if outcome.is_ok() {
+            self.restore_port_forwards(&target);
+        }
+        if self.remote.after == After::Restore {
+            let root = winc_backend::virtual_path(&target, connecting_folder.as_bytes());
+            if self.editor.root() != Some(root.as_path()) {
+                return;
+            }
+        }
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。
         let form = self.remote.form.clone();
         if let (Err(error), Some((host, port))) =
@@ -1392,7 +1395,7 @@ impl App {
                 wanted,
                 home,
                 nearest,
-            }) if allowed && self.remote.after == After::Open => {
+            }) if self.remote.after == After::Open => {
                 // 与本机最近列表中找不到的目录相同：移出最近列表；连接保留，从最近一级上级目录
                 // 开始选择别的目录。
                 self.remote.lost = false;
@@ -1408,27 +1411,19 @@ impl App {
                 let native = |path: &Path| winc_backend::native_lossy(path).into_owned();
                 self.browse_remote_folder(target, native(&home), native(&nearest));
             }
-            Ok(reached) if allowed && self.remote.after == After::Terminal => {
+            Ok(reached) if self.remote.after == After::Terminal => {
                 // 下一步：关闭连接对话框，在主机的主目录新建终端。
-                self.remote.form = None;
-                self.connect_dialog_steps_aside();
-                if self.remote.stepping {
-                    self.close_form_dialog();
-                }
+                self.finish_connect_dialog();
                 self.new_terminal_on_host(&reached.into_folder());
             }
-            Ok(reached) if allowed && self.remote.after == After::Browse => {
+            Ok(reached) if self.remote.after == After::Browse => {
                 let folder = reached.into_folder();
                 // 下一步：关闭连接对话框，在面板中选择目录。
-                self.remote.form = None;
-                self.connect_dialog_steps_aside();
-                if self.remote.stepping {
-                    self.close_form_dialog();
-                }
+                self.finish_connect_dialog();
                 let home = winc_backend::native_lossy(&folder).into_owned();
                 self.open_remote_browser(target, home);
             }
-            Ok(Reached::Project(project)) if allowed => {
+            Ok(Reached::Project(project)) => {
                 self.remote.lost = false;
                 let file = project.file.clone();
                 *self.link.shared.remote_project.borrow_mut() = Some(project);
@@ -1437,7 +1432,7 @@ impl App {
                     self.open_files(&files);
                 }
             }
-            Ok(reached) if allowed => {
+            Ok(reached) => {
                 let folder = reached.into_folder();
                 self.remote.lost = false;
                 if self.editor.root() == Some(folder.as_path()) {
@@ -1454,8 +1449,6 @@ impl App {
                     self.open_files(&rebase(&files, &wanted, &folder));
                 }
             }
-            // 连接期间模块被关闭：关闭时这条连接尚未登记，在这里断开。
-            Ok(_) => remote::disconnect(&target),
             Err(_) if std::mem::take(&mut self.remote.declined) => {
                 self.remote.paused = self.remote.after == After::Restore;
                 self.flash(t!("workspace-remote-canceled"));

@@ -98,6 +98,15 @@ impl App {
         }
     }
 
+    /// 结束连接对话框，不触发用户取消时的操作。
+    pub(super) fn finish_connect_dialog(&mut self) {
+        self.remote.form = None;
+        self.connect_dialog_steps_aside();
+        if self.remote.stepping {
+            self.close_form_dialog();
+        }
+    }
+
     /// 是否正在连接远端主机，以打开目录 `folder`。
     pub(crate) fn connecting_to(&self, folder: &Path) -> bool {
         let Some(target) = &self.remote.connecting else {
