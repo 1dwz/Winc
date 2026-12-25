@@ -34,3 +34,25 @@ fn workspace_edits_preserve_versions_and_resources() {
     assert_eq!(edit.documents.len(), 1);
     assert_eq!(edit.documents[0].edits[0].new_text, "x");
 }
+
+/// `"edit": null` 按缺失处理且不丢弃整份列表；`source.fixAll` 必须带明确的 `kind`。
+#[test]
+fn code_actions_handle_null_edit_and_require_explicit_fix_all_kind() {
+    let value = Value::parse(
+        r#"[
+            {"title":"Unrelated","edit":{"changes":{"file:///tmp/a.rs":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"x"}]}}},
+            {"title":"Resolve later","kind":"source.fixAll.lint","edit":null,"data":1},
+            {"title":"Command only","kind":"quickfix","edit":null,"command":{"title":"Run","command":"demo.run"}}
+        ]"#,
+    )
+    .unwrap();
+    let actions = code_actions(value).unwrap();
+    assert_eq!(actions.len(), 3);
+    assert!(!actions[0].is_fix_all(true));
+    assert!(actions[1].edit.is_none());
+    assert!(actions[1].needs_resolve());
+    assert!(actions[1].is_fix_all(true));
+    assert!(!actions[1].is_fix_all(false));
+    assert!(actions[2].edit.is_none());
+    assert_eq!(actions[2].command.as_ref().unwrap().name, "demo.run");
+}

@@ -40,7 +40,8 @@ use winc_theme::SCROLLBAR_HIT;
 ///   [`panel::draw_view_tabs`]；
 /// - 第二行：左边是项目和分支的上下文栏（[`draw_context_bar`]，三个视图都一样），
 ///   右端是当前视图的工具按钮；
-/// - 下面是当前视图：文件树（底部是可以展开的大纲，见 [`outline::draw_outline`]）、全局搜索
+/// - 下面是当前视图：文件树（底部是可以展开的大纲和插件的收缩栏，见 [`outline::draw_outline`]、
+///   [`outline::draw_sections`]）、全局搜索
 ///   面板、提交视图或插件的侧栏页面。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     panel::draw_view_tabs(app, frame);
@@ -84,6 +85,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     if !app.outline_docked() {
         outline::draw_outline(app, frame);
     }
+    outline::draw_sections(app, frame);
 }
 
 /// 绘制提交视图：标题行左边是上下文栏，右端是工具按钮，下面是工作区的改动。
@@ -164,8 +166,8 @@ pub(in crate::view) struct ContextBar {
     left: f32,
     /// 项目名完整显示时的文字宽度。
     project_w: f32,
-    /// 项目未保存时项目名后的淡色标注及其宽度（见 [`App::project_unsaved`]）。
-    unsaved: Option<(String, f32)>,
+    /// 项目名后的淡色标注及其宽度：远程类型标记（`[SSH]` / `[WSL]` / `[Docker]`）及项目未保存标注。
+    tag: Option<(String, f32)>,
 }
 
 impl ContextBar {
@@ -176,17 +178,29 @@ impl ContextBar {
             .project_name()
             .unwrap_or_else(|| t!("workspace-sidebar-no-folder").to_owned());
         let project_w = frame.measure(Font::ui(app.fonts.ui), &project);
-        let unsaved = app.project_unsaved().then(|| {
-            let tag = t!("workspace-project-unsaved").to_owned();
-            let width = frame.measure(Font::ui(app.fonts.ui), &tag);
-            (tag, width)
+        let remote = app
+            .editor
+            .root()
+            .and_then(crate::app::git::worktree::remote_kind_tag);
+        let unsaved = app
+            .project_unsaved()
+            .then(|| t!("workspace-project-unsaved"));
+        let tag = match (remote, unsaved) {
+            (Some(remote), Some(unsaved)) => Some(format!("{remote} {unsaved}")),
+            (Some(remote), None) => Some(remote.to_owned()),
+            (None, Some(unsaved)) => Some(unsaved.to_owned()),
+            (None, None) => None,
+        }
+        .map(|label| {
+            let width = frame.measure(Font::ui(app.fonts.ui), &label);
+            (label, width)
         });
         ContextBar {
             project,
             opened,
             left: app.layout.sidebar_header.x + 8.0,
             project_w,
-            unsaved,
+            tag,
         }
     }
 
@@ -196,16 +210,16 @@ impl ContextBar {
         if self.opened { BADGE_ROOM } else { 6.0 }
     }
 
-    /// 「未保存」标注的宽度，含与项目名之间的间隔。
-    fn unsaved_w(&self) -> f32 {
-        self.unsaved
+    /// 项目名后淡色标注的宽度，含与项目名之间的间隔。
+    fn tag_w(&self) -> f32 {
+        self.tag
             .as_ref()
             .map_or(0.0, |(_, width)| UNSAVED_GAP + width)
     }
 
     /// 项目按钮完整显示时的宽度。
     pub(in crate::view) fn project_full(&self) -> f32 {
-        self.name_offset() + self.project_w + self.unsaved_w() + 18.0
+        self.name_offset() + self.project_w + self.tag_w() + 18.0
     }
 }
 
@@ -231,10 +245,10 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     let name_max = if fits {
         f32::INFINITY
     } else {
-        (bar.left + project_w - 18.0 - bar.unsaved_w() - name_x).max(0.0)
+        (bar.left + project_w - 18.0 - bar.tag_w() - name_x).max(0.0)
     };
     let name = truncate_end(frame, &bar.project, app.fonts.ui, name_max);
-    let name_end = name_x + frame.measure(Font::ui(app.fonts.ui), &name) + bar.unsaved_w();
+    let name_end = name_x + frame.measure(Font::ui(app.fonts.ui), &name) + bar.tag_w();
     let hit = Rect::new(
         bar.left,
         header.y + (header.h - BUTTON_SMALL) / 2.0,
@@ -255,7 +269,7 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     }
     let color = if bar.opened { p.text } else { p.text_muted };
     let mut x = ui_text(frame, app, name_x, header, &name, color, clip);
-    if let Some((tag, _)) = &bar.unsaved {
+    if let Some((tag, _)) = &bar.tag {
         x = ui_text(frame, app, x + UNSAVED_GAP, header, tag, p.text_muted, clip);
     }
     let arrow = (x + 9.0, icon_center_y(app, header, app.fonts.ui));
@@ -579,8 +593,10 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     if removed.is_empty()
         && let Some((_, slot)) = app.tree_dragging().and_then(|d| d.folder_insert)
     {
-        let line_y =
-            (tree.y - scroll + slot as f32 * TREE_ROW).clamp(tree.y + 1.0, tree.bottom() - 1.0);
+        // 文件树的高度可能为 0，此时上界小于下界，不能用 `clamp`。
+        let line_y = (tree.y - scroll + slot as f32 * TREE_ROW)
+            .min(tree.bottom() - 1.0)
+            .max(tree.y + 1.0);
         let bar = Rect::new(tree.x + 8.0, (line_y - 1.0).round(), tree.w - 16.0, 2.0);
         frame.rect_clipped(bar, 1.0, p.accent, tree);
     }
@@ -751,7 +767,7 @@ fn draw_tree_entry(
         let top = (cy - 6.0).round();
         icons::folder(frame, (x, top), entry.expanded, p.folder, clip);
     } else {
-        draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
+        draw_file_icon(frame, app, (x + 1.5, cy), &entry.name, clip);
     }
     if entry.symlink {
         let backdrop = (p.sidebar_bg, background);
@@ -971,7 +987,7 @@ fn draw_name_input(
     if kind == EntryKind::Dir {
         icons::folder(frame, (x, (cy - 6.0).round()), open, p.folder, row_clip);
     } else {
-        draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
+        draw_file_icon(frame, app, (x + 1.5, cy), entry.field.text(), row_clip);
     }
 
     // 出错时底色里右侧留出显示原因的位置，文字只使用剩余宽度。

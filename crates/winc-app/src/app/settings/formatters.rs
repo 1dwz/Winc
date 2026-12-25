@@ -627,8 +627,10 @@ impl App {
     }
 
     /// 用户 shell 的环境取到之后调用：此时才能确定能否找到工具，因此补上提醒，
-    /// 并列出装了可用工具的语言（追加在后面，已经列出的不改变位置）。
+    /// 并列出装了可用工具的语言（追加在后面，已经列出的不改变位置）。等着这个环境的插件终端
+    /// 也在此时启动。
     pub(in crate::app) fn formatter_ready(&mut self) {
+        self.start_env_waiting_terminals();
         if self.settings.open {
             self.refresh_format_rows(true);
             self.request_redraw();
@@ -658,6 +660,13 @@ impl App {
                 return self.open_button_menu(
                     crate::app::input::context_menu::MenuButton::AddPlugin,
                     MenuTarget::InstallPlugin,
+                    menu_below(row.control),
+                );
+            }
+            Setting::PluginCategory => {
+                return self.open_button_menu(
+                    crate::app::input::context_menu::MenuButton::PluginCategory,
+                    MenuTarget::PluginCategory,
                     menu_below(row.control),
                 );
             }
@@ -807,6 +816,7 @@ impl App {
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::Updates => return self.settings_check_updates(),
             Setting::OpenConfig => return self.open_global_config(),
+            Setting::OpenProjectConfig => return self.open_project_config(),
             Setting::DefaultApps => {
                 if let Err(e) = crate::shell_integration::open_default_apps() {
                     let message = t!("settings-link-open-failed", error = e.to_string());

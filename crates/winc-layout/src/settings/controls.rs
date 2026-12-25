@@ -119,6 +119,7 @@ impl Setting {
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::GitInlineBlameHoverDelay
             | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
@@ -170,11 +171,13 @@ impl Setting {
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
+            | Setting::DiffAlign
             | Setting::DiffCollapse
             | Setting::DiffIndentHeuristic
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::TabBarNavigation
+            | Setting::TabActionCloseVisibility
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
@@ -349,6 +352,7 @@ impl Setting {
             Setting::Updates
             | Setting::KeyMatches
             | Setting::InstallPlugin
+            | Setting::PluginCategory
             | Setting::CommunityLoad
             | Setting::CommunityRefresh
             | Setting::CommunityRetry
@@ -358,6 +362,7 @@ impl Setting {
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
             Setting::OpenConfig
+            | Setting::OpenProjectConfig
             | Setting::DefaultApps
             | Setting::ExportSettings
             | Setting::ImportSettings

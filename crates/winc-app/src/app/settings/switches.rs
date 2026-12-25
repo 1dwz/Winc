@@ -54,11 +54,13 @@ impl App {
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
+            Setting::DiffAlign => self.config.diff_align_unchanged == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::TabBarNavigation => self.config.tab_bar_navigation != Some(false),
+            Setting::TabActionCloseVisibility => self.tab_close_button_visible(),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click != Some(false),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click == Some(true),
@@ -156,6 +158,11 @@ impl App {
         self.settings_set_switch(setting, !self.switch_on(setting));
     }
 
+    /// 切换设置中的「大纲」开关。
+    pub(in crate::app) fn toggle_outline_setting(&mut self) {
+        self.settings_set_switch(Setting::Outline, !self.switch_on(Setting::Outline));
+    }
+
     pub(super) fn settings_set_switch(&mut self, setting: Setting, on: bool) {
         if !on && matches!(setting, Setting::PluginsModule) {
             self.after_page_messages(None, None, |app| {
@@ -246,11 +253,13 @@ impl App {
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
+            Setting::DiffAlign => self.config.diff_align_unchanged = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::DiffIndentHeuristic => self.config.diff_indent_heuristic = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::TabBarNavigation => self.config.tab_bar_navigation = Some(on),
+            Setting::TabActionCloseVisibility => self.config.tab_action_close_visibility = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click = Some(on),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click = Some(on),
@@ -419,7 +428,7 @@ impl App {
             };
             self.set_focus(focus);
         }
-        if setting == Setting::DiffInline {
+        if matches!(setting, Setting::DiffInline | Setting::DiffAlign) {
             self.apply_diff_layout();
         }
         if setting == Setting::DiffCollapse {

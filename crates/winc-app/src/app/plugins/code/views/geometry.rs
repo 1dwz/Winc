@@ -2,9 +2,12 @@
 
 use super::mapping::Point;
 use super::*;
+use crate::app::preview::images::ZOOMS;
 use crate::app::preview::pdf::{GAP, MAX_PAGE_WIDTH};
 
 const PAD: f64 = 32.0;
+/// 文档页面可选的缩放倍数。
+const STEPS: [f32; 7] = [0.5, 0.67, 0.8, 1., 1.25, 1.5, 2.];
 
 #[derive(Clone, Copy)]
 pub(super) struct Page {
@@ -25,9 +28,22 @@ pub(super) struct Book {
     pub mapped: bool,
     /// 源文档首尾在页面中的位置，未提供时为全部页面的首尾。
     range: Option<(Point, Point)>,
+    /// 页面是图片：倍数为 1 时最多按原大小显示，可选的倍数与内置图片预览相同。
+    pub picture: bool,
 }
 
 impl Book {
+    /// 从小到大排列的可选缩放倍数。
+    pub(super) fn zooms(&self) -> &'static [f32] {
+        if self.picture { &ZOOMS } else { &STEPS }
+    }
+
+    /// 最小和最大的缩放倍数。
+    pub(super) fn zoom_range(&self) -> (f64, f64) {
+        let zooms = self.zooms();
+        (zooms[0].into(), zooms[zooms.len() - 1].into())
+    }
+
     /// 同一视图内按内容标记和尺寸迁移，重复的标记只允许沿用原页号。
     pub(super) fn unchanged(&self, other: &Self, i: usize) -> Option<usize> {
         let stamp = self.stamps.get(i)?.as_ref()?;
@@ -96,6 +112,7 @@ impl Book {
             links: spec.links && has("links"),
             mapped: spec.source_map && has("sourceMap"),
             range: None,
+            picture: false,
         };
         if let Some(range) = value.get("sourceRange") {
             let at = |key| Point::read(range.get(key)?).filter(|p| p.valid(&book));
@@ -134,6 +151,8 @@ pub(super) struct Port {
     pub y: f64,
     pub max: f32,
     pub zoom: f64,
+    /// 查找条遮挡时在首页上方增加的留白，使首页顶部能滚动到查找条之下。
+    pub head: f64,
     pub settle: Option<Instant>,
     pub down: bool,
     pub jump: Option<(usize, f32, f32)>,
@@ -160,6 +179,7 @@ impl Default for Port {
             y: 0.,
             max: 0.,
             zoom: 1.,
+            head: 0.,
             settle: None,
             down: true,
             jump: None,
@@ -168,9 +188,26 @@ impl Default for Port {
 }
 
 impl Port {
+    /// 位置、缩放和排版尺寸相同的新视口，不带画面和可见页的记录。
+    pub(super) fn copied(&self) -> Self {
+        Self {
+            offset: self.offset,
+            area: self.area,
+            // 首次绘制前不命中指针，纵向位置仍按视口顶部计算。
+            clip: Rect::new(self.area.x, self.area.y, 0., 0.),
+            scale: self.scale,
+            x: self.x,
+            y: self.y,
+            max: self.max,
+            zoom: self.zoom,
+            head: self.head,
+            ..Self::default()
+        }
+    }
+
     /// 页顶相对于整个视图内容的纵坐标。
     pub(super) fn top(&self, book: &Book, i: usize) -> f64 {
-        PAD + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
+        PAD + self.head + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
     }
 
     /// 源文档首尾对应的滚动位置，末尾对齐窗格底部。
@@ -231,7 +268,12 @@ impl Port {
         let v = (self.y + f64::from(y) - self.top(book, i)) / self.scale;
         let initial = self.area.w == 0.;
         self.area = area;
-        let fit = (f64::from(area.w) - 2. * PAD).clamp(1., f64::from(MAX_PAGE_WIDTH));
+        let most = if book.picture {
+            book.width
+        } else {
+            f64::from(MAX_PAGE_WIDTH)
+        };
+        let fit = (f64::from(area.w) - 2. * PAD).clamp(1., most);
         self.scale = (fit / book.width * self.zoom).min(1e6);
         let last = book.pages.len() - 1;
         self.max = (self.top(book, last) + book.pages[last].height * self.scale + PAD
@@ -246,8 +288,9 @@ impl Port {
         self.y = self.y.clamp(0., f64::from(self.max));
     }
 
-    /// 应用外层容器保存的偏移和待处理的跳转。
-    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32) {
+    /// 应用外层容器保存的偏移和待处理的跳转。`covered` 为视口上沿被查找条遮挡的高度，`head` 表示
+    /// 是否为此在首页上方留白：高度固定的视图随页面滚动，遮挡的高度不断变化，不留白。
+    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32, (covered, head): (f32, bool)) {
         if self.y as f32 != scroll {
             self.down = f64::from(scroll) > self.y;
             self.y = f64::from(scroll);
@@ -256,9 +299,18 @@ impl Port {
             self.resize(book, area, None);
         }
         self.area = area;
+        let covered = f64::from(covered);
+        let head = if head { (covered - PAD).max(0.) } else { 0. };
+        if head != self.head {
+            // 留白变化时已显示的内容保持在原位。
+            self.y += head - self.head;
+            self.head = head;
+            self.resize(book, area, None);
+        }
         if let Some((i, x, y)) = self.jump.take() {
             let p = book.pages[i];
-            self.y = (self.top(book, i) + f64::from(y) * self.scale - 32.)
+            let margin = (covered + f64::from(GAP)).max(PAD);
+            self.y = (self.top(book, i) + f64::from(y) * self.scale - margin)
                 .clamp(0., f64::from(self.max));
             self.x = (self.content_width(book) - p.width * self.scale) / 2.
                 + f64::from(x) * self.scale

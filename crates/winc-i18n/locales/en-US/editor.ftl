@@ -38,7 +38,6 @@ editor-no-other-match = No other matches
 editor-no-match = No matches
 editor-too-many-matches = Too many matches; selected only the first { $count }
 editor-too-many-cursors = Too many cursors; kept only { $count }
-editor-find-large-filter = The file is too large to show only matching lines
 editor-replace-none = No matches to replace
 editor-replaced = Replaced { $count ->
         [one] { $count } occurrence
@@ -274,9 +273,26 @@ editor-vim-no-substitute = No previous substitute
 editor-vim-no-command = No previous command line
 editor-vim-interrupted = Stopped: too many steps or too much time
 editor-vim-unknown-option = Unknown option { $name }
-editor-vim-substituted = { $count } substitutions
-editor-vim-substituted-lines = { $count } substitutions on { $lines } lines
-editor-vim-matched = { $count } matches on { $lines } lines
+editor-vim-substituted = { $count ->
+    [one] { $count } substitution
+   *[other] { $count } substitutions
+}
+editor-vim-substituted-lines =
+    { $count ->
+        [one] { $count } substitution
+       *[other] { $count } substitutions
+    } on { $lines ->
+        [one] { $lines } line
+       *[other] { $lines } lines
+    }
+editor-vim-matched =
+    { $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    } on { $lines ->
+        [one] { $lines } line
+       *[other] { $lines } lines
+    }
 editor-vim-more-lines = { $count } more lines
 editor-vim-fewer-lines = { $count } fewer lines
 editor-vim-no-buffer = No such document
@@ -339,6 +355,7 @@ editor-paste-copy-name = { $stem } copy{ $ext }
 editor-paste-copy-name-numbered = { $stem } copy { $number }{ $ext }
 
 editor-show-hex = Open as Hex
+editor-search-marketplace = Search for Plugins
 editor-encoding-hex = Hexadecimal
 hex-offset = Offset
 hex-status-offset = Offset { $offset }
