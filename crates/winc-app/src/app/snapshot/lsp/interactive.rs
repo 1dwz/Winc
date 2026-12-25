@@ -125,18 +125,19 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     app.wait_formatting();
     assert_eq!(count(&trace, "textDocument/formatting"), 2);
 
-    finish_server_fixture(app, dir);
-
     // 4. `codeAction/resolve` 返回 `disabled` 且同时附带 `edit` 时，保存应跳过该编辑、保留原文。
-    let (mut app, dir, trace) = ready("lsp-fixall-disabled");
-    let file = dir.join("short.rs");
-    let before = std::fs::read_to_string(&file).unwrap();
+    let disabled = dir.join("disabled.rs");
+    let before = "fn main() {\n    println!(\"keep\");\n}\n";
+    std::fs::write(&disabled, before).unwrap();
     app.config.fix_on_save = Some(true);
     app.config.format_on_save = Some(false);
+    app.open_path(&disabled);
+    wait_for(&mut app, |app| app.editor.active().unwrap().lsp_attached());
     app.save_active();
     app.wait_formatting();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-    assert_eq!(count(&trace, "codeAction/resolve"), 1);
+    assert_eq!(std::fs::read_to_string(&disabled).unwrap(), before);
+    assert_eq!(count(&trace, "codeAction/resolve"), 2);
+
     finish_server_fixture(app, dir);
 }
 

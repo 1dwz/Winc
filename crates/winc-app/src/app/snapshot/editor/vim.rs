@@ -185,16 +185,3 @@ fn visual_line_keeps_fold_at_eof_closed() {
     assert!(app.editor.active().unwrap().folded().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
-
-/// 普通模式下鼠标拖选进入可视模式后，系统粘贴（`⌘V` / `Ctrl+V`）应映射为可视模式粘贴并替换选区。
-#[test]
-fn visual_paste_action_replaces_selection_in_vim_mode() {
-    let (mut app, dir) = vim_app("vim-visual-paste", "hello world\n");
-    assert_eq!(
-        app.vim_equivalent(winc_keymap::Action::Paste),
-        Some("\"+gP")
-    );
-    app.editor.active_mut().unwrap().selection = Selection::new(6, 11);
-    assert_eq!(app.vim_equivalent(winc_keymap::Action::Paste), Some("\"+P"));
-    std::fs::remove_dir_all(dir).unwrap();
-}

@@ -172,7 +172,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             case "$body" in
                 *'"data":2'*)
                     case "$uri" in
-                        *lsp-fixall-disabled*)
+                        *disabled.rs*)
                             reply "{\"title\":\"Fix all issues\",\"kind\":\"source.fixAll.fake\",\"disabled\":{\"reason\":\"No applicable fixes\"},\"edit\":{\"changes\":{\"$uri\":[{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}},\"newText\":\"eprint\"}]}}}"
                             ;;
                         *)

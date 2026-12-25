@@ -105,18 +105,19 @@ impl<T> FileNames<T> {
         mut matches: impl FnMut(&T) -> bool,
         out: &mut std::collections::BTreeSet<String>,
     ) {
+        let safe = |s: &str| !s.contains([',', '{', '}', '[', ']', '*', '?']);
         for (ext, value) in &self.extensions {
-            if matches(value) {
+            if safe(ext) && matches(value) {
                 out.insert(format!("*.{ext}"));
             }
         }
         for (ext, value) in &self.compound {
-            if matches(value) {
+            if safe(ext) && matches(value) {
                 out.insert(format!("*.{ext}"));
             }
         }
         for (name, value) in &self.names {
-            if matches(value) {
+            if safe(name) && matches(value) {
                 out.insert(name.clone());
             }
         }

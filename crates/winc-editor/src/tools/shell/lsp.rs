@@ -334,7 +334,8 @@ impl Shell {
     /// 代理程序并非符号链接，无法从其路径推断包目录。本机优先使用 `near` 同目录的 `npm`，其次从
     /// `PATH` 查找；会在后台启动外部进程，仅应在常规路径查找失败时调用。
     pub fn npm_global_root(&self, root: &Path, near: Option<&Path>) -> Option<PathBuf> {
-        let mut command = match LspPlace::of(root) {
+        let place = LspPlace::of(root);
+        let mut command = match place {
             LspPlace::Local => {
                 let npm = near
                     .and_then(|dir| {
@@ -346,16 +347,25 @@ impl Shell {
                             .find(|candidate| is_executable(candidate))
                     })
                     .or_else(|| self.find("npm"))?;
-                self.command(&npm)
+                let mut command = self.command(&npm);
+                let dir = if winc_backend::fs::is_dir(root) {
+                    root.to_path_buf()
+                } else {
+                    std::env::temp_dir()
+                };
+                command.current_dir(dir);
+                command
             }
-            LspPlace::Remote(_) => Command::new("npm"),
+            LspPlace::Remote(_) => {
+                if !winc_backend::fs::is_dir(root) {
+                    return None;
+                }
+                let mut command = Command::new("npm");
+                command.current_dir(root);
+                command
+            }
         };
         command.args(["root", "-g"]).stderr(Stdio::piped());
-        if winc_backend::fs::is_dir(root) {
-            command.current_dir(root);
-        } else if !winc_backend::is_remote(root) {
-            command.current_dir(std::env::temp_dir());
-        }
         let output = process::run(
             &mut command,
             Vec::new(),
@@ -366,7 +376,7 @@ impl Shell {
         if !output.status.success() {
             return None;
         }
-        let text = match LspPlace::of(root) {
+        let text = match place {
             LspPlace::Local => winc_backend::local::decode_console_output(&output.stdout),
             LspPlace::Remote(_) => String::from_utf8_lossy(&output.stdout),
         };

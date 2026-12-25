@@ -1036,19 +1036,15 @@ fn filter_results(
         run_filter_pool(filter, true, &mut results, dirty);
         return results;
     }
-    if results.iter().any(|file| filter.is_related(&file.path)) {
-        let (mut related, mut other): (Vec<_>, Vec<_>) = results
-            .into_iter()
-            .partition(|file| filter.is_related(&file.path));
-        run_filter_pool(filter, false, &mut related, dirty);
-        if !related.is_empty() {
-            return related;
-        }
-        run_filter_pool(filter, false, &mut other, dirty);
-        return other;
+    let (mut related, mut other): (Vec<_>, Vec<_>) = results
+        .into_iter()
+        .partition(|file| filter.is_related(&file.path));
+    run_filter_pool(filter, false, &mut related, dirty);
+    if !related.is_empty() {
+        return related;
     }
-    run_filter_pool(filter, false, &mut results, dirty);
-    results
+    run_filter_pool(filter, false, &mut other, dirty);
+    other
 }
 
 /// 在线程池中并行调用 [`filter_file`] 过滤 `results` 并移除已清空的文件。
