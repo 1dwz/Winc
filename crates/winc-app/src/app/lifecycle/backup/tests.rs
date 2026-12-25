@@ -40,6 +40,37 @@ fn stale_backups_are_removed_only_when_safe() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn restoring_a_dirty_file_keeps_both_drafts_on_the_next_quit() {
+    use winc_backend::fs;
+
+    let root = std::env::temp_dir().join(backup::untitled_name());
+    fs::create_dir(&root).unwrap();
+    let path = root.join("a.txt");
+    fs::write(&path, "disk").unwrap();
+    let backups = Backups::new(&root, None);
+    let mut editor = Editor::default();
+    let index = editor.open(&path);
+    let doc = &mut editor.documents[index];
+    doc.restore_draft("older", doc.selection, false).unwrap();
+    backups.snapshot(doc, "", index).unwrap().write().unwrap();
+    doc.restore_draft("live", doc.selection, false).unwrap();
+
+    let restored = restore_at_launch(&mut editor, None, Some(&root));
+    let mut app = App::for_test(editor, winc_config::Config::default());
+    app.backup.root = Some(root.clone());
+    app.adopt_restored(restored);
+    app.back_up_for_quit();
+    let drafts = backups.read_all();
+    assert_eq!(drafts.len(), 2);
+    let named = drafts.iter().find(|d| d.path.is_some()).unwrap();
+    let untitled = drafts.iter().find(|d| d.path.is_none()).unwrap();
+    assert_eq!(named.text().unwrap(), "live");
+    assert_eq!(untitled.text().unwrap(), "older");
+    drop(app);
+    fs::remove_all(root).unwrap();
+}
+
 fn editor_group(pane: usize, tab: usize, active: bool) -> winc_config::TerminalGroup {
     winc_config::TerminalGroup {
         other_dock: false,

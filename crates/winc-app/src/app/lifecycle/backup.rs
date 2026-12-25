@@ -105,8 +105,8 @@ impl Written {
 /// 按现场重新打开标签、恢复未保存的内容之后，需要交给界面记录的信息。
 #[derive(Default)]
 pub(crate) struct Restored {
-    /// 已恢复的文档及其备份文件。
-    backups: Vec<(DocumentId, PathBuf)>,
+    /// 已恢复的文档及其备份文件。备份改为恢复到未命名标签时，还有它原来对应的文件。
+    backups: Vec<(DocumentId, PathBuf, Option<PathBuf>)>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
     /// 占用的备份目录及其锁（见 `BackupState::lock`）。
@@ -324,10 +324,21 @@ pub(crate) fn restore_prepared(
         editor.folds = session.folds.iter().cloned().collect();
     }
 
+    // 已打开的文件有未保存的修改时，备份恢复到未命名标签，不覆盖这些修改。
+    let dirty: HashSet<_> = editor
+        .documents
+        .iter()
+        .filter(|doc| doc.is_dirty())
+        .filter_map(|doc| doc.path.clone())
+        .collect();
     // 正文读不出来的备份不恢复（和头坏了的一样跳过），文件原样留在磁盘上。
     let mut put_back =
         |editor: &mut Editor, saved: (backup::Backup, Option<backup::BackupRead>)| {
-            let (backup, read) = saved;
+            let (mut backup, read) = saved;
+            let moved = backup.path.take_if(|path| {
+                !dirty.is_empty()
+                    && (dirty.contains(path) || dirty.contains(&editor.document_path(path)))
+            });
             let (index, conflict) = match read {
                 Some(read) => editor.restore_backup_with(&backup, read),
                 None => editor.restore_backup(&backup)?,
@@ -336,7 +347,7 @@ pub(crate) fn restore_prepared(
             if conflict {
                 restored.conflicts.push(doc.name().into_owned());
             }
-            restored.backups.push((doc.id, backup.file));
+            restored.backups.push((doc.id, backup.file, moved));
             Some(index)
         };
 
@@ -408,7 +419,7 @@ pub(crate) fn restore_prepared(
     // 尚未读取的标签读取时按选过的编码解码，取自备份的标签之后从磁盘重读时按该编码解码；恢复
     // 之前已读取的标签不受影响。
     for (path, key) in session.iter().flat_map(|session| &session.encodings) {
-        let from_backup = |doc: &Document| restored.backups.iter().any(|(id, _)| *id == doc.id);
+        let from_backup = |doc: &Document| restored.backups.iter().any(|(id, ..)| *id == doc.id);
         let doc = (editor.documents.iter_mut())
             .find(|doc| doc.path.as_deref() == Some(path.as_path()))
             .filter(|doc| doc.is_pending() || from_backup(doc));
@@ -569,11 +580,12 @@ impl App {
         self.watch_document_dirs();
         let pages = (restored.pages.into_iter()).map(|(id, page)| (id, Some(page)));
         self.wait_for_pages(pages);
-        for (id, file) in restored.backups {
+        for (id, file, moved) in restored.backups {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
             if doc.path.is_none()
+                && moved.is_none()
                 && let Some(name) = file.file_name()
             {
                 let name = name.to_string_lossy().into_owned();
@@ -581,6 +593,12 @@ impl App {
             }
             let revision = doc.revision;
             self.mark_written(id, file, revision, None);
+            // 原来的备份文件归已打开的那个文档使用，按路径已改变处理，下次写入自己的备份文件。
+            if moved.is_some()
+                && let Some(written) = self.backup.written.get_mut(&id)
+            {
+                written.source = moved;
+            }
         }
         if !restored.conflicts.is_empty() {
             let names: Vec<String> = restored
