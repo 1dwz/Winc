@@ -13,34 +13,34 @@ impl App {
         let status = self.git.status.as_ref();
         let has_custom = !self.git.commit.staging()
             && root.is_some_and(|r| self.git.commit.has_custom_changelists(r));
-        let shown: Vec<_> = self
-            .git
-            .commit
-            .groups_for(root)
-            .into_iter()
-            .filter(|&group| {
-                (has_custom && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_)))
-                    || status.is_some_and(|s| {
-                        s.entries
-                            .iter()
-                            .any(|e| self.git.commit.group_holds(root, group, e))
-                    })
-            })
-            .collect();
-        let has_others = self.commit_shows_others() && !self.git.repositories.is_empty();
-        let others_collapsed = !self.commit_shows_others()
+        let (mut has_shown, mut groups_collapsed, mut groups_expanded) = (false, true, true);
+        for group in self.git.commit.groups_for(root) {
+            let visible = (has_custom
+                && matches!(group, CommitGroup::Changes | CommitGroup::Custom(_)))
+                || status.is_some_and(|s| {
+                    s.entries
+                        .iter()
+                        .any(|e| self.git.commit.group_holds(root, group, e))
+                });
+            if !visible {
+                continue;
+            }
+            has_shown = true;
+            if self.git.commit.group_collapsed(group) {
+                groups_expanded = false;
+            } else {
+                groups_collapsed = false;
+            }
+        }
+        let shows_others = self.commit_shows_others();
+        let others_collapsed = !shows_others
             || self
                 .git
                 .repositories
                 .iter()
                 .all(|repo| self.git.commit.other_folds.contains(&(repo.clone(), None)));
-        let all_collapsed = shown
-            .iter()
-            .all(|&group| self.git.commit.group_collapsed(group))
-            && others_collapsed;
-        let all_expanded = shown
-            .iter()
-            .all(|&group| !self.git.commit.group_collapsed(group))
+        let all_collapsed = groups_collapsed && others_collapsed;
+        let all_expanded = groups_expanded
             && self
                 .git
                 .commit
@@ -49,7 +49,7 @@ impl App {
                 .all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
             && self.git.commit.other_collapsed_dirs.is_empty();
-        (!shown.is_empty() || has_others, all_collapsed, all_expanded)
+        (has_shown || shows_others, all_collapsed, all_expanded)
     }
 
     /// 提交视图中当前显示的分组与仓库是否已全部折叠；没有可折叠项时为 `false`。

@@ -122,51 +122,39 @@ impl App {
         if overlay {
             return;
         }
-        if self.overlays.picker.open
-            && !matches!(
+        let in_search_dialog = matches!(
+            target,
+            Target::SearchDialog(_)
+                | Target::Scrollbar(Scrollbar::SearchResults | Scrollbar::SearchPreview, _)
+        );
+        let keeps_picker = in_search_dialog
+            || matches!(
                 target,
                 Target::None
                     | Target::Picker
-                    | Target::Scrollbar(
-                        Scrollbar::Picker | Scrollbar::SearchResults | Scrollbar::SearchPreview,
-                        _,
-                    )
-                    | Target::SearchDialog(_)
+                    | Target::Scrollbar(Scrollbar::Picker, _)
                     | Target::SearchDock(_)
-            )
-        {
+            );
+        if self.overlays.picker.open && !keeps_picker {
             self.close_picker();
         }
-        if self.search_dialog.open
-            && !matches!(
-                target,
-                Target::SearchDialog(_)
-                    | Target::Scrollbar(Scrollbar::SearchResults | Scrollbar::SearchPreview, _)
-            )
-        {
+        if self.search_dialog.open && !in_search_dialog {
             self.close_search_dialog();
         }
-        let keeps_name = matches!(
-            target,
-            Target::None
-                | Target::Picker
-                | Target::Scrollbar(
-                    Scrollbar::Picker
-                        | Scrollbar::SearchResults
-                        | Scrollbar::SearchPreview
-                        | Scrollbar::Panel
+        let keeps_name = keeps_picker
+            || matches!(
+                target,
+                Target::Scrollbar(
+                    Scrollbar::Panel
                         | Scrollbar::Commit
                         | Scrollbar::Outline
                         | Scrollbar::CommitHistory
                         | Scrollbar::GitPanel
                         | Scrollbar::LogBranches,
                     _,
-                )
-                | Target::SearchDialog(_)
-                | Target::SearchDock(_)
-                | Target::Panel(_)
-                | Target::Prompt
-        );
+                ) | Target::Panel(_)
+                    | Target::Prompt
+            );
         if self.panels.name_input.is_some() && !keeps_name {
             self.finish_name_input();
         }
@@ -551,7 +539,8 @@ impl App {
         {
             self.page_interaction(Some(doc));
             if !matches!(target, Target::Scrollbar(..)) {
-                self.settle_outside_press(&target);
+                // 插件页空白区域的点击落成 `Target::None`，但属于页面内有效点击，应正常收尾浮层。
+                self.settle_outside_press(&Target::Editor);
                 if self.press_page_text(doc) {
                     self.report_page_focus();
                     return;

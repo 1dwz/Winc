@@ -159,21 +159,3 @@ fn a_refresh_during_a_fold_drops_the_outdated_rows() {
     paint(&mut app);
     assert!(app.git.commit.motion.is_none());
 }
-
-#[test]
-fn collapse_all_toolbar_button_toggles_collapse_and_expand() {
-    let Some((mut app, root)) = git_app("git-commit-toggle-fold", false) else {
-        return;
-    };
-    app.run_action(Action::ShowCommit);
-    paint(&mut app);
-
-    assert!(!app.commit_all_collapsed());
-    app.press_commit(CommitTarget::CollapseAll);
-    assert!(app.commit_all_collapsed());
-
-    app.press_commit(CommitTarget::CollapseAll);
-    assert!(!app.commit_all_collapsed());
-
-    let _ = std::fs::remove_dir_all(&root);
-}

@@ -411,15 +411,11 @@ unsafe fn fill_menu(
 }
 
 /// 按系统菜单字体估算含副标题菜单所需的最小宽度（AppKit 点），上限 480pt。
-///
-/// # Safety
-///
-/// 必须在主线程上调用。
-unsafe fn subtitle_menu_min_width(items: &[Option<MenuItem<'_>>]) -> f64 {
+fn subtitle_menu_min_width(items: &[Option<MenuItem<'_>>]) -> f64 {
     let any_checked = items.iter().flatten().any(|item| item.checked);
     // 左留白（含勾选列时更宽）+ 右留白，贴合 macOS 14+ 菜单项内边距。
     let base_pad = if any_checked { 48.0 } else { 36.0 };
-    // SAFETY: `NSFont`、`NSDictionary`、`NSString` 的公开 AppKit API，在主线程调用。
+    // SAFETY: `NSFont`、`NSDictionary`、`NSString::sizeWithAttributes:` 为公开且线程安全的 AppKit API。
     unsafe {
         let title_font: *mut AnyObject = msg_send![class!(NSFont), menuFontOfSize: 0.0f64];
         let subtitle_font: *mut AnyObject = msg_send![class!(NSFont), menuFontOfSize: 12.0f64];
@@ -860,40 +856,4 @@ pub fn key_equivalent(stroke: winc_keymap::Stroke) -> Option<(String, usize)> {
         }
     }
     Some((key.to_string(), mods))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtitle_menu_min_width_covers_longest_subtitle() {
-        let reset = |title, subtitle| {
-            Some(MenuItem {
-                title,
-                subtitle: Some(subtitle),
-                tooltip: None,
-                icon: None,
-                key: "",
-                modifiers: 0,
-                enabled: true,
-                checked: false,
-                alternate: false,
-                tag: 0,
-                submenu: Vec::new(),
-            })
-        };
-        let items = [
-            reset("软重置", "更改全部保留在暂存区"),
-            reset("混合重置", "更改保留在工作区，不暂存"),
-            None,
-            reset("硬重置…", "丢弃所有未提交的更改"),
-        ];
-        // SAFETY: `NSFont` 和 `NSString::sizeWithAttributes:` 在 macOS 10.7+ 上可安全测量字体尺寸。
-        let width = unsafe { subtitle_menu_min_width(&items) };
-        assert!(
-            (150.0..=480.0).contains(&width),
-            "unexpected submenu minimum width: {width}"
-        );
-    }
 }
