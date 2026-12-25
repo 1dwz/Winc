@@ -193,6 +193,10 @@ impl App {
             }
             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
                 if item.expandable {
+                    let page = self.plugin_page(doc).filter(|page| !page.detached());
+                    if let Some(plugin) = page.map(|page| page.plugin.clone()) {
+                        self.code_interacted(&plugin);
+                    }
                     self.toggle_tree_item(doc, &id, &tree, at);
                     self.reveal_page_focus(doc, &id);
                 }

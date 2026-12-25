@@ -760,8 +760,8 @@ impl App {
                 let params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
                 self.code_send(plugin, "winc/click", params);
             }
+            // 定位选中项时 Winc 也会展开上级，授权由用户操作的入口给出。
             PageEvent::Expand { id, item, open } => {
-                self.code_interacted(plugin);
                 let mut params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
                 if let Json::Object(fields) = &mut params {
                     fields.insert("property".into(), Json::String("expanded".into()));
