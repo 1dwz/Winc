@@ -287,7 +287,7 @@ impl Action {
             CollapseAllFolders => "zhediesuoyoumulu zdsyml",
             ToggleSidebar => "xianshihuoyincangcelan xshyccl",
             FocusSidebar => "jujiaodaocelan jjdcl",
-            ShowFiles => "xianshiwenjian xswj",
+            ShowFiles => "xianshihuoyincangwenjian xshycwj",
             ShowOutline => "xianshihuoyincangdagang xshycdg",
             ToggleProblems => "xianshihuoyincangwentimianban xshycwtmb",
             OpenInBrowser => "zailiulanqizhongdakai zllqzdk",

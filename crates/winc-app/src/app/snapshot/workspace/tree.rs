@@ -19,3 +19,31 @@ fn compact_app(name: &str) -> (App, PathBuf, usize) {
     paint(&mut app);
     (app, root, row)
 }
+
+#[test]
+fn show_files_action_toggles_sidebar_visibility() {
+    use winc_keymap::Action;
+
+    let mut app = blank_app(false);
+    app.set_sidebar_view(SidebarView::Files);
+    app.set_sidebar(true);
+    app.set_focus(Focus::Editor);
+
+    // 侧栏已在文件视图打开时再次触发 ShowFiles：收起侧栏，焦点回编辑区。
+    app.run_action(Action::ShowFiles);
+    assert!(!app.panels.sidebar.visible);
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 侧栏收起时触发 ShowFiles：打开文件侧栏并聚焦文件树。
+    app.run_action(Action::ShowFiles);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
+    assert_eq!(app.focus, Focus::Tree);
+
+    // 侧栏在其他视图时触发 ShowFiles：切回文件视图而不是收起。
+    app.set_sidebar_view(SidebarView::Search);
+    app.run_action(Action::ShowFiles);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
+    assert_eq!(app.focus, Focus::Tree);
+}
