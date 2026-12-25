@@ -100,7 +100,7 @@ impl PageLayout {
                             .find_map(|row| row.focus_box(key, None));
                     }
                     if let RowKind::Tree(id, rows) = &row.kind {
-                        let (y, h) = rows.selected_box(page.view.trees.get(id))?;
+                        let (y, h) = rows.cursor_box(page.view.trees.get(id))?;
                         return Some((row.y + y, h));
                     }
                     row.focus_box(key, page.option_cursor(key))

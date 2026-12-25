@@ -50,10 +50,10 @@ impl TreeRows {
         state?.row(&self.tree, &self.shown)
     }
 
-    /// 选中行的上沿和高度，相对列表的上沿。没有选中时为 `None`。
-    pub(super) fn selected_box(&self, state: Option<&TreeState>) -> Option<(f32, f32)> {
-        let row = self.selected(state)?;
-        Some((row as f32 * TREE_ROW, TREE_ROW))
+    /// 键盘所在行的上沿和高度，相对列表的上沿：选中的行，没有选中时为第一行。列表为空时为 `None`。
+    pub(super) fn cursor_box(&self, state: Option<&TreeState>) -> Option<(f32, f32)> {
+        let row = self.selected(state).unwrap_or(0);
+        (row < self.shown.len()).then_some((row as f32 * TREE_ROW, TREE_ROW))
     }
 
     /// 上沿在 `y` 或更低处的第一行所示的项的标识和这一行的上沿，均相对列表的上沿。
