@@ -268,7 +268,7 @@ impl Contributions {
                             declared: Arc::clone(debugger),
                             commands,
                             languages: vec![id],
-                            official: super::super::official::is_official(&plugin.id),
+                            official: servers.official,
                             bins,
                             env: tool.env.clone(),
                             interpreter: Arc::default(),

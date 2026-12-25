@@ -111,6 +111,9 @@ const OFFICIAL: [Official; 9] = [
 const REPOSITORY: &str = "https://github.com/DEEIX-AI/winc-plugins";
 const IDENTITY: (u64, u64) = (282_221_413, 1_486_748_215);
 
+/// 随程序发布的清单要求的 Winc 版本，发布前的程序版本号可能较低。
+pub(super) const WINC: &str = "0.4.0";
+
 /// 随程序发布的版本没有对应的提交，以全零的提交号记录，市场中的更高版本仍可更新。
 const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
@@ -122,10 +125,17 @@ fn by_id(id: &str) -> Option<&'static Official> {
 pub(in crate::app) fn shipped() -> &'static [Plugin] {
     static SHIPPED: LazyLock<Vec<Plugin>> = LazyLock::new(|| {
         (OFFICIAL.iter())
-            .filter_map(|official| Plugin::parse(official.files[0].1, winc_version::VERSION).ok())
+            .filter_map(|official| Plugin::parse(official.files[0].1, WINC).ok())
             .collect()
     });
     &SHIPPED
+}
+
+/// 插件 `plugin` 是否为不高于随程序发布的版本的官方插件，本程序总是支持这些版本。
+pub(super) fn supports(plugin: &Plugin) -> bool {
+    shipped().iter().any(|own| {
+        own.id == plugin.id && winc_config::compare_versions(&plugin.version, &own.version).is_le()
+    })
 }
 
 /// 标识 `id` 是否为随程序发布的官方插件。
@@ -271,7 +281,7 @@ fn install_shipped(
     missing: bool,
     replace: bool,
 ) -> Result<bool, String> {
-    let shipped = Plugin::parse(official.files[0].1, winc_version::VERSION)?;
+    let shipped = Plugin::parse(official.files[0].1, WINC)?;
     let current = match read_manifest(&root.join(official.id)) {
         Ok(plugin) if plugin.id == official.id => Some(Some(plugin.version)),
         _ => install::installed(root, official.id)?.map(|(_, version)| version),

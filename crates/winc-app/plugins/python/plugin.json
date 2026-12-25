@@ -6,7 +6,7 @@
   "id": "winc.python",
   "name": "%plugin.name%",
   "version": "1.4.0",
-  "winc": ">=0.3.1030",
+  "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
     "process",
