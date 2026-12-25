@@ -268,6 +268,25 @@ impl App {
         }
     }
 
+    /// 滚动量 `delta` 对应的距离（逻辑像素），向左和向上滚动为正。
+    pub(in crate::app) fn wheel_distance(
+        &self,
+        delta: MouseScrollDelta,
+        continuous: bool,
+    ) -> (f32, f32) {
+        match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                let (step_x, step_y) = self.wheel_step();
+                let speed = if continuous { 1.0 } else { self.wheel_speed() };
+                (x * step_x * speed, y * step_y * speed)
+            }
+            MouseScrollDelta::PixelDelta(p) => {
+                let scale = (self.frame.renderer.as_ref()).map_or(1.0, |r| r.scale());
+                (p.x as f32 / scale, p.y as f32 / scale)
+            }
+        }
+    }
+
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容。
     ///
     /// `gesture` 为 `true` 时触控板的滚动在整个手势中只沿手势开始时的主方向（见
@@ -276,24 +295,12 @@ impl App {
     pub(in crate::app) fn scroll_by_wheel(&mut self, delta: MouseScrollDelta, gesture: bool) {
         self.dismiss_hint();
         self.dismiss_lsp_hover();
-        let scale = self
-            .frame
-            .renderer
-            .as_ref()
-            .map_or(1.0, |renderer| renderer.scale());
         let now = Instant::now();
         let continuous = self
             .scroll
             .wheel
             .is_continuous(delta, now, FRACTIONAL_LINE_IS_TOUCHPAD);
-        let (dx, dy) = match delta {
-            MouseScrollDelta::LineDelta(x, y) => {
-                let (step_x, step_y) = self.wheel_step();
-                let speed = if continuous { 1.0 } else { self.wheel_speed() };
-                (x * step_x * speed, y * step_y * speed)
-            }
-            MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
-        };
+        let (dx, dy) = self.wheel_distance(delta, continuous);
         // 鼠标位于全屏查看的图上时，滚动用于平移或缩放图，不再传给被遮住的预览。
         if self.diagram_view_wheel(dx, dy) {
             self.pace_wheel_frame();

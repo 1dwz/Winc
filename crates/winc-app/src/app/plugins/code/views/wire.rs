@@ -278,7 +278,7 @@ impl Job {
                 ]);
                 "winc/viewLayout"
             }
-            Kind::Edit(..) => return None,
+            Kind::Edit(..) | Kind::Frame(_) => return None,
             Kind::Objects(i, version, start) => {
                 fields.extend([
                     ("version", number(version)),
@@ -333,15 +333,17 @@ impl Job {
                 "winc/viewLayer"
             }
         };
-        Some(
-            Json::object([
-                ("jsonrpc", string("2.0")),
-                ("id", number(self.id)),
-                ("method", string(method)),
-                ("params", Json::object(fields)),
-            ])
-            .compact(),
-        )
+        Some(self.message(method, fields))
+    }
+
+    pub fn message(&self, method: &str, fields: Vec<(&str, Json)>) -> String {
+        Json::object([
+            ("jsonrpc", string("2.0")),
+            ("id", number(self.id)),
+            ("method", string(method)),
+            ("params", Json::object(fields)),
+        ])
+        .compact()
     }
 }
 
@@ -354,6 +356,8 @@ pub(super) enum Answer {
     Error(Box<live::Failure>, Option<f64>),
     Map(Box<mapping::Response>),
     Pixels(Pixels),
+    /// 画布的新图片，内容没有变化时留空。
+    Frame(Option<Pixels>),
     Text(Box<text::Layer>),
 }
 
@@ -396,6 +400,7 @@ pub(super) fn decode(
         }
         Kind::Vector(_) if body.len() <= 1 << 20 => Answer::Vector(vector::Page::parse(result)?),
         Kind::Vector(_) => return None,
+        Kind::Frame(shot) => Answer::Frame(shot.read(result, token, lease)?),
         Kind::Map(_) => Answer::Map(Box::new(mapping::Response::read(result)?)),
         Kind::Tile(d) => {
             let tile = d.tile;

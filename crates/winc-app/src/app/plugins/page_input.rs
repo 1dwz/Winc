@@ -499,7 +499,8 @@ impl App {
             | PageAction::Field
             | PageAction::Tabs
             | PageAction::Tree
-            | PageAction::Anim => {}
+            | PageAction::Anim
+            | PageAction::Canvas => {}
         }
     }
 
@@ -547,7 +548,7 @@ impl App {
             return;
         }
         self.set_page_keyboard(true);
-        if self.document_key(doc, key) {
+        if self.canvas_key(doc, key) || self.document_key(doc, key) {
             return;
         }
         let back = modifiers.shift_key();

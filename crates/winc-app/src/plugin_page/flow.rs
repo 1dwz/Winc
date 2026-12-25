@@ -535,6 +535,14 @@ impl Flow<'_> {
                     width,
                 )
             }
+            NodeKind::Canvas(spec) => {
+                let Some(id) = &node.id else { return 0.0 };
+                (
+                    RowKind::Canvas(id.clone(), spec.clone()),
+                    f32::from(spec.height.unwrap_or(1)),
+                    width,
+                )
+            }
             NodeKind::Heading(text) => {
                 let Some(lines) = self.lines(node, text, width, heading) else {
                     return 0.0;

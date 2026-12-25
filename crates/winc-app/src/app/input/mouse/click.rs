@@ -13,6 +13,9 @@ impl App {
         // 按住修饰键点击不算单按修饰键。
         self.input.taps = Default::default();
         self.dismiss_tooltip();
+        if self.pointer.drag == Drag::PageCanvas && self.canvas_press(button, 1) {
+            return;
+        }
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
         if self.plugins.is_some() {
@@ -118,7 +121,7 @@ impl App {
     ///
     /// 各浮层自己的部件、先于它们处理的提示与按钮不算在外。名字在远端主机上于后台提交，
     /// 完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
-    fn settle_outside_press(&mut self, target: &Target) {
+    pub(super) fn settle_outside_press(&mut self, target: &Target) {
         let overlay = matches!(
             target,
             Target::Blocked
@@ -365,6 +368,11 @@ impl App {
                     return;
                 }
             }
+        }
+
+        // 画布接收左键、中键和右键，不显示右键菜单。
+        if self.press_canvas(button) {
+            return;
         }
 
         // 对话框、设置和浮动面板遮住的内容不响应中键。

@@ -120,7 +120,8 @@ impl App {
                     .is_some_and(|doc| !doc.shows_text() && !doc.terminal)
                     && !self.vim_applies()
                     && !self.diff_active()
-                    && !self.combined_active() =>
+                    && !self.combined_active()
+                    && !self.canvas_focused() =>
             {
                 Some(Listed::View)
             }

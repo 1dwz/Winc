@@ -686,6 +686,8 @@ enum Drag {
         doc: DocumentId,
         code: Option<u64>,
     },
+    /// 在插件页面的画布上按住按键，拖动可以离开画布。
+    PageCanvas,
     /// 拖动插件页面动画的进度条。
     PageScrub {
         doc: DocumentId,

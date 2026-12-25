@@ -687,6 +687,7 @@ impl Stops<'_> {
                         | NodeKind::Input { .. }
                         | NodeKind::Control(..)
                         | NodeKind::Tree(_)
+                        | NodeKind::Canvas(_)
                 ))
         {
             return;
@@ -721,6 +722,11 @@ impl Stops<'_> {
                             PageAction::Control,
                         ));
                     }
+                }
+            }
+            NodeKind::Canvas(_) => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.clone(), PageAction::Canvas));
                 }
             }
             NodeKind::Tree(tree) if !tree.items.is_empty() => {

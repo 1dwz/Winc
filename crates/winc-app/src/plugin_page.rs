@@ -139,6 +139,8 @@ pub(crate) struct TabTitle {
 pub(crate) enum RowKind {
     /// 视口内自行滚动的文档。
     DocumentView(Arc<str>, crate::app::plugins::pages::DocumentSpec),
+    /// 由插件绘制的画布。
+    Canvas(Arc<str>, crate::app::plugins::code::views::CanvasSpec),
     /// 可激活节点的完整范围，排在内容之前，包含内边距和行间空白。
     Activation(Arc<str>),
     /// 标题，值为折行后的各行文字。
@@ -323,6 +325,7 @@ impl PageRow {
             RowKind::Activation(own)
             | RowKind::Anim(own, ..)
             | RowKind::Tree(own, _)
+            | RowKind::Canvas(own, _)
             | RowKind::Link { key: own, .. }
             | RowKind::TabStrip { key: own, .. } => **own == *key,
             RowKind::AccordionHead {

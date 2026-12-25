@@ -800,6 +800,152 @@
         },
         "lifetime": "Cancellation is advisory. Reply with the result or an error such as code -32800 and message Cancelled. Release with snapshot closes just that generation. Omit snapshot to release the whole view. Neither notification takes a reply."
       },
+      "x-winc-canvas": {
+        "description": "Protocol 1, capability revision 45. A canvas node shows one picture that the plugin draws and sends it the pointer, wheel, pinch and key input it receives. Winc asks for a frame when the canvas appears, when its size changes, when input is waiting and after winc/redrawCanvas. At most one frame per canvas is requested at a time. A frame requested by input or by winc/redrawCanvas follows the previous picture's display, so an animation keeps the pace of the window.",
+        "capabilities.canvas": {
+          "version": 1,
+          "placements": [
+            "tab",
+            "sidebar",
+            "section",
+            "panel",
+            "dock",
+            "preview"
+          ],
+          "formats": [
+            "rgbaFile",
+            "rgbaBase64"
+          ],
+          "limits": {
+            "canvases": 8,
+            "minHeight": 96,
+            "maxHeight": 4096,
+            "label": 500,
+            "pixelSide": 8192,
+            "frameBytes": 67108864,
+            "inlineFrameBytes": 778240,
+            "events": 256,
+            "firstFrameSeconds": 60,
+            "frameSeconds": 5,
+            "cancelGraceSeconds": 120,
+            "hiddenSeconds": 300
+          }
+        },
+        "node": {
+          "type": "canvas",
+          "id": "model",
+          "version": 1,
+          "formats": [
+            "rgbaFile",
+            "rgbaBase64"
+          ],
+          "height": 320,
+          "hover": false,
+          "label": "Cube"
+        },
+        "placement": "Up to eight documentView and canvas leaf nodes together per tree. Use a unique page node id. Omit height for a sole root that fills the available area. Embedded height is an integer from 96 to 4096 logical pixels. Declare at least one supported format. Winc prefers rgbaFile. Set hover to true to receive pointer moves without a pressed button. label names the canvas for assistive technology, up to 500 characters.",
+        "winc/canvasFrame": {
+          "params": {
+            "page": "viewer",
+            "tab": 42,
+            "id": "model",
+            "width": 1360,
+            "height": 640,
+            "scale": 2,
+            "initial": false,
+            "format": "rgbaFile",
+            "target": {
+              "token": 81,
+              "path": "/stage/frame",
+              "remote": null
+            },
+            "events": [
+              {
+                "type": "down",
+                "button": "left",
+                "clicks": 1,
+                "x": 120.5,
+                "y": 80,
+                "buttons": [
+                  "left"
+                ],
+                "modifiers": []
+              },
+              {
+                "type": "move",
+                "x": 140,
+                "y": 92.25,
+                "buttons": [
+                  "left"
+                ],
+                "modifiers": []
+              },
+              {
+                "type": "up",
+                "button": "left",
+                "x": 140,
+                "y": 92.25,
+                "buttons": [],
+                "modifiers": []
+              },
+              {
+                "type": "wheel",
+                "dx": 0,
+                "dy": 38,
+                "x": 140,
+                "y": 92.25,
+                "modifiers": [
+                  "shift"
+                ]
+              },
+              {
+                "type": "pinch",
+                "factor": 1.25,
+                "x": 140,
+                "y": 92.25,
+                "modifiers": [
+                  "ctrl"
+                ]
+              },
+              {
+                "type": "key",
+                "key": "ArrowLeft",
+                "modifiers": []
+              },
+              {
+                "type": "cancel"
+              }
+            ]
+          },
+          "result": {
+            "token": 81,
+            "bytes": 3481600,
+            "width": 1360,
+            "height": 640
+          },
+          "inlineResult": {
+            "data": "AAAA/w==",
+            "width": 1,
+            "height": 1
+          },
+          "unchangedResult": {
+            "unchanged": true
+          },
+          "busyError": {
+            "code": -32005,
+            "message": "Busy"
+          },
+          "description": "width and height are the requested picture size in pixels and scale is the number of picture pixels per logical pixel. Return rows from top to bottom of straight alpha RGBA, four bytes per pixel. Either side may be smaller than requested, down to one pixel, and Winc stretches the picture. For rgbaFile overwrite target.path from the start and return its token and byte count. For rgbaBase64 return data. unchanged keeps the last picture and is invalid while initial is true, which means that Winc holds no picture. Event positions are logical pixels from the top left corner of the canvas and can lie outside it during a drag. Wheel distances are positive to the right and down. Apply the events in order. Error -32005 asks Winc to send the same events again after 250 milliseconds, doubling up to eight seconds. Any other error shows its message over the canvas until the next successful frame, and its events are not sent again."
+        },
+        "winc/redrawCanvas": {
+          "page": "viewer",
+          "tab": 42,
+          "id": "model"
+        },
+        "redraw": "Notification from the plugin. Omit tab to address every tab of the page. Several notifications before the next request count once. A hidden canvas is asked again when it is shown.",
+        "input": "A press focuses the canvas and starts a drag that continues outside it. Left, middle and right buttons are reported and no context menu opens. cancel ends a drag whose release is not reported. A canvas that fills its page takes the wheel. A canvas with a height takes it only while focused. The wheel with Ctrl or Command and a trackpad pinch arrive as pinch. While focused the canvas receives ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Home, End, PageUp, PageDown, Space, Enter and single characters, unless a key binding uses them. Keys pressed with Ctrl, Alt or Command are not sent. Consecutive moves, wheel steps and pinches are combined. While 256 events wait, only up and cancel are added.",
+        "lifetime": "The first frame has 60 seconds and later frames have five. Winc cancels a request with $/cancelRequest when the canvas is hidden or removed. Answer it all the same. A canvas keeps its state while its id stays in the page. After 300 seconds hidden Winc releases the picture and asks with initial true when the canvas returns."
+      },
       "x-winc-limits": {
         "argv": 1024,
         "batch": 64,

@@ -235,6 +235,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
         ("revision", Json::Number(45.0)),
         ("documentView", code::views::capability()),
+        ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -306,6 +307,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/viewLayer",
                 "winc/viewEdit",
                 "winc/viewMap",
+                "winc/canvasFrame",
                 "winc/completion",
                 "winc/format",
             ]),
@@ -321,6 +323,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "documentView",
                     "id version formats features maxTileRequests height tools layoutRevision",
                 ),
+                ("canvas", "id version formats height hover label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id"),
@@ -427,6 +430,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/viewEdit", "view snapshot version sequence operation"),
                 ("winc/viewMap", "view snapshot purpose source position"),
                 ("winc/releaseView", "view snapshot"),
+                (
+                    "winc/canvasFrame",
+                    "page tab id width height scale format target initial events unchanged",
+                ),
+                ("winc/redrawCanvas", "page tab id"),
                 (
                     "winc/completion",
                     "document revision position trigger character items keep isIncomplete items.label items.kind items.detail items.documentation items.filterText items.sortText items.insertText items.snippet items.range items.additionalEdits",

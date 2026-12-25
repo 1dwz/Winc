@@ -491,6 +491,9 @@ impl App {
             .page_at(pos.0, pos.1)
             .or_else(|| self.docked_page_at(pos.0, pos.1));
         let view = doc.and_then(|doc| self.under(doc, pos));
+        if self.canvas_takes_touch() {
+            return true;
+        }
         let Some(v) = self.views_mut() else {
             return false;
         };

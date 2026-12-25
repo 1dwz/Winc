@@ -15,6 +15,7 @@ mod storage;
 use storage::Index;
 pub(crate) use storage::Nodes;
 
+use super::code::views::CanvasSpec;
 use super::controls::{Caption, InputKeys, InputKind, Widget};
 use super::item_tree::{ItemTree, MAX_TREE_ITEMS};
 use super::media::{Anim, Media, MediaSource};
@@ -23,6 +24,8 @@ use super::{LinkTarget, URL_KEY};
 
 /// 一个页面最多的节点数，嵌套的节点也计入。
 pub(crate) const MAX_NODES: usize = 4096;
+/// 一个页面最多的文档视图和画布的合计数。
+pub(crate) const MAX_VIEWS: u16 = 8;
 /// 容器（`box` 和 `tabs`）最多嵌套的层数。
 pub(crate) const MAX_DEPTH: usize = 8;
 /// 一个页面最多的控件数，含标识链接、标签组、动画和树形列表。
@@ -165,6 +168,8 @@ impl RichText {
 pub(crate) enum NodeKind {
     /// 按视口请求的只读文档。
     DocumentView(super::DocumentSpec),
+    /// 由插件绘制并接收输入的画布。
+    Canvas(CanvasSpec),
     /// 标题。
     Heading(String),
     /// 按宽度换行的段落。
@@ -461,8 +466,18 @@ impl NodeKind {
                     | Self::Tabs { .. }
                     | Self::Tree(_)
                     | Self::Anim(_)
+                    | Self::Canvas(_)
                     | Self::Link { url: None, .. }
             )
+    }
+
+    /// 文档视图或画布的嵌入高度，铺满页面时为 `Some(None)`，其余节点为 `None`。
+    pub(in crate::app::plugins) fn view_height(&self) -> Option<Option<u16>> {
+        match self {
+            Self::DocumentView(spec) => Some(spec.height),
+            Self::Canvas(spec) => Some(spec.height),
+            _ => None,
+        }
     }
 
     /// 节点自身的文字（不含子节点）的字符数，计入页面的文字总量。
@@ -503,7 +518,7 @@ impl NodeKind {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
             NodeKind::Box { backdrop, .. } => backdrop.as_ref().map_or(0, Media::text_len),
-            NodeKind::DocumentView(_) | NodeKind::Separator => 0,
+            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator => 0,
         }
     }
 
@@ -755,13 +770,10 @@ impl PageTree {
 
     /// 整页视图必须独占顶层。
     pub(in crate::app::plugins) fn valid_views(&self) -> bool {
-        self.totals.views <= 8
+        self.totals.views <= MAX_VIEWS
             && (self.totals.views == 0
                 || self.roots.len() == 1
-                || self
-                    .roots
-                    .iter()
-                    .all(|n| !matches!(&n.kind, NodeKind::DocumentView(s) if s.height.is_none())))
+                || (self.roots.iter()).all(|n| n.kind.view_height() != Some(None)))
     }
 
     fn finish(&mut self) {
@@ -980,10 +992,7 @@ impl PageTree {
         if node.kind.is_container() && depth >= MAX_DEPTH {
             return false;
         }
-        if let NodeKind::DocumentView(spec) = &node.kind
-            && spec.height.is_none()
-            && (depth != 0 || self.roots.len() != 1)
-        {
+        if node.kind.view_height() == Some(None) && (depth != 0 || self.roots.len() != 1) {
             return false;
         }
         let own = node.id.as_deref().filter(|id| !self.outside(id, path));
@@ -1001,6 +1010,7 @@ impl PageTree {
             NodeKind::Input { .. }
             | NodeKind::Control(..)
             | NodeKind::DocumentView(_)
+            | NodeKind::Canvas(_)
             | NodeKind::Button { .. }
             | NodeKind::Tree(_)
             | NodeKind::Link { url: None, .. }
@@ -1318,7 +1328,7 @@ impl Totals {
             blocks: kind.blocks(),
             cells: kind.cell_count(),
             items: kind.item_count(),
-            views: u16::from(matches!(kind, NodeKind::DocumentView(_))),
+            views: u16::from(kind.view_height().is_some()),
             animations: usize::from(matches!(kind, NodeKind::Anim(_))),
             bytes: match kind {
                 NodeKind::Media(m) => bytes(&m.source),
@@ -1354,7 +1364,7 @@ impl Totals {
     }
 
     fn fits(self) -> bool {
-        self.views <= 8
+        self.views <= MAX_VIEWS
             && self.nodes <= MAX_NODES
             && self.metadata <= MAX_METADATA
             && self.text <= MAX_PAGE_TEXT

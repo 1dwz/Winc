@@ -3,6 +3,7 @@
 //!
 //! 标签中的页面在进程退出后的说明页和重新启动按钮由编辑区的占位页绘制。
 
+mod canvas;
 mod code_cell;
 mod controls;
 mod document;
@@ -853,6 +854,7 @@ fn draw_row(
     }
     match &row.kind {
         RowKind::DocumentView(id, spec) => document::draw(app, frame, paint, id, spec, rect),
+        RowKind::Canvas(id, spec) => canvas::draw(app, frame, paint, id, spec, rect),
         RowKind::Activation(id) => {
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);

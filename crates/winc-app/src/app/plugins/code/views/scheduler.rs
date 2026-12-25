@@ -17,6 +17,7 @@ impl Kind {
     fn timeout(self) -> Duration {
         Duration::from_secs(match self {
             Self::Layout | Self::Revert(..) => LAYOUT_SECONDS,
+            Self::Frame(shot) if shot.initial => LAYOUT_SECONDS,
             Self::Edit(..) => EDIT_SECONDS,
             _ => READ_SECONDS,
         })
@@ -35,7 +36,42 @@ impl Job {
         }
     }
 
-    fn log_rejection(&self, app: &mut App, reason: &str) {
+    /// 登记发给进程 `process` 的请求，`owner` 为插件、进程代次、视图和快照。进程未在运行或标识
+    /// 用尽时为 `None`。
+    pub(super) fn new(
+        process: &mut Process,
+        (plugin, launch, view, snapshot): (&Arc<str>, u64, u64, u64),
+        kind: Kind,
+        now: Instant,
+    ) -> Option<Self> {
+        if !process.running()
+            || process.generation != launch
+            || process.tokens >= messages::MAX_INTEGER as u64
+        {
+            return None;
+        }
+        process.tokens += 1;
+        Some(Self {
+            revision: None,
+            layout_revision: 0,
+            snapshot,
+            view,
+            plugin: plugin.clone(),
+            launch,
+            id: process.tokens,
+            token: serial(),
+            kind,
+            stage: Stage::Preparing,
+            cancelled: false,
+            lease: None,
+            version: None,
+            source: None,
+            until: now + kind.timeout(),
+            expiry_read: None,
+        })
+    }
+
+    pub(super) fn log_rejection(&self, app: &mut App, reason: &str) {
         app.code_log(
             &self.plugin,
             &stamped(&t!(
@@ -53,7 +89,8 @@ impl Job {
             .is_some_and(|p| p.generation == self.launch && p.running())
     }
 
-    fn send(&mut self, app: &mut App, m: &Mount, jobs: &[Job]) -> bool {
+    /// 期限从现在算起，同一进程中排在前面的请求依次占用时间。
+    pub(super) fn arm(&mut self, app: &App, jobs: &[Job]) {
         let now = Instant::now();
         let prior = jobs
             .iter()
@@ -69,6 +106,19 @@ impl Job {
         if let Some(p) = &app.plugins {
             self.allow_save(&p.code.saving);
         }
+    }
+
+    /// 发送正文 `body`，进程已更换或无法接收时返回 `false`。
+    pub(super) fn post(&mut self, app: &mut App, body: String) -> bool {
+        self.stage = Stage::Sent;
+        app.plugins
+            .as_mut()
+            .and_then(|p| p.code.running.get_mut(&*self.plugin))
+            .is_some_and(|p| p.generation == self.launch && p.send(body, Instant::now()))
+    }
+
+    fn send(&mut self, app: &mut App, m: &Mount, jobs: &[Job]) -> bool {
+        self.arm(app, jobs);
         let Some(page) = app.plugin_page(m.doc) else {
             return false;
         };
@@ -100,11 +150,7 @@ impl Job {
         let Some(body) = self.request(m, page) else {
             return false;
         };
-        self.stage = Stage::Sent;
-        app.plugins
-            .as_mut()
-            .and_then(|p| p.code.running.get_mut(&*self.plugin))
-            .is_some_and(|p| p.generation == self.launch && p.send(body, Instant::now()))
+        self.post(app, body)
     }
 
     /// 撤销未完成的请求，并释放尚未发布的排版快照。
@@ -182,7 +228,7 @@ impl Mount {
                     app.notify(NoticeKind::Error, t!("plugin-vector-unsupported"));
                 }
             }
-            Kind::Map(_) => return,
+            Kind::Map(_) | Kind::Frame(_) => return,
             Kind::Layout if self.live.is_some() => self.layout_error(app, live::Failure::generic()),
             Kind::Layout => self.failed = true,
             Kind::Objects(index, ..) => {
@@ -225,7 +271,7 @@ impl Drop for RemoteRead {
 }
 
 impl Views {
-    fn worker(
+    pub(super) fn worker(
         &self,
         proxy: Option<WindowProxy>,
         token: u64,
@@ -318,18 +364,21 @@ impl Views {
             >= 12
     }
 
+    /// 窗口或插件 `plugin` 的请求额度已用完。
+    pub(super) fn crowded(&self, plugin: &Arc<str>) -> bool {
+        let count = |cancelled| {
+            (self.jobs.iter())
+                .filter(|j| j.plugin == *plugin && j.cancelled == cancelled)
+                .count()
+        };
+        self.full() || count(false) >= 8 || count(true) >= 8
+    }
+
     fn next(&self, m: &Mount, now: Instant) -> Option<Kind> {
         let same = |j: &&Job| j.plugin == m.plugin && !j.cancelled;
         if m.failed
             || matches!(m.retry, Some(Retry::Busy(at,_)) if at>now)
-            || self.full()
-            || self.jobs.iter().filter(same).count() >= 8
-            || self
-                .jobs
-                .iter()
-                .filter(|j| j.plugin == m.plugin && j.cancelled)
-                .count()
-                >= 8
+            || self.crowded(&m.plugin)
         {
             return None;
         }
@@ -475,35 +524,19 @@ impl Views {
         let Some(p) = plugins.code.running.get_mut(&*m.plugin) else {
             return false;
         };
-        if !p.running() || p.generation != m.launch || p.tokens >= messages::MAX_INTEGER as u64 {
-            return false;
-        }
-        p.tokens += 1;
         let layout = matches!(kind, Kind::Layout | Kind::Revert(..));
-        let until = now + kind.timeout();
-        let revision = m.live.as_ref().and_then(|l| l.delivered);
-        let mut job = Job {
-            revision,
-            layout_revision: m.spec.layout_revision,
-            snapshot: if layout && m.live.is_some() {
-                serial()
-            } else {
-                m.snapshot
-            },
-            view: m.view,
-            plugin: m.plugin.clone(),
-            launch: m.launch,
-            id: p.tokens,
-            token: serial(),
-            kind,
-            stage: Stage::Preparing,
-            cancelled: false,
-            lease: None,
-            version: None,
-            source: None,
-            until,
-            expiry_read: None,
+        let snapshot = if layout && m.live.is_some() {
+            serial()
+        } else {
+            m.snapshot
         };
+        let owner = (&m.plugin, m.launch, m.view, snapshot);
+        let Some(mut job) = Job::new(p, owner, kind, now) else {
+            return false;
+        };
+        let revision = m.live.as_ref().and_then(|l| l.delivered);
+        job.revision = revision;
+        job.layout_revision = m.spec.layout_revision;
         let page = plugins.pages.get(m.doc);
         let file = page.and_then(|page| page.file.as_ref()).filter(|_| layout);
         if let Kind::Tile(d) = kind
@@ -617,6 +650,9 @@ impl Views {
         }
         if job.cancelled || !job.current(app) {
             return;
+        }
+        if let Kind::Frame(shot) = job.kind {
+            return self.complete_frame(app, job, shot, done);
         }
         let Some(at) = self.mounts.iter().position(|m| m.view == job.view) else {
             return;
@@ -1005,6 +1041,7 @@ impl Views {
                 }
             });
         }
+        self.tend_canvases(app, now, &mut due);
         for i in (0..self.jobs.len()).rev() {
             let j = &mut self.jobs[i];
             if matches!(j.stage, Stage::Decoding) && !j.cancelled {
@@ -1074,6 +1111,8 @@ impl Views {
                     e.retrying = true;
                 }
                 m.backoff(j.kind, now);
+            } else if let Some(c) = self.canvases.iter_mut().find(|c| c.view == j.view) {
+                c.backoff(now);
             }
         }
         let start = Instant::now();
@@ -1087,6 +1126,7 @@ impl Views {
                 break;
             }
         }
+        self.start_canvases(app, now, &mut due);
         // 文件准备完成后与其他请求共用窗口额度。等待期间继续持有原来的文件配额。
         while !self.full() {
             let room = self
@@ -1108,6 +1148,15 @@ impl Views {
                 break;
             };
             let mut job = self.jobs.swap_remove(i);
+            if let Kind::Frame(shot) = job.kind {
+                if self.send_frame(app, &mut job) {
+                    due(job.until);
+                    self.jobs.push(job);
+                } else {
+                    self.reject_frame(app, job.view, shot);
+                }
+                continue;
+            }
             let Some(m) = self.mounts.iter_mut().find(|m| m.view == job.view) else {
                 continue;
             };
@@ -1174,6 +1223,7 @@ impl App {
                 views.remove(self, i)
             }
         }
+        views.release_canvases(self, doc);
         views.saved_ports.retain(|(d, _), _| *d != doc);
         if let Some(p) = self.plugins.as_mut() {
             p.code.views = Some(views)
@@ -1239,7 +1289,7 @@ impl App {
         for job in &mut views.jobs {
             let mount = views.mounts.iter().find(|m| m.view == job.view);
             let obsolete = match job.kind {
-                Kind::Edit(..) | Kind::Revert(..) => false,
+                Kind::Edit(..) | Kind::Revert(..) | Kind::Frame(_) => false,
                 Kind::Objects(i, ..) => !mount.is_some_and(|m| m.shown && m.visible.contains(&i)),
                 Kind::Vector(i) => !mount
                     .is_some_and(|m| m.shown && m.raster.wanted.iter().any(|d| d.tile.index == i)),
@@ -1269,6 +1319,7 @@ impl App {
                 job.cancel(self, Instant::now());
             }
         }
+        views.finish_canvases(self);
         if let Some(p) = self.plugins.as_mut() {
             p.code.views = Some(views)
         }
@@ -1286,7 +1337,11 @@ impl App {
         let mut views = self.plugins.as_mut()?.code.views.take()?;
         // 发送失败只记录进程状态，恢复视图所有权后由进程调度统一收集并处理。
         let wake = views.tick(self, now);
-        if !views.jobs.is_empty() || !views.mounts.is_empty() || !views.saved_ports.is_empty() {
+        if !views.jobs.is_empty()
+            || !views.mounts.is_empty()
+            || !views.canvases.is_empty()
+            || !views.saved_ports.is_empty()
+        {
             self.plugins.as_mut()?.code.views = Some(views)
         }
         // 批注会话开始或结束时工具栏随之出现或消失。
@@ -1339,26 +1394,28 @@ impl App {
             );
             return true;
         }
-        let Some(m) = views.mounts.iter_mut().find(|m| m.view == j.view) else {
+        let m = views.mounts.iter_mut().find(|m| m.view == j.view);
+        if m.is_none() && !matches!(j.kind, Kind::Frame(_)) {
             return true;
-        };
+        }
         j.stage = Stage::Decoding;
         // 超限的成功应答不能当作插件拒绝操作，否则会丢弃尚未核实的修改。
         let Some(body) = body else {
             let _ = views.tx.send((j.token, Done::Failed));
             return true;
         };
-        let (kind, token, lease, spec) = (j.kind, j.token, j.lease.take(), m.spec.clone());
-        let context = m.edit_context(kind);
-        let pages = m.book.as_ref().map_or(0, |b| b.pages.len());
-        let partial = if matches!(kind, Kind::Layer(_)) {
-            m.text.partial.take().map(|(_, l)| l)
-        } else {
-            None
-        };
+        let (kind, token, lease) = (j.kind, j.token, j.lease.take());
+        let (spec, partial, state) = m.map_or_else(Default::default, |m| {
+            let partial = if matches!(kind, Kind::Layer(_)) {
+                m.text.partial.take().map(|(_, l)| l)
+            } else {
+                None
+            };
+            let pages = m.book.as_ref().map_or(0, |b| b.pages.len());
+            (m.spec.clone(), partial, (pages, m.edit_context(kind)))
+        });
         views.worker(proxy, token, false, move || {
-            wire::decode(&body, kind, token, lease, spec, partial, (pages, context))
-                .map(Done::Decoded)
+            wire::decode(&body, kind, token, lease, spec, partial, state).map(Done::Decoded)
         });
         true
     }

@@ -3,6 +3,7 @@
 //! 绘制每帧把可点击的区域记入 `*_hits` 表（标签、文件树、编辑区、按钮等），鼠标事件按当前
 //! 焦点和这些表找到目标。拖动包括标签排序、文件树拖动、滚动条和文本选区。
 
+mod canvas;
 mod click;
 mod cursor;
 mod drag;
@@ -55,6 +56,9 @@ impl App {
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
+        if self.pointer.drag == Drag::PageCanvas {
+            return self.release_canvas(button);
+        }
         if button == MouseButton::Left && self.alert_mouse_up() {
             return;
         }
@@ -274,7 +278,7 @@ impl App {
             return;
         }
         let wheel = move |app: &mut App| {
-            if !app.wheel_zoom(delta, fresh) {
+            if !app.wheel_canvas(delta, continuous, fresh) && !app.wheel_zoom(delta, fresh) {
                 app.scroll_by_wheel(delta, true);
             }
         };
@@ -405,7 +409,9 @@ impl App {
     }
 
     fn pinch_in_pane(&mut self, delta: f32) {
-        if self.plugins.is_some() && self.document_zoom(None, Some(delta)) {
+        if self.plugins.is_some()
+            && (self.pinch_canvas(delta) || self.document_zoom(None, Some(delta)))
+        {
             return;
         }
         self.pdf_pinch(delta);

@@ -35,8 +35,8 @@ pub(crate) use shown::{
 };
 pub(crate) use tree::{
     MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT,
-    NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,
-    tabs_key,
+    MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle,
+    TextTarget, Tone, tabs_key,
 };
 pub(super) use typeset::record_controls;
 pub(crate) use typeset::{
@@ -102,6 +102,8 @@ pub(crate) enum PageAction {
     Tree,
     /// 动画：开始或暂停播放。
     Anim,
+    /// 画布，按键交给插件。
+    Canvas,
 }
 
 /// 页面的状态。
@@ -207,7 +209,7 @@ impl FileBasis {
 }
 
 /// 文档节点协商后的显示参数。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentSpec {
     /// 按声明顺序保存批注工具。
     pub tools: Option<Arc<[super::code::views::Tool]>>,
@@ -627,6 +629,7 @@ impl PluginPage {
                 NodeKind::Tabs { .. } if id == key => Some(PageAction::Tabs),
                 NodeKind::Tree(_) if id == key => Some(PageAction::Tree),
                 NodeKind::Anim(_) if id == key => Some(PageAction::Anim),
+                NodeKind::Canvas(_) if id == key => Some(PageAction::Canvas),
                 kind if id == key && kind.activatable() => Some(PageAction::Activate),
                 _ => None,
             };

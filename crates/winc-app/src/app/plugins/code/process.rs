@@ -880,6 +880,7 @@ impl App {
             }
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
             Inbound::SetBadge(update) => self.code_set_badge(plugin, update),
+            Inbound::RedrawCanvas { page, tab, id } => self.redraw_canvas(plugin, &page, tab, &id),
             Inbound::PostMessage(post) => self.code_post_message(plugin, post),
             Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
@@ -932,10 +933,8 @@ impl App {
                 request,
             } => self.code_request(plugin, id, method, request, received, &receipt),
             Inbound::OversizedReply(id, reason) => {
-                self.code_log(
-                    plugin,
-                    &t!("plugin-log-code-invalid", reason = reason.text()),
-                );
+                let text = t!("plugin-log-code-invalid", reason = reason.text());
+                self.code_log(plugin, &text);
                 if self.code_completion_reply(plugin, id, None)
                     || self.code_format_reply(plugin, id, None)
                     || self.view_reply(plugin, id, None)
