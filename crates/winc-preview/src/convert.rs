@@ -65,7 +65,7 @@ pub(crate) fn html_attr(text: &str) -> String {
 pub(crate) fn previewable_image(ext: &str) -> bool {
     matches!(
         ext,
-        "png" | "jpg" | "jpeg" | "jpe" | "gif" | "webp" | "bmp" | "ico" | "svg"
+        "png" | "jpg" | "jpeg" | "jpe" | "gif" | "webp" | "tif" | "tiff" | "bmp" | "ico" | "svg"
     )
 }
 
