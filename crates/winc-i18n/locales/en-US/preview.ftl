@@ -82,6 +82,8 @@ preview-table-delete = Delete Table
 
 ## Table preview
 preview-table-invalid = Not a valid xlsx file
+preview-sqlite-invalid = Not a valid SQLite 3 database
+preview-sqlite-no-tables = The database has no tables to show
 preview-table-unsupported = Encrypted and zip64 xlsx files aren’t supported
 preview-office-damaged = The file is damaged ({ $part })
 preview-table-too-large = The file is too large

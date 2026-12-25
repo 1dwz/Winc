@@ -191,6 +191,7 @@ editor-unreadable-permission = 无读取权限
 editor-unreadable-failed = 读取失败（{ $error }）
 editor-unsupported-image = 图片
 editor-unsupported-workbook = 工作簿
+editor-unsupported-sqlite = SQLite 数据库
 editor-unsupported-docx = Word 文档
 editor-unsupported-epub = EPUB 电子书
 editor-unsupported-pdf = PDF 文档

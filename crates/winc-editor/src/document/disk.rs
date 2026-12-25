@@ -220,6 +220,8 @@ enum OpenedContent {
     Image(Option<Stamp>),
     /// xlsx 工作簿：只有修改时间，读取另外做。
     Workbook(Option<Stamp>),
+    /// SQLite 数据库：只有修改时间，读取另外做。
+    Sqlite(Option<Stamp>),
     /// docx 文字文档：只有修改时间，读取和转换另外做。
     Docx(Option<Stamp>),
     /// EPUB 电子书：只有修改时间，读取和转换另外做。
@@ -741,6 +743,7 @@ impl Document {
             Some(
                 Unsupported::Image
                     | Unsupported::Workbook
+                    | Unsupported::Sqlite
                     | Unsupported::Docx
                     | Unsupported::Epub
                     | Unsupported::Pdf
@@ -1195,6 +1198,12 @@ impl Document {
             OpenedContent::Workbook(mtime) => {
                 document.readonly = true;
                 document.unsupported = Some(Unsupported::Workbook);
+                document.table = Some(TableView::loading(document.revision));
+                document.disk_mtime = mtime;
+            }
+            OpenedContent::Sqlite(mtime) => {
+                document.readonly = true;
+                document.unsupported = Some(Unsupported::Sqlite);
                 document.table = Some(TableView::loading(document.revision));
                 document.disk_mtime = mtime;
             }

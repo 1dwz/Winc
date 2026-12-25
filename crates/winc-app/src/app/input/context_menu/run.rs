@@ -764,6 +764,11 @@ impl App {
                     self.activate_tab(i);
                 }
             }
+            MenuTarget::TableSheets => {
+                if let MenuCommand::ShowTableSheet(i) = command {
+                    self.select_table_sheet(i);
+                }
+            }
             MenuTarget::Lsp(id) => {
                 self.run_lsp_command(command, id);
             }

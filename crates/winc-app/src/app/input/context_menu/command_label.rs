@@ -132,6 +132,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::OpenRecent(_)
         | MenuCommand::ImportKeymap(_)
         | MenuCommand::ShowTab(_)
+        | MenuCommand::ShowTableSheet(_)
         | MenuCommand::CompareWithTab(_)
         | MenuCommand::LatexProblem(_)
         | MenuCommand::RunSelect(_)

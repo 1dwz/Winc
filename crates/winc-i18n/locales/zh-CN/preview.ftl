@@ -82,6 +82,8 @@ preview-table-delete = 删除表格
 
 ## 表格预览
 preview-table-invalid = 不是有效的 xlsx 文件
+preview-sqlite-invalid = 不是有效的 SQLite 3 数据库
+preview-sqlite-no-tables = 数据库中无可显示的数据表
 preview-table-unsupported = 不支持加密或 zip64 格式的 xlsx 文件
 preview-office-damaged = 文件已损坏（{ $part }）
 preview-table-too-large = 文件过大

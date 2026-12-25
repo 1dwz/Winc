@@ -255,7 +255,6 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     }
     let doc = &app.editor.documents[index];
     if let Some(view) = doc.table.as_deref().filter(|_| !doc.shows_text()) {
-        let workbook = doc.unsupported.is_some();
         match &view.state {
             winc_editor::TableState::Ready(_) => {
                 let area = app.layout.editor;
@@ -266,13 +265,17 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             winc_editor::TableState::Failed(reason) => {
                 use PlaceholderAction::*;
                 let message = t!("editor-preview-failed", reason = reason.clone());
-                let actions: &[(PlaceholderAction, &str)] = if workbook {
-                    &[
+                let actions: &[(PlaceholderAction, &str)] = match doc.unsupported {
+                    Some(Unsupported::Sqlite) => &[
+                        (Retry, t!("editor-retry")),
+                        (ShowHex, t!("editor-show-hex")),
+                        (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    ],
+                    Some(_) => &[
                         (Retry, t!("editor-retry")),
                         (OpenWithDefaultApp, t!("common-open-with-default-app")),
-                    ]
-                } else {
-                    &[(ShowSource, t!("editor-show-source"))]
+                    ],
+                    None => &[(ShowSource, t!("editor-show-source"))],
                 };
                 draw_placeholder(app, frame, message, actions);
             }
@@ -341,6 +344,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             Unsupported::Unreadable(_)
             | Unsupported::Image
             | Unsupported::Workbook
+            | Unsupported::Sqlite
             | Unsupported::Docx
             | Unsupported::Epub
             | Unsupported::Pdf => &[

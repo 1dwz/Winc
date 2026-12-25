@@ -227,6 +227,7 @@ editor-unreadable-permission = No permission to read the file
 editor-unreadable-failed = Reading failed ({ $error })
 editor-unsupported-image = Image
 editor-unsupported-workbook = Workbook
+editor-unsupported-sqlite = SQLite database
 editor-unsupported-docx = Word document
 editor-unsupported-epub = EPUB book
 editor-unsupported-pdf = PDF document

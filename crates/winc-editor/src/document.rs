@@ -355,6 +355,8 @@ pub enum Unsupported {
     Image,
     /// xlsx 工作簿：编辑区显示表格（见 `Document::table`）。
     Workbook,
+    /// SQLite 数据库：编辑区以只读表格显示各张数据表（见 `Document::table`）。
+    Sqlite,
     /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
     Docx,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
@@ -395,6 +397,7 @@ impl std::fmt::Display for Unsupported {
         match self {
             Unsupported::Image => f.write_str(t!("editor-unsupported-image")),
             Unsupported::Workbook => f.write_str(t!("editor-unsupported-workbook")),
+            Unsupported::Sqlite => f.write_str(t!("editor-unsupported-sqlite")),
             Unsupported::Docx => f.write_str(t!("editor-unsupported-docx")),
             Unsupported::Epub => f.write_str(t!("editor-unsupported-epub")),
             Unsupported::Pdf => f.write_str(t!("editor-unsupported-pdf")),

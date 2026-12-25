@@ -1052,6 +1052,15 @@ impl App {
             MenuTarget::TabList => (0..self.editor.tab_count())
                 .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
                 .collect(),
+            MenuTarget::TableSheets => {
+                self.active_table()
+                    .and_then(|v| v.table())
+                    .map_or_else(Vec::new, |t| {
+                        (0..t.sheets.len())
+                            .map(|i| MenuEntry::Item(MenuCommand::ShowTableSheet(i), true))
+                            .collect()
+                    })
+            }
             MenuTarget::Lsp(id) => self.lsp_menu(*id, true),
             MenuTarget::LspProblems => self.lsp_problem_menu(),
             MenuTarget::LspActions => self.lsp_action_menu(),
