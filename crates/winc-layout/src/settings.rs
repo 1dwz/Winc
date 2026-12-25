@@ -165,6 +165,8 @@ pub enum Setting {
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
+    /// 并排的差异中未更改的行左右始终在同一排（`editor.diffAlignUnchanged`）。
+    DiffAlign,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
     /// 差异按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
@@ -187,6 +189,8 @@ pub enum Setting {
     FullTabNames,
     /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
     TabBarNavigation,
+    /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
+    TabActionCloseVisibility,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
@@ -574,8 +578,10 @@ pub enum Setting {
     FileAssociations,
     /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
     DefaultApps,
-    /// 把配置文件导出为一个文件。
+    /// 打开全局配置文件（`config.json`）。
     OpenConfig,
+    /// 打开或新建当前项目的配置文件（`.winc/config.json`）。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。

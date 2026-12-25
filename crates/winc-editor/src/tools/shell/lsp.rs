@@ -328,6 +328,62 @@ impl Shell {
         None
     }
 
+    /// 查询项目根目录 `root` 所在环境下的 npm 全局 `node_modules` 目录（`npm root -g`）。
+    ///
+    /// 用于兼容通过代理程序（如 NVM Desktop、Volta、mise、asdf 的 shims）启动的全局 npm 语言服务器：
+    /// 代理程序并非符号链接，无法从其路径推断包目录。本机优先使用 `near` 同目录的 `npm`，其次从
+    /// `PATH` 查找；会在后台启动外部进程，仅应在常规路径查找失败时调用。
+    pub fn npm_global_root(&self, root: &Path, near: Option<&Path>) -> Option<PathBuf> {
+        let place = LspPlace::of(root);
+        let mut command = match place {
+            LspPlace::Local => {
+                let npm = near
+                    .and_then(|dir| {
+                        let names =
+                            super::file_names("npm", std::env::var_os("PATHEXT").as_deref());
+                        names
+                            .into_iter()
+                            .map(|name| dir.join(name))
+                            .find(|candidate| is_executable(candidate))
+                    })
+                    .or_else(|| self.find("npm"))?;
+                let mut command = self.command(&npm);
+                let dir = if winc_backend::fs::is_dir(root) {
+                    root.to_path_buf()
+                } else {
+                    std::env::temp_dir()
+                };
+                command.current_dir(dir);
+                command
+            }
+            LspPlace::Remote(_) => {
+                if !winc_backend::fs::is_dir(root) {
+                    return None;
+                }
+                let mut command = Command::new("npm");
+                command.current_dir(root);
+                command
+            }
+        };
+        command.args(["root", "-g"]).stderr(Stdio::piped());
+        let output = process::run(
+            &mut command,
+            Vec::new(),
+            VERSION_TIMEOUT,
+            &Cancel::default(),
+        )
+        .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = match place {
+            LspPlace::Local => winc_backend::local::decode_console_output(&output.stdout),
+            LspPlace::Remote(_) => String::from_utf8_lossy(&output.stdout),
+        };
+        let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+        Some(lsp_local_path(root, Path::new(line)))
+    }
+
     /// 同一工具目录的 rustup 可为未安装组件的代理提供安装入口。查询失败时保留原有版本错误。
     fn rustup_missing_analyzer(&self, program: &Path) -> bool {
         let Some(rustup) = self

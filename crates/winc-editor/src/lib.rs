@@ -39,8 +39,8 @@ pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
     LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
-    TableState, TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large,
-    size_text,
+    TableRows, TableState, TableView, Unsupported, line_highlight_tokens, looks_binary,
+    opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::{Command, normalize_newlines};
@@ -61,7 +61,7 @@ pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RE
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, ReplaceTarget, ReplacedFiles, Untitled, outdated_paths, replace_in_document,
-    replace_in_file, replace_targets, untitled_id, untitled_key,
+    replace_in_files, replace_targets, untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
@@ -102,6 +102,8 @@ pub struct Editor {
     pub tab_width: usize,
     /// 新打开的差异是否单栏显示。
     pub diff_unified: bool,
+    /// 差异标签并排时两侧是否按改动对齐（见 [`diff_view::DiffView::aligned`]）。
+    pub diff_aligned: bool,
     /// 新打开的差异是否折叠较长的未更改内容。
     pub diff_collapse: bool,
     /// 新打开的差异是否按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
@@ -141,6 +143,7 @@ impl Default for Editor {
             advance: winc_core::text::Advance::GRID,
             tab_width: 4,
             diff_unified: false,
+            diff_aligned: false,
             diff_collapse: true,
             diff_indent_heuristic: true,
             bookmarks: BookmarkMap::new(),
@@ -601,6 +604,7 @@ impl Editor {
         except: Option<DocumentId>,
     ) -> usize {
         view.set_unified(self.diff_unified);
+        view.aligned = self.diff_aligned;
         view.set_collapse(self.diff_collapse, 0);
         self.apply_file_types(&mut view);
         let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
@@ -634,6 +638,7 @@ impl Editor {
             .iter()
             .position(|d| d.id == id && d.diff.is_some())?;
         let mut view = view;
+        view.aligned = self.diff_aligned;
         self.apply_file_types(&mut view);
         let doc = &mut self.documents[index];
         let (scroll, scroll_x) = (doc.scroll_line, doc.scroll_x);
@@ -726,9 +731,19 @@ impl Editor {
     }
 
     /// 把新文档放在固定或普通标签的末尾，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
-    fn insert_tab(&mut self, mut document: Document) -> usize {
+    fn insert_tab(&mut self, document: Document) -> usize {
+        self.insert_tab_at(document, None)
+    }
+
+    /// 把新文档插入到 `at` 指定的位置（按固定状态夹紧到所属分组内），`None` 表示放入分组末尾。
+    fn insert_tab_at(&mut self, mut document: Document, at: Option<usize>) -> usize {
         self.configure_document(&mut document);
-        self.insert_visible_tab(document, None)
+        self.insert_visible_tab_at(document, None, at)
+    }
+
+    /// 当前活动标签右侧的插入位置；没有活动标签时返回 `None`（放入末尾）。
+    fn next_to_active(&self) -> Option<usize> {
+        self.active.map(|active| active + 1)
     }
 
     fn configure_document(&self, document: &mut Document) {
@@ -746,10 +761,20 @@ impl Editor {
 
     /// 新建、跨窗格或跨窗口移入的文档按固定状态进入各自的分组，保留原活动标签。
     fn insert_visible_tab(&mut self, document: Document, from: Option<usize>) -> usize {
+        self.insert_visible_tab_at(document, from, None)
+    }
+
+    fn insert_visible_tab_at(
+        &mut self,
+        document: Document,
+        from: Option<usize>,
+        at: Option<usize>,
+    ) -> usize {
+        let pinned = self.pinned_tabs();
         let index = if document.is_pinned() {
-            self.pinned_tabs()
+            pinned
         } else {
-            self.panes.shown
+            at.map_or(self.panes.shown, |i| i.clamp(pinned, self.panes.shown))
         };
         self.plugin_indices_changed(index);
         if let Some(from) = from {
@@ -959,22 +984,22 @@ impl Editor {
         }
     }
 
-    /// 新建一个未命名的空文档并切换到对应标签，返回标签序号（从 0 起）。
+    /// 新建一个未命名的空文档并插入到当前活动标签右侧，同时切换到该标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::empty(id));
+        let index = self.insert_tab_at(Document::empty(id), self.next_to_active());
         self.active = Some(index);
         index
     }
 
-    /// 新建一个带初始内容与标题的可编辑未命名文档并切换到对应标签，返回标签序号（从 0 起）。
+    /// 新建一个带初始内容与标题的可编辑未命名文档并插入到当前活动标签右侧，返回标签序号（从 0 起）。
     ///
     /// 初始内容作为保存基线：未修改时关闭不询问是否保存。
     pub fn open_untitled_with(&mut self, title: &str, text: &str) -> usize {
         let id = self.allocate_id();
         let mut document = Document::output(id, title, text);
         document.make_untitled();
-        let index = self.insert_tab(document);
+        let index = self.insert_tab_at(document, self.next_to_active());
         self.active = Some(index);
         index
     }
@@ -1056,7 +1081,8 @@ impl Editor {
     /// 同步磁盘上 `from` 到 `to` 的改名（文件或目录）。
     ///
     /// 路径位于 `from` 之下的已打开文档，以及未打开文件的书签，都改用 `to` 之下的新路径；
-    /// 文档在文件树中的写法（[`Document::opened_path`]）位于 `from` 之下时同样改用新路径。
+    /// 文档在文件树中的写法（[`Document::opened_path`]）和文件比较两侧的路径位于 `from` 之下时
+    /// 同样改用新路径。
     pub fn moved(&mut self, from: &Path, to: &Path) {
         self.moved_to(
             from,
@@ -1088,6 +1114,12 @@ impl Editor {
             let opened = doc.opened_path.as_deref();
             if let Some(path) = opened.and_then(|p| rebase(p, tree_from, tree_to)) {
                 doc.opened_path = (doc.path.as_ref() != Some(&path)).then_some(path);
+            }
+            let pair = doc.diff.as_deref_mut().and_then(|v| v.file_pair.as_mut());
+            for side in pair.into_iter().flat_map(|pair| &mut pair.paths) {
+                if let Some(path) = rebase(side, &from, &to) {
+                    *side = path;
+                }
             }
         }
         let moved: Vec<(PathBuf, PathBuf)> = self
@@ -1231,7 +1263,7 @@ fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document:
 /// 返回 `from` 改名为 `to` 后路径 `path` 的新路径。
 ///
 /// `path` 位于 `from` 之下（或等于 `from`）时返回 `to` 之下的对应路径；否则返回 `None`。
-fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(from).ok()?;
     Some(if rest.as_os_str().is_empty() {
         to.to_path_buf()

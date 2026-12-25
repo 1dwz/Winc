@@ -90,7 +90,7 @@ pub(super) fn companion(
         env: Vec::new(),
     }
     .configured(settings, project);
-    let options = plugin_options(root, vue, !has_custom_tsserver_path(&key))?;
+    let options = plugin_options(shell, root, vue, !has_custom_tsserver_path(&key))?;
     key.options = Some(options);
     Ok(key)
 }
@@ -106,7 +106,8 @@ pub(super) fn with_plugin(shell: &Shell, mut key: ServerKey) -> ServerKey {
     }
     let vue = shell.lsp_program("vue", &key.root, None, &[]).ok();
     let check_ts = !has_custom_tsserver_path(&key);
-    let options = vue.and_then(|(program, _)| plugin_options(&key.root, &program, check_ts).ok());
+    let options =
+        vue.and_then(|(program, _)| plugin_options(shell, &key.root, &program, check_ts).ok());
     key.options = options;
     key
 }
@@ -119,9 +120,16 @@ pub(super) fn with_plugin(shell: &Shell, mut key: ServerKey) -> ServerKey {
 /// # Errors
 ///
 /// 找不到 `@vue/language-server` 包或项目 TypeScript 版本过旧时返回原因。
-fn plugin_options(root: &Path, vue: &Path, check_ts: bool) -> Result<String, String> {
+fn plugin_options(
+    shell: &Shell,
+    root: &Path,
+    vue: &Path,
+    check_ts: bool,
+) -> Result<String, String> {
     let program = winc_editor::shell::lsp_local_path(root, vue);
-    let package = language_server_package(&program).ok_or_else(|| t!("lsp-vue-plugin-missing"))?;
+    let package = language_server_package(&program)
+        .or_else(|| global_language_server_package(shell, root, &program))
+        .ok_or_else(|| t!("lsp-vue-plugin-missing"))?;
     if check_ts && let Some((found, required)) = incompatible_typescript(root, &package) {
         return Err(t!(
             "lsp-vue-typescript-old",
@@ -136,12 +144,17 @@ fn plugin_options(root: &Path, vue: &Path, check_ts: bool) -> Result<String, Str
     ))
 }
 
+/// 目录 `dir` 是否为 `@vue/language-server` 包目录。
+fn is_package_dir(dir: &Path) -> bool {
+    winc_backend::fs::is_file(dir.join("package.json"))
+}
+
 /// 返回程序 `vue` 所属的 `@vue/language-server` 包目录。
 ///
 /// 依次检查：程序解析符号链接后所在的包（npm 在 Unix 上把程序链接到包内）；程序目录下的
-/// `node_modules`（npm 在 Windows 上放置启动脚本的方式）；程序上级目录的 `lib/node_modules`。
+/// `node_modules`（npm 在 Windows 上放置启动脚本的方式）；程序位于 `node_modules/.bin` 时
+/// 上级的 `@vue/language-server`；程序上级目录的 `lib/node_modules`。
 fn language_server_package(vue: &Path) -> Option<PathBuf> {
-    let package = |dir: &Path| winc_backend::fs::is_file(dir.join("package.json"));
     let nested = Path::new("node_modules/@vue/language-server");
     let linked = winc_config::files::canonicalize(vue).ok().and_then(|real| {
         let found = real
@@ -150,12 +163,26 @@ fn language_server_package(vue: &Path) -> Option<PathBuf> {
         found.map(Path::to_path_buf)
     });
     let beside = vue.parent().map(|bin| bin.join(nested));
+    let dot_bin = vue
+        .parent()
+        .filter(|bin| bin.file_name() == Some(std::ffi::OsStr::new(".bin")))
+        .and_then(Path::parent)
+        .map(|modules| modules.join("@vue/language-server"));
     let prefix =
         (vue.parent().and_then(Path::parent)).map(|prefix| prefix.join("lib").join(nested));
-    [linked, beside, prefix]
+    [linked, beside, dot_bin, prefix]
         .into_iter()
         .flatten()
-        .find(|dir| package(dir))
+        .find(|dir| is_package_dir(dir))
+}
+
+/// 通过 `npm root -g` 回退查找全局安装的 `@vue/language-server` 包目录（兼容使用代理程序
+/// shims 的 Node.js 版本管理器，如 NVM Desktop、mise、asdf 等）。
+fn global_language_server_package(shell: &Shell, root: &Path, vue: &Path) -> Option<PathBuf> {
+    let dir = shell
+        .npm_global_root(root, vue.parent())?
+        .join("@vue/language-server");
+    is_package_dir(&dir).then_some(dir)
 }
 
 /// 用户或项目初始化选项中是否已显式指定 `tsserver.path`（覆盖项目自带的 TypeScript）。
@@ -226,7 +253,7 @@ fn read_manifest(path: &Path) -> Option<winc_config::Json> {
     let text = small
         .then(|| winc_backend::fs::read_to_string(path).ok())
         .flatten()?;
-    winc_config::Json::parse(&text)
+    winc_config::Json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
 }
 
 /// 根目录 `root` 的 `package.json` 是否在依赖中列出 `vue`。
@@ -284,6 +311,51 @@ mod tests {
         assert!(!has_custom_tsserver_path(&key));
         key.user_options = Some(r#"{"tsserver":{"path":"/opt/ts5/tsserver.js"}}"#.into());
         assert!(has_custom_tsserver_path(&key));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vue_package_resolves_dot_bin_and_shim_via_npm_global_root() {
+        let dir = std::env::temp_dir().join(format!("winc-vue-shim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. 项目本地 `node_modules/.bin/vue-language-server` 直接解析到同级 `node_modules/@vue/language-server`。
+        let local_bin = dir.join("project/node_modules/.bin");
+        let local_pkg = dir.join("project/node_modules/@vue/language-server");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        std::fs::create_dir_all(&local_pkg).unwrap();
+        std::fs::write(local_pkg.join("package.json"), r#"{"version":"3.4.4"}"#).unwrap();
+        let local_vue = local_bin.join("vue-language-server");
+        std::fs::write(&local_vue, "").unwrap();
+        assert_eq!(language_server_package(&local_vue), Some(local_pkg));
+
+        // 2. 代理程序（如 NVMD/Volta/mise shims）既非符号链接、同目录又无 `node_modules` 时，
+        //    回退到同目录的 `npm root -g` 找到真实包目录。
+        #[cfg(unix)]
+        {
+            let shim_bin = dir.join("nvmd/bin");
+            let global_root = dir.join("nvmd/versions/24.16.0/node_modules");
+            let global_pkg = global_root.join("@vue/language-server");
+            std::fs::create_dir_all(&shim_bin).unwrap();
+            std::fs::create_dir_all(&global_pkg).unwrap();
+            std::fs::write(global_pkg.join("package.json"), r#"{"version":"3.4.4"}"#).unwrap();
+            let shim_vue = shim_bin.join("vue-language-server");
+            std::fs::write(&shim_vue, "").unwrap();
+            assert_eq!(language_server_package(&shim_vue), None);
+
+            let shim_npm = shim_bin.join("npm");
+            winc_backend::testing::write_script(
+                &shim_npm,
+                &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", global_root.display()),
+            );
+            let shell = Shell::with_vars(Vec::new());
+            let project = dir.join("project");
+            assert_eq!(
+                global_language_server_package(&shell, &project, &shim_vue),
+                Some(global_pkg)
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

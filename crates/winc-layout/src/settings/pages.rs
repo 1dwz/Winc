@@ -177,7 +177,12 @@ impl SettingsPage {
                 }
                 sections.push(group(
                     t!("settings-group-settings-file"),
-                    vec![S::OpenConfig, S::ExportSettings, S::ImportSettings],
+                    vec![
+                        S::OpenConfig,
+                        S::OpenProjectConfig,
+                        S::ExportSettings,
+                        S::ImportSettings,
+                    ],
                 ));
                 sections
             }
@@ -315,6 +320,7 @@ impl SettingsPage {
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
                         S::TabBarNavigation,
+                        S::TabActionCloseVisibility,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -466,6 +472,7 @@ impl SettingsPage {
                         vec![
                             S::GitCombinedDiff,
                             S::DiffInline,
+                            S::DiffAlign,
                             S::DiffCollapse,
                             S::DiffIndentHeuristic,
                             S::GitInlineBlame,
@@ -713,6 +720,7 @@ impl Setting {
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
             | S::TabBarNavigation
+            | S::TabActionCloseVisibility
             | S::CloseTabOnDoubleClick
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
@@ -796,6 +804,7 @@ impl Setting {
             | S::GitConfirmCommitAll
             | S::GitTree
             | S::DiffInline
+            | S::DiffAlign
             | S::DiffCollapse
             | S::DiffIndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
@@ -822,7 +831,9 @@ impl Setting {
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Git,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
-            S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::OpenConfig | S::OpenProjectConfig | S::ExportSettings | S::ImportSettings => {
+                SettingsPage::General
+            }
             S::InstallPlugin
             | S::PluginSearch
             | S::PluginCategory

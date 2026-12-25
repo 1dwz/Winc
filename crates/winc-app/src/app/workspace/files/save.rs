@@ -315,6 +315,7 @@ impl App {
         if found.is_none() {
             self.disk.saves.creating.insert(id);
         }
+        self.watch_document_dirs();
         self.write_document_with(id, None, false, true)
     }
 
@@ -342,6 +343,7 @@ impl App {
         }
         self.snippet_file_saved(id);
         self.theme_file_saved(id);
+        self.search_dialog_file_saved(id);
         if saved_as {
             if let Some(other) = other {
                 self.close_documents(&[other]);
@@ -354,6 +356,7 @@ impl App {
                 ws.refresh_paths(std::slice::from_ref(path));
             }
             self.picker_touched(path.into_iter().collect());
+            self.watch_document_dirs();
         } else if let Some(path) = self.editor.document(id).and_then(|d| d.path.clone())
             && self
                 .editor

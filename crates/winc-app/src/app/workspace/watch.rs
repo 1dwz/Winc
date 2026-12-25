@@ -70,8 +70,12 @@ impl Default for Rereads {
     }
 }
 
-/// 后台启动好的监视：目录和监视器，启动失败时为 `None`。
-pub(in crate::app) type Started = Arc<Mutex<Vec<(PathBuf, Option<Watcher>)>>>;
+/// 工作区外同时监视的文档父目录上限：避免打开分散在大量不同目录中的文件时耗尽系统监视名额，
+/// 超出上限的外部文件仍会在窗口获焦或手动重新加载时同步。
+const MAX_DOC_WATCHERS: usize = 32;
+
+/// 后台启动好的监视：目录、是否仅非递归监视，以及监视器（启动失败时为 `None`）。
+pub(in crate::app) type Started = Arc<Mutex<Vec<(PathBuf, bool, Option<Watcher>)>>>;
 
 /// 后台重读的一批目录：各目录的读取代号（按读取顺序）、目录内容，和读好后要继续做的事的编号。
 type ScanBack = (Vec<u64>, DirListing, Option<u64>);
@@ -159,12 +163,12 @@ impl App {
         };
         // 启动在后台进行：远端要发出请求，本机在有的系统上要走遍整棵目录树。启动失败（例如超出
         // 系统允许的监视数量）时没有监视，由 `check_disk` 在窗口重新获得焦点时检查。
-        self.start_watcher(root);
+        self.start_watcher(root, false);
         self.index_folder();
     }
 
-    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视，附加的目录也一样。开始监视后
-    /// 程序要求重新扫描。
+    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视，附加目录与工作区外文档的
+    /// 父目录也一样。开始监视后程序要求重新扫描。
     pub(in crate::app) fn restart_exited_watcher(&mut self) {
         if self.link.proxy.is_none() {
             return;
@@ -177,40 +181,47 @@ impl App {
         };
         let main = self.disk.watcher.take_if(|watcher| restarts(watcher));
         let extra = self.disk.extra_watchers.extract_if(.., |w| restarts(w));
+        let docs = self.disk.doc_watchers.extract_if(.., |w| restarts(w));
         // 先移除再启动：同一目录已有监视时，新启动的会被丢弃。
-        let roots: Vec<PathBuf> = (main.into_iter().chain(extra))
-            .map(|watcher| watcher.root().to_path_buf())
+        let roots: Vec<(PathBuf, bool)> = (main.into_iter().chain(extra))
+            .map(|watcher| (watcher.root().to_path_buf(), false))
+            .chain(docs.map(|watcher| (watcher.root().to_path_buf(), true)))
             .collect();
-        for root in roots {
-            self.start_watcher(root);
+        for (root, shallow) in roots {
+            self.start_watcher(root, shallow);
         }
     }
 
     /// 在后台启动对目录 `folder` 的监视，启动好后由 [`App::poll_watchers`] 接收；已经在启动
-    /// 的不再启动一次。
+    /// 的不再启动一次。`shallow` 为真时仅非递归监视该目录的直接子项。
     ///
     /// 启动失败时没有监视，变化由 `check_disk` 在窗口重新获得焦点时检查。
-    fn start_watcher(&mut self, folder: PathBuf) {
+    fn start_watcher(&mut self, folder: PathBuf, shallow: bool) {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        if self.disk.starting.contains(&folder) {
+        let key = (folder.clone(), shallow);
+        if self.disk.starting.contains(&key) {
             return;
         }
-        self.disk.starting.push(folder.clone());
+        self.disk.starting.push(key);
         let started = Arc::clone(&self.disk.started);
         self.spawn_blocking_then(UserEvent::WatcherStarted, move || {
             let wake = move || {
                 let _ = proxy.send_event(UserEvent::FilesChanged);
             };
-            let watcher = Watcher::start(&folder, wake).ok();
+            let watcher = if shallow {
+                Watcher::start_shallow(&folder, wake).ok()
+            } else {
+                Watcher::start(&folder, wake).ok()
+            };
             let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
-            started.push((folder, watcher));
+            started.push((folder, shallow, watcher));
         });
     }
 
-    /// 接收后台启动好的监视：打开的目录、附加的目录和展开的链接目录各归其位；期间不再需要
-    /// 监视的目录（换了目录、收起了链接）丢弃，监视随之结束。
+    /// 接收后台启动好的监视：打开的目录、附加目录、展开的链接目录和工作区外文档的父目录各归其位；
+    /// 期间不再需要监视的目录丢弃，监视随之结束。
     ///
     /// 启动期间磁盘上的变化没有通知：启动好后重读文件树，检查打开的文档。
     pub(in crate::app) fn poll_watchers(&mut self) {
@@ -220,14 +231,23 @@ impl App {
         };
         let mut extra = self.extra_folders();
         extra.extend(self.expanded_links());
+        let doc_dirs = self.external_document_dirs();
         let mut watching = false;
-        for (folder, watcher) in started {
-            self.disk.starting.retain(|starting| *starting != folder);
+        let mut synced_doc_dirs = Vec::new();
+        for (folder, shallow, watcher) in started {
+            self.disk
+                .starting
+                .retain(|starting| *starting != (folder.clone(), shallow));
             let Some(watcher) = watcher else {
                 continue;
             };
             let watched = |w: &Watcher| w.root() == folder;
-            if Some(folder.as_path()) == self.editor.root() {
+            if shallow {
+                if doc_dirs.contains(&folder) && !self.disk.doc_watchers.iter().any(watched) {
+                    synced_doc_dirs.push(folder);
+                    self.disk.doc_watchers.push(watcher);
+                }
+            } else if Some(folder.as_path()) == self.editor.root() {
                 if self.plugin_tracks_root() {
                     watcher.track_root_entries(true);
                 }
@@ -242,6 +262,14 @@ impl App {
             self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
+            // 启动时就超出监视数量的，由 `changes_tick` 告知用户。
+            self.files_changed();
+        } else if !synced_doc_dirs.is_empty() {
+            // 仅同步刚纳入监视的外部文档所在目录，不触发工作区文件树重扫。
+            self.sync_documents(|path| {
+                path.parent()
+                    .is_some_and(|dir| synced_doc_dirs.iter().any(|d| d == dir))
+            });
         }
     }
 
@@ -261,7 +289,7 @@ impl App {
             return Some(due);
         }
         self.disk.changes_due = None;
-        self.preview.markdown.links.clear();
+        self.forget_checked_links();
         if self.disk.watcher.as_ref().is_some_and(Watcher::take_limit) {
             let name = self.editor.root().map(winc_editor::display_name);
             let name = name.as_deref().unwrap_or_default();
@@ -299,10 +327,20 @@ impl App {
         for (origin, changes) in extra {
             self.apply_workspace_changes(changes, false, Some(&origin));
         }
+        let doc_changes: Vec<(PathBuf, Changes)> = self
+            .disk
+            .doc_watchers
+            .iter()
+            .map(|watcher| (watcher.root().to_path_buf(), watcher.take()))
+            .collect();
+        for (origin, changes) in doc_changes {
+            self.apply_document_dir_changes(changes, &origin);
+        }
         None
     }
 
-    /// 使附加目录的监视与工作区一致：新添加的开始监视，已移除的停止。
+    /// 使附加目录的监视与工作区一致：新添加的开始监视，已移除的停止；同时更新工作区外已打开
+    /// 文档的父目录监视。
     ///
     /// 文件树中展开了的链接目录同样各自监视：打开的目录的监视不跟随符号链接，链接指向的目录
     /// 只在用户展开它时才监视。没有事件循环（测试中）时不监视。监视启动失败的目录在窗口重新
@@ -313,9 +351,70 @@ impl App {
         (self.disk.extra_watchers).retain(|watcher| folders.iter().any(|f| f == watcher.root()));
         for folder in folders {
             if !self.disk.extra_watchers.iter().any(|w| w.root() == folder) {
-                self.start_watcher(folder);
+                self.start_watcher(folder, false);
             }
         }
+        self.watch_document_dirs();
+    }
+
+    /// 使工作区外已打开文档所在父目录的非递归监视与当前打开的标签保持一致。
+    ///
+    /// 新打开工作区外文件时为其父目录启动非递归监视，关闭该目录下最后一个标签（或该目录已纳入
+    /// 工作区监视范围）时停止监视；没有事件循环（测试中）时不启动。
+    pub(in crate::app) fn watch_document_dirs(&mut self) {
+        let dirs = self.external_document_dirs();
+        (self.disk.doc_watchers).retain(|watcher| dirs.iter().any(|d| d == watcher.root()));
+        for dir in dirs {
+            if !self.disk.doc_watchers.iter().any(|w| w.root() == dir) {
+                self.start_watcher(dir, true);
+            }
+        }
+    }
+
+    /// 返回当前已打开但不在任何工作区监视根目录下的文档所对应的去重父目录列表（最多
+    /// [`MAX_DOC_WATCHERS`] 个）。
+    fn external_document_dirs(&self) -> Vec<PathBuf> {
+        let mut watched_roots: Vec<PathBuf> = self
+            .editor
+            .root()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .collect();
+        watched_roots.extend(self.extra_folders());
+        watched_roots.extend(self.expanded_links());
+
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for doc in &self.editor.documents {
+            let Some(path) = doc.path.as_deref() else {
+                continue;
+            };
+            if watched_roots.iter().any(|root| path.starts_with(root)) {
+                continue;
+            }
+            let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+                continue;
+            };
+            if !dirs.iter().any(|d| d == parent) {
+                dirs.push(parent.to_path_buf());
+                if dirs.len() >= MAX_DOC_WATCHERS {
+                    break;
+                }
+            }
+        }
+        dirs
+    }
+
+    /// 处理来自工作区外文档父目录监视器（`origin`）的变化：只同步受影响的已打开文档，不触发
+    /// 文件树、Git 或全局搜索刷新。
+    fn apply_document_dir_changes(&mut self, changes: Changes, origin: &Path) {
+        if changes.is_empty() {
+            return;
+        }
+        let dir_changed = changes.rescan || changes.paths.iter().any(|p| p == origin);
+        self.sync_documents(|path| {
+            (dir_changed && path.parent() == Some(origin))
+                || changes.paths.iter().any(|p| p == path)
+        });
     }
 
     /// 从磁盘重新加载：重新扫描打开的目录和附加的目录，按磁盘核对全部已打开的文档（外部改过的

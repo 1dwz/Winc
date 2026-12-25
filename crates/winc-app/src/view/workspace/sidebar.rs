@@ -166,8 +166,8 @@ pub(in crate::view) struct ContextBar {
     left: f32,
     /// 项目名完整显示时的文字宽度。
     project_w: f32,
-    /// 项目未保存时项目名后的淡色标注及其宽度（见 [`App::project_unsaved`]）。
-    unsaved: Option<(String, f32)>,
+    /// 项目名后的淡色标注及其宽度：远程类型标记（`[SSH]` / `[WSL]` / `[Docker]`）及项目未保存标注。
+    tag: Option<(String, f32)>,
 }
 
 impl ContextBar {
@@ -178,17 +178,29 @@ impl ContextBar {
             .project_name()
             .unwrap_or_else(|| t!("workspace-sidebar-no-folder").to_owned());
         let project_w = frame.measure(Font::ui(app.fonts.ui), &project);
-        let unsaved = app.project_unsaved().then(|| {
-            let tag = t!("workspace-project-unsaved").to_owned();
-            let width = frame.measure(Font::ui(app.fonts.ui), &tag);
-            (tag, width)
+        let remote = app
+            .editor
+            .root()
+            .and_then(crate::app::git::worktree::remote_kind_tag);
+        let unsaved = app
+            .project_unsaved()
+            .then(|| t!("workspace-project-unsaved"));
+        let tag = match (remote, unsaved) {
+            (Some(remote), Some(unsaved)) => Some(format!("{remote} {unsaved}")),
+            (Some(remote), None) => Some(remote.to_owned()),
+            (None, Some(unsaved)) => Some(unsaved.to_owned()),
+            (None, None) => None,
+        }
+        .map(|label| {
+            let width = frame.measure(Font::ui(app.fonts.ui), &label);
+            (label, width)
         });
         ContextBar {
             project,
             opened,
             left: app.layout.sidebar_header.x + 8.0,
             project_w,
-            unsaved,
+            tag,
         }
     }
 
@@ -198,16 +210,16 @@ impl ContextBar {
         if self.opened { BADGE_ROOM } else { 6.0 }
     }
 
-    /// 「未保存」标注的宽度，含与项目名之间的间隔。
-    fn unsaved_w(&self) -> f32 {
-        self.unsaved
+    /// 项目名后淡色标注的宽度，含与项目名之间的间隔。
+    fn tag_w(&self) -> f32 {
+        self.tag
             .as_ref()
             .map_or(0.0, |(_, width)| UNSAVED_GAP + width)
     }
 
     /// 项目按钮完整显示时的宽度。
     pub(in crate::view) fn project_full(&self) -> f32 {
-        self.name_offset() + self.project_w + self.unsaved_w() + 18.0
+        self.name_offset() + self.project_w + self.tag_w() + 18.0
     }
 }
 
@@ -233,10 +245,10 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     let name_max = if fits {
         f32::INFINITY
     } else {
-        (bar.left + project_w - 18.0 - bar.unsaved_w() - name_x).max(0.0)
+        (bar.left + project_w - 18.0 - bar.tag_w() - name_x).max(0.0)
     };
     let name = truncate_end(frame, &bar.project, app.fonts.ui, name_max);
-    let name_end = name_x + frame.measure(Font::ui(app.fonts.ui), &name) + bar.unsaved_w();
+    let name_end = name_x + frame.measure(Font::ui(app.fonts.ui), &name) + bar.tag_w();
     let hit = Rect::new(
         bar.left,
         header.y + (header.h - BUTTON_SMALL) / 2.0,
@@ -257,7 +269,7 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     }
     let color = if bar.opened { p.text } else { p.text_muted };
     let mut x = ui_text(frame, app, name_x, header, &name, color, clip);
-    if let Some((tag, _)) = &bar.unsaved {
+    if let Some((tag, _)) = &bar.tag {
         x = ui_text(frame, app, x + UNSAVED_GAP, header, tag, p.text_muted, clip);
     }
     let arrow = (x + 9.0, icon_center_y(app, header, app.fonts.ui));

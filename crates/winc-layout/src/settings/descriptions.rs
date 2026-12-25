@@ -84,6 +84,7 @@ impl Setting {
             Setting::MaxTabs => Some(t!("settings-max-tabs-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
+            Setting::DiffAlign => Some(t!("settings-diff-align-desc")),
             Setting::DiffCollapse => Some(t!("settings-diff-collapse-desc")),
             Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
@@ -99,6 +100,9 @@ impl Setting {
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::TabBarNavigation => Some(t!("settings-tab-bar-navigation-desc")),
+            Setting::TabActionCloseVisibility => {
+                Some(t!("settings-tab-action-close-visibility-desc"))
+            }
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
@@ -162,6 +166,7 @@ impl Setting {
             Setting::FileAssociations => Some(t!("settings-file-associations-desc")),
             Setting::DefaultApps => Some(t!("settings-default-apps-desc")),
             Setting::OpenConfig => Some(t!("settings-open-config-desc")),
+            Setting::OpenProjectConfig => Some(t!("settings-open-project-config-desc")),
             Setting::ExportSettings => Some(t!("settings-export-desc")),
             Setting::ImportSettings => Some(t!("settings-import-desc")),
             Setting::GitConfirmPush => Some(t!("settings-git-confirm-push-desc")),

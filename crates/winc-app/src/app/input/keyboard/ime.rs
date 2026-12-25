@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::Ime;
+use winit::keyboard::ModifiersState;
 
 use super::*;
 
@@ -22,6 +23,30 @@ enum Recipient {
     Dialog(Option<winc_layout::DialogPart>),
     Setting(Option<winc_layout::Setting>),
     Other(Focus),
+}
+
+/// 按死键后按空格键入的是死键本身的字符（如 `'`、`~`）时，返回以该字符为逻辑键的按键事件，
+/// 其他情况返回 `None`。
+///
+/// 这时 `event` 的逻辑键仍为空格，键入的字符只在其 `text` 中。按住 `Ctrl`、`Alt` 或 `Super` 时
+/// 不替换，快捷键仍按空格识别。
+pub(super) fn composed_with_space(event: &KeyEvent, modifiers: ModifiersState) -> Option<KeyEvent> {
+    if event.logical_key != Key::Named(NamedKey::Space)
+        || !(modifiers - ModifiersState::SHIFT).is_empty()
+    {
+        return None;
+    }
+    let text = event.text.as_ref()?;
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    if c.is_whitespace() || c.is_control() {
+        return None;
+    }
+    let mut composed = event.clone();
+    composed.logical_key = Key::Character(text.clone());
+    Some(composed)
 }
 
 impl App {
@@ -470,6 +495,8 @@ impl App {
     }
 
     /// 收取 X11 XIM 产生的输入法事件（组字、提交与未被输入法消费的按键）并分发。
+    ///
+    /// 未被消费的按键按其按下时的修饰键处理：输入法答复时修饰键可能已经松开或按下。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn poll_xim(&mut self) {
         let Some(window) = self.window.handle.clone() else {
@@ -478,7 +505,13 @@ impl App {
         for event in crate::x11::xim::take_events(&window) {
             match event {
                 crate::x11::xim::XimEvent::Ime(ime) => self.on_ime(ime),
-                crate::x11::xim::XimEvent::Key(key) => self.on_key(&key),
+                crate::x11::xim::XimEvent::Key(key, modifiers) => {
+                    let held = std::mem::replace(&mut self.pointer.modifiers, modifiers);
+                    self.on_key(&key);
+                    self.pointer.modifiers = held;
+                    // 按键打开的切换列表在修饰键已松开时随即确认。
+                    self.tab_switch_modifiers();
+                }
             }
         }
     }

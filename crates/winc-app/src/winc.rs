@@ -131,6 +131,8 @@ pub enum Request {
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
+    /// 新建一个窗口，把复制出的文档副本放进去。
+    CopyToNewWindow(Handoff),
     /// 在来源窗口列出可接收所选文档的其他编辑器窗口。
     PickTabWindow(WindowKey, Vec<winc_editor::DocumentId>),
     /// 将来源窗口中仍然打开的文档移入目标窗口。
@@ -538,8 +540,8 @@ pub struct Winc {
     launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
-    /// 运行期间上一次记入状态文件的各窗口的目录，当前窗口的在最前（见 [`Winc::record_windows`]）。
-    recorded_windows: Vec<PathBuf>,
+    /// 运行期间上一次记入状态文件的窗口目录与无目录窗口现场（见 [`Winc::record_windows`]）。
+    recorded_windows: Option<quit::RecordedWindows>,
 }
 
 impl Winc {
@@ -567,7 +569,7 @@ impl Winc {
             left_screen: false,
             launches: None,
             dragged_over: None,
-            recorded_windows: Vec::new(),
+            recorded_windows: None,
         }
     }
 
@@ -656,6 +658,7 @@ impl Winc {
     pub fn add(&mut self, key: WindowKey, mut app: App) {
         if let Some(source) = self.active_key().and_then(|key| self.by_key(key)) {
             app.config_notice(source.user_config_problems());
+            app.inherit_config(source);
         }
         if app.plugins_enabled()
             && let Some(catalog) = &self.plugin_catalog
@@ -880,9 +883,11 @@ impl Winc {
         let config = self.windows[from].app.config.clone();
         // 一并同步配置文件的内容：该窗口写入失败时，未写入的项在之后任一窗口写回时仍算作修改。
         let saved = self.windows[from].app.store.saved_config.clone();
+        let kept = self.windows[from].app.vim_kept();
         for (i, slot) in self.windows.iter_mut().enumerate() {
             if i != from {
                 slot.app.store.saved_config = saved.clone();
+                slot.app.vim_sync_kept(kept.clone());
                 slot.app.adopt_config(config.clone());
             }
             slot.config_rev = slot.app.store.config_rev;
@@ -1018,7 +1023,7 @@ impl Winc {
                         self.new_window(event_loop, folder, None, true);
                     }
                     Request::NewWindowFile(file) => {
-                        if let Some(key) = self.new_window(event_loop, None, None, true)
+                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_path(&file);
@@ -1049,6 +1054,9 @@ impl Winc {
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
+                    }
+                    Request::CopyToNewWindow(documents) => {
+                        self.copy_to_new_window(event_loop, documents);
                     }
                     Request::PickTabWindow(from, ids) => self.pick_tab_window(from, ids),
                     Request::MoveTabs(from, to, tabs) => self.move_tabs(from, to, tabs),
@@ -1211,6 +1219,29 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, true)
+    }
+
+    /// 新建一个即将接管已有标签或立即打开目标文件的窗口：无目录时不触发启动视图（如新建空白文件或
+    /// 启动终端），避免在目标内容之外额外创建空白文档或终端。
+    fn new_window_for_content(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+    ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, false)
+    }
+
+    fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        startup: bool,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -1242,7 +1273,8 @@ impl Winc {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
-                    None => app.show_startup_view(),
+                    None if startup => app.show_startup_view(),
+                    None => {}
                 }
                 app.set_activation(token);
                 app.raise();
@@ -1291,6 +1323,7 @@ impl Winc {
         app.git.commit.set_sort(sort);
         app.restore_panel_sizes();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
+        app.editor.diff_aligned = app.config.diff_align_unchanged == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
@@ -1306,7 +1339,8 @@ impl Winc {
         match &folder {
             Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
+            None if startup => app.show_startup_view(),
+            None => {}
         }
         app.set_activation(token);
         app.resumed(event_loop);
