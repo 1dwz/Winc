@@ -43,7 +43,7 @@ impl FileSkips {
 #[derive(Debug, Default)]
 struct PickedCommit {
     /// 整个提交的文件，连同改名文件原来的路径。
-    whole: Vec<PathBuf>,
+    whole: StagePaths,
     /// 只提交一部分改动的文件。
     partial: Vec<PartialFile>,
     /// 其中未跟踪的文件：提交失败时移出暂存区，恢复为未跟踪。
@@ -63,10 +63,7 @@ impl PickedCommit {
             self.already_staged = true;
             return;
         }
-        self.whole.push(entry.path.clone());
-        // 改名的文件，原来的路径一并提交，否则提交里同时留着新旧两个文件；改名已经暂存时原来的
-        // 路径已移出暂存区，不再暂存。
-        self.whole.extend(entry.unstaged_from().cloned());
+        self.whole.push(entry);
     }
 
     /// 记录一个只提交一部分改动的文件。改名还没有暂存时，原来的路径一并提交。
@@ -75,7 +72,7 @@ impl PickedCommit {
             path: entry.path.clone(),
             skipped: skipped.clone(),
         });
-        self.whole.extend(entry.unstaged_from().cloned());
+        self.whole.deleted.extend(entry.unstaged_from().cloned());
     }
 
     /// 是否没有任何要提交的勾上文件。
@@ -263,9 +260,7 @@ impl App {
             let conflicted = plan.conflicted;
             self.git_operate(t!("git-op-continue-rebase").to_owned(), move |git, root| {
                 refuse_unresolved(root, &conflicted)?;
-                if !paths.is_empty() {
-                    git.stage(root, &paths)?;
-                }
+                paths.stage(git, root)?;
                 git.continue_operation(root, Operation::Rebase)
             });
             return;
@@ -432,9 +427,7 @@ fn write_picked(
     if !merging && !plan.dropped.is_empty() {
         git.unstage(root, &plan.dropped)?;
     }
-    if !plan.whole.is_empty() {
-        git.stage(root, &plan.whole)?;
-    }
+    plan.whole.stage(git, root)?;
     if !partial.is_empty() {
         git.stage_contents(root, partial)?;
     }
@@ -810,8 +803,17 @@ impl Skip {
 /// 显示为勾掉。因此依次按三种条件对应，每次只用还没对应上的记录：键和位置都相同；键相同、位置最近；
 /// 内容变了、位置重叠（见 [`Skip::overlaps`]）。
 pub(super) fn assign<'a>(skips: &'a [Skip], all: &[(u64, Range<usize>)]) -> Vec<Option<&'a Skip>> {
+    // 勾选后各段改动的位置和内容未变时，按原顺序一次匹配完。
+    let mut remaining = skips.iter().peekable();
+    let mut found: Vec<_> = all
+        .iter()
+        .map(|(key, old)| remaining.next_if(|s| s.key == *key && s.old == *old))
+        .collect();
+    if remaining.peek().is_none() {
+        return found;
+    }
+    found.fill(None);
     let mut taken = vec![false; skips.len()];
-    let mut found: Vec<Option<usize>> = vec![None; all.len()];
     for round in 0..3 {
         for (h, (key, old)) in all.iter().enumerate() {
             if found[h].is_some() {
@@ -827,11 +829,11 @@ pub(super) fn assign<'a>(skips: &'a [Skip], all: &[(u64, Range<usize>)]) -> Vec<
             };
             if let Some(i) = pick {
                 taken[i] = true;
-                found[h] = Some(i);
+                found[h] = Some(&skips[i]);
             }
         }
     }
-    found.into_iter().map(|i| i.map(|i| &skips[i])).collect()
+    found
 }
 
 /// 按勾掉的记录 `skips` 返回各段改动 `all` 的提交方式，下标同 `all`（见 [`assign`]）。

@@ -50,7 +50,7 @@ mod view_state;
 pub(crate) use view_state::ContextRow;
 
 use picks::FileSkips;
-use staging::StageJob;
+use staging::{StageJob, StagePaths};
 use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
 pub(in crate::app::git) use state::{NaturalName, only_subdir};
@@ -861,7 +861,7 @@ pub(crate) struct CommitState {
     /// 提交前的格式化已经做过，放行下一次提交。
     reformat_passed: bool,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
-    other_stage_queue: VecDeque<(PathBuf, bool, Vec<PathBuf>)>,
+    other_stage_queue: VecDeque<(PathBuf, bool, StagePaths)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
     pub(super) other_stage_running: bool,
     /// 暂存区写完之后随后提交：按下提交时暂存的操作尚未完成。
