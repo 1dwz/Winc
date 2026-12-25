@@ -22,7 +22,7 @@ use winc_pty::width::cells;
 
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
-use crate::app::plugins::{official_debugger_types, official_debuggers};
+use crate::app::plugins::{official_debugger, official_debuggers};
 
 pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
@@ -205,7 +205,6 @@ impl App {
             self.discard_debugging();
             self.debug.console.clear();
         }
-        self.need_official_active();
         self.relayout();
         self.request_redraw();
     }
@@ -270,7 +269,7 @@ impl App {
         };
         let language = doc.highlighter.language().id;
         let folder = doc.path.as_deref().and_then(Path::parent);
-        self.official_debugger_for(language, false).is_some()
+        official_debugger(language).is_some()
             || (self.installed_adapters(folder.unwrap_or(Path::new(""))))
                 .any(|adapter| adapter.debugs(language) && (adapter.official || folder.is_some()))
     }
@@ -424,7 +423,7 @@ impl App {
     }
 
     /// 按刚读好的配置中选中的一个开始调试，`target` 是请求开始时的当前文件：第一次使用或内容变了时
-    /// 先询问。文件的语言没有适配器时先安装它的官方插件，`waited` 表示已经等过安装。
+    /// 先询问。文件的语言没有适配器时等待或提示安装它的官方插件，`waited` 表示已经等过安装。
     fn start_loaded_debug(&mut self, target: Option<PathBuf>, waited: bool) {
         if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
@@ -439,22 +438,20 @@ impl App {
             && (self.debug.entries.is_empty() || chosen.is_some_and(|(_, name)| name.is_empty()))
             && !(self.installed_adapters(folder.unwrap_or(Path::new(""))))
                 .any(|adapter| adapter.debugs(language))
-            && self
-                .await_official_debugger(|debugger| debugger.languages.contains(&language), waited)
+            && let Some(debugger) = official_debugger(language)
         {
-            self.wait_for_adapters(|app| app.start_loaded_debug(target, true));
+            if self.await_official_debugger(|one| one.languages.contains(&language), waited) {
+                self.wait_for_adapters(|app| app.start_loaded_debug(target, true));
+            } else {
+                self.offer_debugger_plugin(debugger.name, Some(language));
+            }
             return;
         }
         let doc = found.map(|i| &self.editor.documents[i]);
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
-            let removed = doc
-                .map(|doc| doc.highlighter.language().id)
-                .and_then(|language| self.official_debugger_for(language, true));
-            if let Some(name) = removed {
-                self.notify_no_adapter(name);
-            } else if !self.draft_debug_config(target) {
+            if !self.draft_debug_config(target) {
                 self.notify_nothing_to_debug();
             }
             return;
@@ -564,7 +561,8 @@ impl App {
         }
     }
 
-    /// 启动适配器，打开调试面板。没有适配器时先安装提供它的官方插件，`waited` 表示已经等过安装。
+    /// 启动适配器，打开调试面板。没有适配器时等待或提示安装提供它的官方插件，`waited` 表示已经等过
+    /// 安装。
     fn open_debug_session(&mut self, entry: DebugEntry, waited: bool) {
         let name = entry.config.adapter.clone();
         let found = (self.installed_adapters(&entry.folder))
@@ -575,10 +573,12 @@ impl App {
                 self.wait_for_adapters(move |app| app.open_debug_session(entry, waited));
             } else if self.await_official_debugger(|debugger| debugger.name == name, waited) {
                 self.wait_for_adapters(|app| app.open_debug_session(entry, true));
-            } else if official_debugger_types().contains(&name.as_str()) {
-                self.notify_no_adapter(&name);
             } else {
-                self.notify(NoticeKind::Error, t!("debug-unknown-type", name = name));
+                let active = self
+                    .editor
+                    .active()
+                    .map(|doc| doc.highlighter.language().id);
+                self.offer_debugger_plugin(&name, active);
             }
             return;
         };
@@ -609,17 +609,16 @@ impl App {
         project_root(&adapter.declared.root_markers, file, None)
     }
 
-    /// 说明类型为 `name` 的适配器没有插件提供，并指向插件设置。
-    fn notify_no_adapter(&mut self, name: &str) {
-        let message = t!("debug-no-adapter", name = name);
-        let setting = match self.plugins_enabled() {
-            true => Setting::PluginSearch,
-            false => Setting::PluginsModule,
+    /// 没有类型为 `name` 的适配器：由官方插件提供时提示安装，`language` 是要调试的文件的语言。
+    fn offer_debugger_plugin(&mut self, name: &str, language: Option<&str>) {
+        let Some(plugin) = self.debugger_plugin(name, language) else {
+            self.notify(NoticeKind::Error, t!("debug-unknown-type", name = name));
+            return;
         };
         self.notify_with(
-            NoticeKind::Error,
-            message,
-            NoticeAction::ShowSetting(setting),
+            NoticeKind::Warning,
+            t!("debug-no-adapter", name = name, plugin = plugin),
+            NoticeAction::InstallLanguagePlugin(plugin),
         );
     }
 
@@ -629,14 +628,12 @@ impl App {
         let (mut files, mut native): (Vec<&'static str>, Vec<&'static str>) = Default::default();
         for official in official_debuggers() {
             for &id in official.languages {
-                if self.official_debugger_for(id, false).is_some() {
-                    let list = if official.native {
-                        &mut native
-                    } else {
-                        &mut files
-                    };
-                    list.push(id);
-                }
+                let list = if official.native {
+                    &mut native
+                } else {
+                    &mut files
+                };
+                list.push(id);
             }
         }
         for adapter in self.installed_adapters(folder) {

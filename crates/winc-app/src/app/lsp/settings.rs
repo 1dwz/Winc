@@ -128,22 +128,18 @@ impl App {
 
     /// 重新计算语言服务器页的列表和各行；检查已开始时把缺少的命令交给后台。
     ///
-    /// 列出配置了命令的语言、已安装的插件提供服务器的语言、打开着的文件中官方插件支持的语言，以及
-    /// 已经列出的语言（含在设置中加入的），按名称排列。每种语言按配置的命令各占一行，未配置时一行。
+    /// 列出配置了命令的语言、已安装的插件提供服务器的语言，以及已经列出的语言（含在设置中加入的），
+    /// 按名称排列。每种语言按配置的命令各占一行，未配置时一行。
     /// 在设置中添加、尚未选定的服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let servers = self.lsp_servers();
-        let open = |id: &str| {
-            has_official_server(id)
-                && (self.editor.documents.iter()).any(|doc| doc.highlighter.language().id == id)
-        };
         let old = std::mem::take(&mut self.settings.listed.lsp);
         let mut languages: Vec<_> = (self.editor.languages().iter())
             .filter(|l| {
                 self.effective_lsp_commands(l.id).is_some()
                     || old.iter().any(|&(id, _)| id == l.id)
                     || !self.lsp.checks.removed.contains(l.id)
-                        && (servers.automatic(l.id).next().is_some() || open(l.id))
+                        && servers.automatic(l.id).next().is_some()
             })
             .map(|l| (l.id, l.name.to_lowercase()))
             .collect();
@@ -762,11 +758,7 @@ impl App {
     /// 服务器的语言只能填写命令，直接进入输入框。官方插件支持的语言同时安装它的插件。
     pub(in crate::app) fn settings_add_lsp_language(&mut self, language: &'static Language) {
         self.lsp.checks.removed.remove(language.id);
-        let active = self.config.plugins_active.clone();
         self.add_official_language(language.id);
-        if self.config.plugins_active != active {
-            self.save_config();
-        }
         if !self
             .settings
             .listed

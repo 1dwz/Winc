@@ -119,7 +119,7 @@ pub(in crate::app) use interface::{PickedItem, PluginTarget};
 pub(crate) use official::{
     CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger, official_debugger_types,
 };
-pub(in crate::app) use official::{ToolModule, has_official_server, official_debuggers};
+pub(in crate::app) use official::{has_official_server, official_debugger, official_debuggers};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -686,7 +686,7 @@ impl App {
                 self.plugins.get_or_insert_with(Box::default);
                 self.load_project_plugins();
             }
-            self.need_configured_plugins();
+            self.install_used_plugins();
             self.refresh_plugins();
         } else {
             self.receive_plugins(None);

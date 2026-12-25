@@ -669,7 +669,7 @@ impl App {
         let changed = std::mem::replace(&mut self.lsp.active, active) != active;
         let Some(id) = active else { return };
         if changed {
-            self.need_official_active();
+            self.install_used_plugins();
         }
         let hub = self.lsp_hub();
         let running = hub.borrow().running();

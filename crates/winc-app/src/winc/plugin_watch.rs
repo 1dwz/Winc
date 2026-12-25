@@ -298,6 +298,8 @@ impl Winc {
                         app.official_plugin_installed(*installed);
                     }
                     seq = self.refresh_plugin_watch();
+                } else if let Some(app) = self.recipient(to) {
+                    app.language_plugin_ready(id);
                 }
                 self.shared.official.finish(id, seq);
             }

@@ -4,6 +4,7 @@ lsp-idle = Language server · Not started
 lsp-idle-name = { $server } · Not started
 lsp-status-searching = Language server · Searching…
 lsp-status-missing = Language server · Not found
+lsp-status-not-installed = Language server · Not installed
 lsp-unavailable-short = Language server · Unavailable
 lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · Starting…
@@ -106,6 +107,7 @@ lsp-retry = Restart
 ## Language server installation.
 
 lsp-install = Install
+lsp-install-plugin = Install Official Plugin
 lsp-install-server = Install { $server }
 lsp-install-enable-terminal = Enable Terminal and install { $server }
 lsp-install-requires = Requires { $tool } to run “{ $command }”

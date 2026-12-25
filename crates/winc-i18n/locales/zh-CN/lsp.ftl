@@ -4,6 +4,7 @@ lsp-idle = 语言服务器 · 未启动
 lsp-idle-name = { $server } · 未启动
 lsp-status-searching = 语言服务器 · 正在查找…
 lsp-status-missing = 语言服务器 · 未找到
+lsp-status-not-installed = 语言服务器 · 未安装
 lsp-unavailable-short = 语言服务器 · 不可用
 lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · 正在启动…
@@ -97,6 +98,7 @@ lsp-retry = 重新启动
 ## 安装语言服务器
 
 lsp-install = 安装
+lsp-install-plugin = 安装官方插件
 lsp-install-server = 安装 { $server }
 lsp-install-enable-terminal = 启用终端并安装 { $server }
 lsp-install-requires = 请先安装 { $tool }，再运行「{ $command }」

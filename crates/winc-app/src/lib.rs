@@ -494,6 +494,7 @@ pub fn run() {
         // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
         if app.store.state_path.is_some() {
             app.note_version();
+            app.note_language_plugins();
         }
         // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();

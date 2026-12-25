@@ -255,6 +255,8 @@ pub struct State {
     plugin_updates: PluginUpdates,
     /// 用户是否同意从 Winc 官方获取插件列表。
     pub community_plugins_allowed: bool,
+    /// 更新前用过其语言服务器或调试适配器、尚待自动安装的官方插件的标识，`None` 表示尚未确定。
+    pub language_plugins: Option<Vec<String>>,
     /// 插件运行时输入的按项目记住值，最近使用的项目在前，最多 [`MAX_PLUGIN_INPUT_PROJECTS`] 项。
     plugin_inputs: Vec<PluginProjectInputs>,
     /// 用户关掉的插件文件页面，每项为插件标识、点号和页面标识。
@@ -577,6 +579,10 @@ impl State {
                 .get("communityPluginsAllowed")
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
+            language_plugins: root
+                .get("languagePlugins")
+                .and_then(Json::as_array)
+                .map(|ids| (ids.iter().filter_map(Json::as_str).map(str::to_owned)).collect()),
             plugin_inputs,
             file_pages_off: read_file_pages_off(root),
             file_page_defaults: file_pages::defaults(root, "filePageDefaults"),
@@ -1016,6 +1022,10 @@ impl State {
         }
         if self.community_plugins_allowed {
             fields.push(("communityPluginsAllowed", Json::Bool(true)));
+        }
+        if let Some(ids) = &self.language_plugins {
+            let ids = ids.iter().cloned().map(Json::String).collect();
+            fields.push(("languagePlugins", Json::Array(ids)));
         }
         if let Some(inputs) = plugin_inputs_json(&self.plugin_inputs) {
             fields.push(("pluginInputs", inputs));

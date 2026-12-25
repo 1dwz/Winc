@@ -1,19 +1,13 @@
-//! 官方语言插件：用到某种语言的语言服务器或调试适配器时，自动从市场安装该语言的插件，之后与
-//! 其他插件一样更新和移除。没有开启的官方插件只提供语言服务器和调试适配器，插件模块关闭时也是
-//! 如此。
+//! 官方语言插件：各语言的语言服务器和调试适配器由它们提供。更新前用过某种服务的用户自动从市场安装
+//! 对应的插件，其他用户自行选择安装，之后与其他插件一样更新和移除。没有开启的官方插件只提供语言
+//! 服务器和调试适配器，插件模块关闭时也是如此。
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use super::*;
-use winc_config::PluginSource;
-
-/// 官方插件所服务的模块。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum ToolModule {
-    Lsp,
-    Debug,
-}
+use winc_config::{Json, PluginSource, plugin};
 
 /// 官方插件提供的一种调试适配器。
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +25,8 @@ struct Official {
     id: &'static str,
     /// 提供语言服务器的语言。
     languages: &'static [&'static str],
+    /// 各语言服务器的名称。
+    servers: &'static [&'static str],
     debugger: Option<OfficialDebugger>,
 }
 
@@ -49,11 +45,13 @@ const fn debugger(
 const fn official(
     id: &'static str,
     languages: &'static [&'static str],
+    servers: &'static [&'static str],
     debugger: Option<OfficialDebugger>,
 ) -> Official {
     Official {
         id,
         languages,
+        servers,
         debugger,
     }
 }
@@ -63,23 +61,47 @@ const OFFICIAL: [Official; 8] = [
     official(
         "winc.python",
         &["python"],
+        &[
+            "basedpyright-langserver",
+            "pyright-langserver",
+            "ty",
+            "pylsp",
+            "ruff",
+        ],
         debugger("python", &["python"], false),
     ),
-    official("winc.go", &["go"], debugger("go", &["go"], false)),
+    official(
+        "winc.go",
+        &["go"],
+        &["gopls"],
+        debugger("go", &["go"], false),
+    ),
     official(
         "winc.javascript",
         &["javascript", "typescript", "tsx", "vue"],
+        &[
+            "typescript-language-server",
+            "tsc",
+            "oxlint",
+            "vue-language-server",
+        ],
         debugger("node", &["javascript", "typescript"], false),
     ),
     official(
         "winc.c-cpp",
         &["c", "cpp"],
+        &["clangd"],
         debugger("lldb", &["c", "cpp"], true),
     ),
-    official("winc.rust", &["rust"], debugger("lldb", &["rust"], true)),
-    official("winc.lua", &["lua"], None),
-    official("winc.latex", &["latex"], None),
-    official("winc.qml", &["qml"], None),
+    official(
+        "winc.rust",
+        &["rust"],
+        &["rust-analyzer", "rust-glancer"],
+        debugger("lldb", &["rust"], true),
+    ),
+    official("winc.lua", &["lua"], &["lua-language-server"], None),
+    official("winc.latex", &["latex"], &["texlab"], None),
+    official("winc.qml", &["qml"], &["qmlls", "qmlls6"], None),
 ];
 
 /// 官方仓库的地址与所有者、仓库的数字标识。
@@ -116,6 +138,53 @@ impl Official {
 /// 返回官方插件的各种调试适配器，同类型的在不同插件中各有一项。
 pub(in crate::app) fn official_debuggers() -> impl Iterator<Item = OfficialDebugger> {
     OFFICIAL.iter().filter_map(|official| official.debugger)
+}
+
+/// 返回语言 `language` 的官方调试适配器，不论是否已安装。
+pub(in crate::app) fn official_debugger(language: &str) -> Option<OfficialDebugger> {
+    official_debuggers().find(|debugger| debugger.languages.contains(&language))
+}
+
+/// 返回更新前用过其语言服务器或调试适配器的官方插件，`recent` 判断最近是否打开过某种语言的文件。
+///
+/// 只计入设置中开启的模块。语言取自设置中写明的服务器与适配器以及用户批准过的服务器和调试配置。
+/// 自动启动的服务器和对当前文件的调试没有批准记录，按最近打开的文件确定。
+fn used_before(config: &Config, state: &State, recent: impl Fn(&str) -> bool) -> Vec<String> {
+    let hosts = config.remote_hosts.values().map(|host| &host.lsp_commands);
+    let commands: Vec<_> = std::iter::once(&config.lsp_commands).chain(hosts).collect();
+    let set = |id: &str| (commands.iter()).any(|map| map.get(id).is_some_and(|c| !c.is_empty()));
+    let off = |id: &str| config.lsp_commands.get(id).is_some_and(Vec::is_empty);
+    let text = |record: &str, index: usize| match Json::parse(record)? {
+        Json::Array(fields) => Some(fields.get(index)?.as_str()?.to_owned()),
+        _ => None,
+    };
+    let mut servers: BTreeSet<String> = config.lsp_servers.keys().cloned().collect();
+    let approved = state
+        .lsp
+        .approved
+        .iter()
+        .filter_map(|record| text(record, 1));
+    servers.extend(approved.map(|program| plugin::server_name(Path::new(&program))));
+    let mut adapters: BTreeSet<String> = config.debug_adapters.keys().cloned().collect();
+    adapters.extend((state.approved_commands().iter()).filter_map(|(_, record)| text(record, 0)));
+    let auto = config.lsp_auto_start == Some(true);
+    let used = |official: &&Official| {
+        let served = official.servers.iter().any(|name| servers.contains(*name));
+        let lsp = config.lsp_enabled == Some(true)
+            && (official.languages.iter())
+                .any(|id| set(id) || !off(id) && (served || auto && recent(id)));
+        let debug = config.debug_enabled == Some(true)
+            && official.debugger.is_some_and(|debugger| {
+                debugger.languages.iter().any(|id| recent(id))
+                    || !debugger.native && adapters.contains(debugger.name)
+            });
+        lsp || debug
+    };
+    (OFFICIAL
+        .iter()
+        .filter(used)
+        .map(|official| official.id.to_owned()))
+    .collect()
 }
 
 /// 返回官方插件的调试适配器的类型，不重复。
@@ -241,22 +310,18 @@ impl OfficialInstalls {
         }
     }
 
-    /// 清除已结束的记录，再次需要时重新检查。
-    fn forget_settled(&self) {
-        self.0.borrow_mut().retain(|_, progress| progress.pending());
-    }
-
     fn pending(&self, id: &str) -> bool {
         (self.0.borrow().get(id)).is_some_and(|progress| progress.pending())
     }
 
-    /// 登记插件 `id` 开始安装，返回失败时是否提示用户。本次运行已登记过时返回 `None`，但失败后
-    /// 用户主动要求（`asked`）或已过 [`RETRY`] 时重试，自动重试的失败不再提示。
+    /// 登记插件 `id` 开始安装，返回失败时是否提示用户。本次运行已登记过时返回 `None`，但用户主动
+    /// 要求（`asked`）或失败后已过 [`RETRY`] 时重新开始，自动重试的失败不再提示。
     fn begin(&self, id: &'static str, asked: bool) -> Option<bool> {
         let mut installs = self.0.borrow_mut();
         let notify = match installs.get(id) {
             None => true,
-            Some(Progress::Failed(at)) if asked || at.elapsed() >= RETRY => asked,
+            Some(progress) if asked && !progress.pending() => true,
+            Some(Progress::Failed(at)) if at.elapsed() >= RETRY => false,
             Some(_) => return None,
         };
         installs.insert(id, Progress::Installing);
@@ -273,8 +338,6 @@ impl Progress {
 /// 一个要检查的官方插件。
 struct Wanted {
     official: &'static Official,
-    /// 没有安装时是否安装。
-    missing: bool,
     /// 已安装的版本是否可以替换。
     replace: bool,
     /// 失败时是否提示用户。
@@ -292,7 +355,7 @@ impl Wanted {
             },
         };
         Ok(match current {
-            None => self.missing.then_some(None),
+            None => Some(None),
             Some(plugin) if self.official.served_by(&plugin) => None,
             Some(plugin) => self.replace.then_some(Some(plugin.version)),
         })
@@ -413,36 +476,66 @@ impl App {
         })
     }
 
-    /// 用到语言 `language`：为已开启的语言服务器和调试模块在后台装好它的官方插件，已装好时不做
-    /// 任何事。
-    pub(in crate::app) fn need_official_language(&self, language: &str) {
-        let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
-        self.need_official(false, |official| {
-            lsp && official.languages.contains(&language) || debug && official.debugs(language)
+    /// 更新后第一次启动时，按更新前的设置和使用记录确定要自动安装的官方插件，见 [`used_before`]。
+    pub(crate) fn note_language_plugins(&mut self) {
+        if self.state.language_plugins.is_some() {
+            return;
+        }
+        let places = self.state.places.iter().map(|(path, _)| path);
+        let recent: BTreeSet<_> = (self.state.recent_files.iter().chain(places))
+            .filter_map(|path| path.file_name())
+            .map(|name| self.editor.detect_language(&name.to_string_lossy()).id)
+            .collect();
+        let used = used_before(&self.config, &self.state, |id| recent.contains(id));
+        self.update_state(move |state| {
+            state.language_plugins.get_or_insert(used);
         });
     }
 
-    /// 当前文档改变或开启了模块：装好当前文档的语言的官方插件，见
-    /// [`App::need_official_language`]。
-    pub(in crate::app) fn need_official_active(&self) {
-        if let Some(doc) = self.editor.active() {
-            self.need_official_language(doc.highlighter.language().id);
+    /// 是否要为更新前用过插件 `official` 的用户自动安装它。
+    fn kept_from_before(&self, official: &Official) -> bool {
+        (self.state.language_plugins.as_ref())
+            .is_some_and(|ids| ids.iter().any(|id| id == official.id))
+    }
+
+    /// 后台安装更新前用过、尚未装好的官方插件，见 [`App::note_language_plugins`]。
+    pub(in crate::app) fn install_used_plugins(&self) {
+        if self.lsp_enabled() || self.debug_enabled() {
+            self.need_official(false, |official| self.kept_from_before(official));
         }
     }
 
-    /// 设置中指定了类型为 `kind` 的调试适配器的程序：后台装好提供它的官方插件。
-    pub(in crate::app) fn need_official_debugger(&self, kind: &str) {
-        if self.debug_enabled() {
-            self.need_official(true, |official| {
-                official
-                    .debugger
-                    .is_some_and(|debugger| debugger.name == kind)
-            });
-        }
+    /// 用户选择安装官方插件 `id`。
+    pub(in crate::app) fn install_language_plugin(&mut self, id: &str) {
+        self.need_official(true, |official| official.id == id);
+        self.notify(
+            NoticeKind::Info,
+            t!("official-plugin-installing").to_owned(),
+        );
     }
 
-    /// 用户要使用符合 `serves` 而尚未安装的调试适配器：后台安装官方插件，返回是否要等待。`waited`
-    /// 表示已经等过，这时不再重试。
+    /// 语言 `language` 的语言服务器由尚未安装的官方插件提供时，返回该插件的标识。
+    pub(in crate::app) fn missing_language_plugin(&self, language: &str) -> Option<&'static str> {
+        let official = (OFFICIAL.iter()).find(|one| one.languages.contains(&language))?;
+        let served = self.lsp_servers().for_language(language).next().is_some();
+        (!served && !self.official_pending_language(language)).then_some(official.id)
+    }
+
+    /// 返回提供类型为 `name` 的调试适配器的官方插件，有多个时取适用于语言 `language` 的。
+    pub(in crate::app) fn debugger_plugin(
+        &self,
+        name: &str,
+        language: Option<&str>,
+    ) -> Option<&'static str> {
+        let provides = |official: &&Official| official.debugger.is_some_and(|d| d.name == name);
+        let mut found = OFFICIAL.iter().filter(provides);
+        let first = found.clone().next()?;
+        let exact = found.find(|official| language.is_some_and(|id| official.debugs(id)));
+        Some(exact.unwrap_or(first).id)
+    }
+
+    /// 用户要使用符合 `serves` 而尚未安装的调试适配器：更新前用过时后台安装官方插件，返回是否要
+    /// 等待。`waited` 表示已经等过，这时不再重试。
     pub(in crate::app) fn await_official_debugger(
         &mut self,
         serves: impl Fn(OfficialDebugger) -> bool,
@@ -450,7 +543,7 @@ impl App {
     ) -> bool {
         let serves = |official: &Official| official.debugger.is_some_and(&serves);
         if !waited {
-            self.need_official(true, serves);
+            self.need_official(true, |one| serves(one) && self.kept_from_before(one));
         }
         let pending = self.official_pending(serves);
         if pending && !waited {
@@ -462,32 +555,10 @@ impl App {
         pending
     }
 
-    /// 返回适用于语言 `language` 的官方适配器的类型，提供它的插件被用户移除时 `removed` 为真。
-    pub(in crate::app) fn official_debugger_for(
-        &self,
-        language: &str,
-        removed: bool,
-    ) -> Option<&'static str> {
-        let mut found = (OFFICIAL.iter()).filter(|official| {
-            official.debugs(language) && self.official_removed(official.id) == removed
-        });
-        Some(found.next()?.debugger?.name)
-    }
-
     /// 提供语言 `language` 的语言服务器的官方插件是否仍在安装或读取。
     pub(in crate::app) fn official_pending_language(&self, language: &str) -> bool {
         self.lsp_enabled()
             && self.official_pending(|official| official.languages.contains(&language))
-    }
-
-    /// 用户是否移除了官方插件 `id`。移除后只在重新开启模块或添加语言时再安装。
-    pub(in crate::app) fn official_removed(&self, id: &str) -> bool {
-        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
-        self.config.plugins_active.get(id) == Some(&false)
-            && catalog.is_some_and(|catalog| {
-                !(catalog.plugins.iter())
-                    .any(|plugin| plugin.manifest.as_ref().is_ok_and(|m| m.id == id))
-            })
     }
 
     fn official_pending(&self, serves: impl Fn(&Official) -> bool) -> bool {
@@ -510,8 +581,6 @@ impl App {
             .filter_map(|official| {
                 Some(Wanted {
                     notify: self.link.shared.official.begin(official.id, asked)?,
-                    // 用户移除的插件记为关闭，不再自动安装。
-                    missing: self.config.plugins_active.get(official.id) != Some(&false),
                     replace: self.state.plugin_source(official.id).is_some_and(is_ours),
                     official,
                 })
@@ -597,6 +666,7 @@ impl App {
             return;
         };
         self.forget_plugin_update(&id);
+        self.language_plugin_ready(&id);
         self.update_state(move |state| {
             state.approve_plugin(&id, &version, &permissions);
             state.record_plugin_source(&id, source);
@@ -606,41 +676,31 @@ impl App {
             .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
     }
 
+    /// 官方插件 `id` 已装好，用户之后移除它时不再自动安装。
+    pub(crate) fn language_plugin_ready(&mut self, id: &str) {
+        let waiting = (self.state.language_plugins.as_ref())
+            .is_some_and(|ids| ids.iter().any(|one| one == id));
+        if waiting {
+            let id = id.to_owned();
+            self.update_state(move |state| {
+                if let Some(ids) = &mut state.language_plugins {
+                    ids.retain(|one| *one != id);
+                }
+            });
+        }
+    }
+
     /// 说明官方插件 `id` 没有装好的原因。
     pub(crate) fn official_plugin_failed(&mut self, id: &str, reason: &str) {
         let message = t!("official-plugin-failed", name = id, reason = reason);
         self.notify(NoticeKind::Error, message);
     }
 
-    /// 装好设置中写明了语言服务器命令的语言和指定了程序的调试适配器的官方插件。
-    pub(super) fn need_configured_plugins(&self) {
-        let config = &self.config;
-        let hosts = config.remote_hosts.values().map(|host| &host.lsp_commands);
-        let commands: Vec<_> = std::iter::once(&config.lsp_commands).chain(hosts).collect();
-        let configured = |language: &&str| {
-            (commands.iter()).any(|map| map.get(*language).is_some_and(|list| !list.is_empty()))
-        };
-        let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
-        self.need_official(false, |official| {
-            lsp && official.languages.iter().any(configured)
-                || debug
-                    && (official.debugger)
-                        .is_some_and(|debugger| config.debug_adapters.contains_key(debugger.name))
-        });
-    }
-
-    /// 用户开启模块 `module` 时，允许重新安装之前移除的官方插件。
-    pub(in crate::app) fn enable_official_plugins(&mut self, module: ToolModule) {
-        self.allow_official(|official| match module {
-            ToolModule::Lsp => !official.languages.is_empty(),
-            ToolModule::Debug => official.debugger.is_some(),
-        });
-    }
-
-    /// 用户在设置中添加语言 `language` 时，安装它的官方插件，之前移除过的也重新安装。
-    pub(in crate::app) fn add_official_language(&mut self, language: &str) {
-        self.allow_official(|official| official.languages.contains(&language));
-        self.need_official_language(language);
+    /// 用户在设置中添加语言 `language` 时，安装它的官方插件。
+    pub(in crate::app) fn add_official_language(&self, language: &str) {
+        if self.lsp_enabled() {
+            self.need_official(true, |official| official.languages.contains(&language));
+        }
     }
 
     /// 官方插件的安装或读取已结束，继续等待它们的查找。
@@ -648,15 +708,6 @@ impl App {
         self.resume_waiting_debug();
         self.official_lsp_settled();
         self.request_redraw();
-    }
-
-    fn allow_official(&mut self, serves: impl Fn(&Official) -> bool) {
-        for official in OFFICIAL.iter().filter(|official| serves(official)) {
-            if self.config.plugins_active.get(official.id) == Some(&false) {
-                self.config.plugins_active.remove(official.id);
-            }
-        }
-        self.link.shared.official.forget_settled();
     }
 
     /// 序号为 `index` 的插件是否只提供语言服务器和调试适配器。

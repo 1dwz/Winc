@@ -75,7 +75,6 @@ impl App {
         language: &'static str,
         request: ProbeRequest,
     ) -> bool {
-        self.need_official_language(language);
         let waiting = self.official_pending_language(language);
         if waiting {
             self.lsp.pending.insert(

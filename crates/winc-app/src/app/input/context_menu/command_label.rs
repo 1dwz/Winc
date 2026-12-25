@@ -117,6 +117,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspInfo(_) | MenuCommand::LspLogOf(_) => "",
         MenuCommand::LspProblems => t!("lsp-problems"),
         MenuCommand::LspRevoke => t!("lsp-revoke"),
+        MenuCommand::LspInstallPlugin => t!("lsp-install-plugin"),
         MenuCommand::LspSilence => t!("lsp-silence"),
         MenuCommand::LspProblem(_)
         | MenuCommand::LspProblemFile(_)

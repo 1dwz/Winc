@@ -315,6 +315,8 @@ pub enum MenuCommand {
     LspLogOf(usize),
     /// 列出所有运行中服务器的诊断。
     LspProblems,
+    /// 安装提供此语言的服务器的官方插件。
+    LspInstallPlugin,
     /// 停用此项目的语言服务器：停止服务器并清除启用记录，再次打开时重新询问。
     LspRevoke,
     /// 不再为此项目显示语言服务器启动提示。
