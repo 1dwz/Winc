@@ -19,13 +19,14 @@ pub(super) struct FileIcons {
 impl FileIcons {
     /// 加入插件 `plugin` 的文件图标，`loaded` 是各条目已读取的图标。
     ///
-    /// 已有插件登记的扩展名或文件名保留原条目，并向 `problems` 报告冲突。
+    /// 已有插件登记的扩展名或文件名保留原条目，冲突合并为 `problems` 中的一条。
     pub(super) fn add(
         &mut self,
         plugin: &Plugin,
         loaded: &[Option<Icon>],
         problems: &mut Vec<String>,
     ) {
+        let mut taken = Vec::new();
         for (entry, icon) in plugin.file_icons.iter().zip(loaded) {
             let Some(icon) = icon else { continue };
             let index = self.icons.len();
@@ -36,12 +37,16 @@ impl FileIcons {
                 if self.names.insert(name, exact, index) {
                     used = true;
                 } else {
-                    problems.push(super::contributions::conflict("fileIcons", name));
+                    taken.push(name.clone());
                 }
             }
             if used {
                 self.icons.push(icon.clone());
             }
+        }
+        if !taken.is_empty() {
+            let names = super::provides::listed(&taken);
+            problems.push(super::contributions::conflict("fileIcons", &names));
         }
     }
 

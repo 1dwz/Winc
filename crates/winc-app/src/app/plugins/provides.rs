@@ -45,7 +45,7 @@ fn unique<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Vec<String> {
 }
 
 /// 把 `items` 连成一行，超过 [`NAMES`] 项时只列前几项并给出其余的数目。
-fn listed(items: &[String]) -> String {
+pub(super) fn listed(items: &[String]) -> String {
     let separator = t!("settings-list-separator");
     let shown = items[..items.len().min(NAMES)].join(separator);
     match items.len().checked_sub(NAMES).filter(|&rest| rest > 0) {
