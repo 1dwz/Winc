@@ -314,9 +314,9 @@ pub(in crate::document) fn write_atomic(
     bom: bool,
     in_memory: bool,
     private: bool,
-    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    mut write: impl FnMut(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
-    write_checked(path, bom, in_memory, private, None, None, write)
+    write_checked(path, bom, in_memory, private, None, None, &mut write)
 }
 
 fn write_checked(
@@ -326,7 +326,7 @@ fn write_checked(
     private: bool,
     expected: Option<&Option<Metadata>>,
     bounded: Option<(&Path, bool)>,
-    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    write: &mut dyn FnMut(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
     let in_distro = crate::wsl::locate_here(path).is_some();
     with_save_options(bom, in_memory, private, in_distro, expected, |options| {
@@ -387,7 +387,7 @@ pub(super) fn write_rope(
             private,
             expected,
             bounded,
-            |out| {
+            &mut |out| {
                 observe(encoding.bom());
                 for chunk in rope.chunks() {
                     out.write_all(chunk.as_bytes())?;
@@ -399,11 +399,12 @@ pub(super) fn write_rope(
     }
     let encoded = format.encode(&rope.to_string())?;
     let bytes = format.payload(&encoded);
-    write_checked(target, false, true, private, expected, bounded, |out| {
+    let mut write = |out: &mut dyn Write| {
         out.write_all(bytes)?;
         observe(bytes);
         Ok(())
-    })
+    };
+    write_checked(target, false, true, private, expected, bounded, &mut write)
 }
 
 impl SaveFormat {

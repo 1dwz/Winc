@@ -137,11 +137,29 @@ panic = "abort"
 [profile.release.package."*"]
 opt-level = "s"
 
-# 应用层按体积优化（二进制小约 0.7 MB）：其中是事件处理、命令、布局和各界面的绘制；逐像素合成、
-# 文本存储、语法高亮、查找在各自的 crate 中，级别不变。可执行文件单独在 `winc` crate 中：
-# 链接时优化的流程由可执行 crate 的级别决定，该 crate 设为 `"s"` 时二进制反而增大。
+# 应用层和编辑器逻辑按体积优化：其中是事件处理、命令、布局、配置和语言服务。
+# 逐像素合成、文本存储、语法高亮、查找、终端仿真和图片预览在各自的 crate 中，级别不变。可执行文件
+# 单独在 `winc` crate 中：链接时优化的流程由可执行 crate 的级别决定，该 crate 保持为 2。
 [profile.release.package.winc-app]
-opt-level = "s"
+opt-level = "z"
+
+[profile.release.package.winc-backend]
+opt-level = "z"
+
+[profile.release.package.winc-config]
+opt-level = "z"
+
+[profile.release.package.winc-editor]
+opt-level = "z"
+
+[profile.release.package.winc-keymap]
+opt-level = "z"
+
+[profile.release.package.winc-lsp]
+opt-level = "z"
+
+[profile.release.package.winc-theme]
+opt-level = "z"
 
 # 渲染层：逐像素合成、字形光栅化每帧都经过它。
 [profile.release.package.cpui-render]

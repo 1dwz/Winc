@@ -964,6 +964,8 @@ impl App {
             result.is_ok().then_some(ticket)
         };
         let Some(proxy) = self.link.proxy.clone() else {
+            // 没有事件循环时统一回调类型，避免为每种修改生成一份同步读写逻辑。
+            let change: Box<dyn FnOnce(&mut State)> = Box::new(change);
             let (state, result) = State::update(&path, &self.state, change);
             if let Some(ticket) = persisted(&result) {
                 self.observe_lsp_state(ticket, &state.lsp);

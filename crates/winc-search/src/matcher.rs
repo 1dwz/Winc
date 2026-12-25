@@ -703,6 +703,9 @@ impl JoinedCursor {
 }
 
 /// 返回 UTF-8 字节串中的字符数（个）。
+///
+/// 不内联：调用方按体积优化时，内联后的循环不会向量化。
+#[inline(never)]
 pub fn count_chars(bytes: &[u8]) -> usize {
     bytes.iter().filter(|&&b| (b as i8) >= -0x40).count()
 }
