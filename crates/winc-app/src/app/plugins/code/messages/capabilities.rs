@@ -317,7 +317,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             fields(&[
                 (
                     "documentView",
-                    "id version formats features maxTileRequests height tools",
+                    "id version formats features maxTileRequests height tools layoutRevision",
                 ),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),

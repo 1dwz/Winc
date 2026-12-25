@@ -147,6 +147,10 @@ pub(super) fn declaration(
         None => PARALLEL,
         n => messages::integer(n, 1., messages::MAX_INTEGER)?.min(PARALLEL.into()) as u8,
     };
+    let layout_revision = match v.get("layoutRevision") {
+        None => 0,
+        n => messages::integer(n, 0., messages::MAX_INTEGER)?,
+    };
     let tools = match v.get("tools") {
         Some(list) if has("annotations") => Tool::read(list, icon)?,
         _ => None,
@@ -156,6 +160,7 @@ pub(super) fn declaration(
         file,
         height,
         parallel,
+        layout_revision,
         text: has("text"),
         links: has("links"),
         source_map: has("sourceMap"),
@@ -255,6 +260,7 @@ enum Stage {
 struct Job {
     snapshot: u64,
     revision: Option<u64>,
+    layout_revision: u64,
     token: u64,
     view: u64,
     plugin: Arc<str>,
@@ -460,6 +466,13 @@ impl Views {
                     e.bar.active = tools.iter().position(|t| t.kind == active).unwrap_or(0);
                     e.bar.focus = None;
                     e.bar.tools = tools.clone();
+                }
+                // 新的排版编号解除容量限制和失败状态，忙碌时的重试间隔不变。
+                if m.live.is_some() && m.spec.layout_revision != spec.layout_revision {
+                    m.failed = false;
+                    if matches!(m.retry, Some(Retry::Capacity)) {
+                        m.retry = None;
+                    }
                 }
                 m.spec = spec.clone();
             }

@@ -9,10 +9,12 @@ pub(super) struct Live {
     pub doc: DocumentId,
     /// 已进入进程写入队列的当前版本。
     pub delivered: Option<u64>,
-    /// 最近一次已发出排版请求的版本。
-    pub attempted: Option<u64>,
+    /// 最近一次已发出排版请求的版本和排版编号。
+    pub attempted: Option<(u64, u64)>,
     /// 正在显示的快照对应的源版本。
     pub published: Option<u64>,
+    /// 正在显示的快照对应的排版编号。
+    layout_revision: u64,
     /// 当前版本的位置映射。
     pub map: mapping::Mapping,
     error: Option<Failure>,
@@ -31,9 +33,15 @@ impl Live {
             delivered: None,
             attempted: None,
             published: None,
+            layout_revision: 0,
             map: Default::default(),
             error: None,
         }
+    }
+
+    /// 退回到正在显示的快照，版本或排版编号仍有差异时重新请求。
+    pub fn retry(&mut self) {
+        self.attempted = self.published.map(|r| (r, self.layout_revision));
     }
 }
 
@@ -247,6 +255,7 @@ impl Mount {
             }
         }
         l.published = j.revision;
+        l.layout_revision = j.layout_revision;
         l.map.reset();
         self.snapshot = j.snapshot;
         self.raster = Raster::default();
@@ -283,7 +292,7 @@ impl Mount {
             self.failed = false;
             self.retry = None;
             l.delivered = delivered;
-            l.attempted = l.published;
+            l.retry();
             l.map.reset();
             for job in jobs.iter_mut().filter(|j| {
                 j.view == self.view && !j.cancelled && matches!(j.kind, Kind::Layout | Kind::Map(_))

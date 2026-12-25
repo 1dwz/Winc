@@ -224,6 +224,8 @@ pub(crate) struct DocumentSpec {
     pub raster: bool,
     /// 同时请求的图块数。
     pub parallel: u8,
+    /// 排版编号，与上次不同时预览重新排版同一版本的源文档。
+    pub layout_revision: u64,
 }
 
 /// 窗口中打开的一个插件页面。
