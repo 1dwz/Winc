@@ -222,12 +222,9 @@ impl App {
         }
         let entries = match &target {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
-            MenuTarget::PreviewProviders(_, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
-            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
-                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
-                .collect(),
+            MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
+            MenuTarget::PageSelect(_, _, options, _) => targets::page_options(options.len()),
+            MenuTarget::PluginNotes(menu) => menu.entries(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,

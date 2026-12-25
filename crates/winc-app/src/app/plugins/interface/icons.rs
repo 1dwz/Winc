@@ -134,6 +134,11 @@ impl Icon {
         pixels
     }
 
+    /// 立即生成着色的位图，不经过共用的缓存。
+    pub(in crate::app::plugins) fn tinted_now(&self, edge: u32, colour: Color) -> Pixels {
+        tinted(&self.mask(edge), colour)
+    }
+
     /// 根据当前显示比例在后台生成蒙版和着色结果。未完成时由窗口接收重绘请求。
     pub(crate) fn coloured(&self, app: &App, edge: u32, colour: Color) -> Option<Arc<Pixels>> {
         self.raster(app, edge, Some(colour))

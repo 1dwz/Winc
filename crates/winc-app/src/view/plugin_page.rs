@@ -1234,13 +1234,7 @@ fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target:
 
 /// 色调 `tone` 所用的颜色。
 pub(super) fn tone_color(app: &App, tone: Tone) -> Color {
-    let p = &app.palette;
-    match tone {
-        Tone::Info => p.accent,
-        Tone::Success => p.git_added,
-        Tone::Warning => p.warning,
-        Tone::Error => p.error,
-    }
+    tone.color(&app.palette)
 }
 
 /// 绘制输入框并更新输入法光标位置。

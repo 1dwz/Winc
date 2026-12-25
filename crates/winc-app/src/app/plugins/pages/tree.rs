@@ -7,6 +7,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cpui_render::Color;
+use winc_theme::Palette;
+
 mod memory;
 mod storage;
 use storage::Index;
@@ -67,6 +70,16 @@ impl Tone {
             _ => return None,
         })
     }
+
+    /// 色调在主题 `palette` 中的颜色。
+    pub(crate) fn color(self, palette: &Palette) -> Color {
+        match self {
+            Self::Info => palette.accent,
+            Self::Success => palette.git_added,
+            Self::Warning => palette.warning,
+            Self::Error => palette.error,
+        }
+    }
 }
 
 /// 文字段的颜色，绘制时才换成界面颜色。
@@ -76,6 +89,16 @@ pub(crate) enum SpanColor {
     Ansi(u8),
     /// 原样绘制的 `0xRRGGBB` 颜色。
     Rgb(u32),
+}
+
+impl SpanColor {
+    /// 在主题 `palette` 中的颜色。
+    pub(crate) fn color(self, palette: &Palette) -> Color {
+        match self {
+            Self::Ansi(n) => palette.ansi[usize::from(n) & 15],
+            Self::Rgb(rgb) => Color::hex(rgb),
+        }
+    }
 }
 
 /// 一段文字的样式。

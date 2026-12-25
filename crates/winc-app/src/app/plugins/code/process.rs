@@ -1268,6 +1268,7 @@ impl App {
         self.code_active_tick();
         self.code_mode_tick();
         self.code_status_tick();
+        self.code_note_icons_tick();
         let selected = self.code_selection_tick(now);
         let listed = self.code_projects_tick(now);
         let resized = self.page_size_tick(now);

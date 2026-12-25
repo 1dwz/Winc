@@ -57,7 +57,7 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
-pub(crate) use annotations::{Note, NoteKey, ShownNotes};
+pub(crate) use annotations::{Note, NoteKey, NoteMenu, ShownNote, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
 pub(crate) use marks::FileMark;
 pub(in crate::app::plugins) use page_size::SentSize;
@@ -599,6 +599,8 @@ pub(crate) struct CodeProcesses {
     line_marks: HashMap<DocumentId, marks::LineMarks>,
     /// 插件为跟踪的文档给出的行尾文字与行号栏图标。
     notes: HashMap<DocumentId, annotations::Notes>,
+    /// 各插件的标注用到的自带图标。
+    note_icons: annotations::IconFiles,
     /// 已经用过的标注序号。
     note_serial: u64,
     /// 进程退出后使已合并的行标记失效。

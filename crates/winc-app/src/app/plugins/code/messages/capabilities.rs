@@ -132,6 +132,8 @@ fn limits() -> Json {
         ("decorations", number(annotations::MAX_ITEMS)),
         ("decorationText", number(annotations::MAX_TEXT)),
         ("decorationTooltip", number(annotations::MAX_TOOLTIP)),
+        ("decorationMenu", number(annotations::MAX_MENU)),
+        ("decorationIcons", number(annotations::icons::MAX_FILES)),
         ("diagnosticFiles", number(diagnostics::MAX_FILES)),
         ("diagnostics", number(diagnostics::MAX_ITEMS)),
         ("secretReads", number(secrets::MAX_READS)),
@@ -478,9 +480,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/setBadge", "page badge tooltip"),
                 (
                     "winc/setDecorations",
-                    "document revision items.line items.text items.icon items.tone items.tooltip items.id",
+                    "document revision items.line items.text items.icon items.tone items.color items.tooltip items.tooltipIcon items.tooltipIconColor items.id items.menu items.menu.id items.menu.title items.menu.icon items.menu.disabled",
                 ),
-                ("winc/decorationClicked", "document revision line id"),
+                ("winc/decorationClicked", "document revision line id item"),
                 (
                     "winc/setDiagnostics",
                     "files.path files.remote files.revision files.items.start files.items.end files.items.severity files.items.message files.items.code files.items.unnecessary files.items.deprecated replace",
