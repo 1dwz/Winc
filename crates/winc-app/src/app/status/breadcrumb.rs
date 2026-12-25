@@ -277,8 +277,11 @@ impl App {
         match (self.crumb_path(), &self.editor.workspace) {
             (Some(path), Some(ws)) if path.starts_with(&ws.root) => {
                 let mut at = ws.root.clone();
+                // 远程目录在状态栏左侧已有独立的主机胶囊，面包屑首段只写目录名，避免重复显示主机标记。
+                let root_name = crate::app::git::worktree::remote_folder_name(&ws.root)
+                    .unwrap_or_else(|| ws.name.clone());
                 let mut crumbs = vec![Crumb {
-                    name: ws.name.clone(),
+                    name: root_name,
                     path: Some(at.clone()),
                 }];
                 for part in path.strip_prefix(&ws.root).into_iter().flat_map(Path::iter) {

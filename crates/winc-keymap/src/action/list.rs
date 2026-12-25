@@ -106,6 +106,7 @@ pub const ACTIONS: &[Action] = {
         MoveToSplitRight,
         MoveToSplitDown,
         MoveToNewWindow,
+        CopyToNewWindow,
         MoveToOtherWindow,
         Unsplit,
         NextPane,

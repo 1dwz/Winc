@@ -131,6 +131,8 @@ pub enum Request {
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
+    /// 新建一个窗口，把复制出的文档副本放进去。
+    CopyToNewWindow(Handoff),
     /// 在来源窗口列出可接收所选文档的其他编辑器窗口。
     PickTabWindow(WindowKey, Vec<winc_editor::DocumentId>),
     /// 将来源窗口中仍然打开的文档移入目标窗口。
@@ -1052,6 +1054,9 @@ impl Winc {
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
+                    }
+                    Request::CopyToNewWindow(documents) => {
+                        self.copy_to_new_window(event_loop, documents);
                     }
                     Request::PickTabWindow(from, ids) => self.pick_tab_window(from, ids),
                     Request::MoveTabs(from, to, tabs) => self.move_tabs(from, to, tabs),
