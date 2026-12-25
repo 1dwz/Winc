@@ -171,7 +171,7 @@ impl Mount {
         if matches!(kind, Kind::Layout)
             && let Some(live) = &mut self.live
         {
-            live.attempted = live.published
+            live.retry();
         }
     }
     fn reject(&mut self, app: &mut App, kind: Kind, now: Instant) {
@@ -280,7 +280,7 @@ impl Views {
                 waiting.retry = None;
                 waiting.failed = false;
                 if let Some(live) = &mut waiting.live {
-                    live.attempted = live.published;
+                    live.retry();
                 }
             }
         }
@@ -374,7 +374,7 @@ impl Views {
         if let Some(live) = &m.live {
             if ready
                 && live.delivered.is_some()
-                && live.attempted != live.delivered
+                && live.attempted != live.delivered.map(|r| (r, m.spec.layout_revision))
                 && !m.edit.as_ref().is_some_and(|e| e.pending())
                 && !self
                     .jobs
@@ -492,6 +492,7 @@ impl Views {
         let revision = m.live.as_ref().and_then(|l| l.delivered);
         let mut job = Job {
             revision,
+            layout_revision: m.spec.layout_revision,
             snapshot: if layout && m.live.is_some() {
                 serial()
             } else {
@@ -575,7 +576,7 @@ impl Views {
         }
         if let Some(live) = &mut self.mounts[at].live {
             match kind {
-                Kind::Layout => live.attempted = revision,
+                Kind::Layout => live.attempted = revision.map(|r| (r, job.layout_revision)),
                 Kind::Map(q) => live.map.sent(q, now),
                 _ => {}
             }
@@ -855,7 +856,7 @@ impl Views {
                     if code == Some(f64::from(host::TOO_LARGE)) {
                         if m.released > job.token {
                             if let Some(live) = &mut m.live {
-                                live.attempted = live.published;
+                                live.retry();
                             }
                             return;
                         }
@@ -869,7 +870,9 @@ impl Views {
                             return;
                         }
                         let m = &mut self.mounts[at];
-                        m.retry = Some(Retry::Capacity);
+                        // 排版期间编号已改变时，继续请求新的排版。
+                        m.retry = (job.layout_revision == m.spec.layout_revision)
+                            .then_some(Retry::Capacity);
                     } else {
                         m.retry = None;
                     }
@@ -971,7 +974,7 @@ impl Views {
                     .find(|j| j.view == m.view && !j.cancelled && matches!(j.kind, Kind::Layout))
             {
                 job.cancel(app, now);
-                live.attempted = live.published;
+                live.retry();
             }
             for port in std::iter::once(&mut m.port).chain(m.parked.iter_mut().map(|p| &mut p.1)) {
                 if let Some(at) = port.settle {

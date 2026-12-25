@@ -321,6 +321,8 @@ pub enum Setting {
     FormatOnSave,
     /// 保存时修复问题。
     FixOnSave,
+    /// 保存时整理导入。
+    OrganizeImportsOnSave,
     /// 保存时跳过的语言。
     SkipOnSave,
     /// 某种语言（语言 id）的格式化命令。

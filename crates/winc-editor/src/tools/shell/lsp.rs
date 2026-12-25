@@ -12,6 +12,7 @@ use winc_i18n::t;
 use winc_lsp::Server;
 
 mod place;
+mod remote_files;
 mod typescript;
 
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};

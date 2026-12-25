@@ -4,12 +4,17 @@
 //! 命令列表和快捷键都来自键位表。本模块同时提供命令、符号两种列表共用的模糊匹配函数
 //! [`needle`] 和 [`rate`]。
 
+use std::borrow::Cow;
+
 use winc_i18n::t;
 
 use super::*;
 use crate::app::plugins::PluginTarget;
 use crate::app::plugins::code::{CodeProcessAction, CodeSource, CodeTarget};
 use winc_keymap::Action;
+
+/// 没有查询时排在最前的最近用过的条目数（个）。
+const RECENT_SHOWN: usize = 10;
 
 /// 命令面板列出的命令列表。
 ///
@@ -197,7 +202,7 @@ impl App {
         self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('>')
     }
 
-    /// 按当前查询刷新命令列表；查询为空时，最近执行过的命令排在最前。
+    /// 按当前查询刷新命令列表。查询为空时，最近用过的条目排在最前。
     pub(in crate::app) fn palette_refresh(&mut self) {
         let query = self
             .overlays
@@ -209,19 +214,7 @@ impl App {
         let mut hits = search_palette(&query);
         // 关着的模块的命令不列出来。
         hits.retain(|&i| self.action_available(palette()[i]));
-        self.overlays.picker.recent = 0;
-        if query.trim().is_empty() {
-            let recent: Vec<usize> = self
-                .history
-                .commands
-                .iter()
-                .filter(|&&a| self.action_available(a))
-                .filter_map(|&a| palette().iter().position(|&e| e == a))
-                .collect();
-            hits.retain(|i| !recent.contains(i));
-            self.overlays.picker.recent = recent.len();
-            hits.splice(0..0, recent);
-        }
+        let unfiltered = query.trim().is_empty();
         let commands = self.plugin_commands();
         let dialogs = self.plugin_dialogs();
         let groups = self.plugin_input_groups();
@@ -349,7 +342,85 @@ impl App {
             added.sort_unstable();
             hits.extend(added.into_iter().map(|(_, index)| index));
         }
+        self.overlays.picker.recent = if unfiltered {
+            self.palette_recent_first(&mut hits)
+        } else {
+            0
+        };
         self.overlays.picker.hits = hits;
+    }
+
+    /// 把 `hits` 中最近用过的条目移到最前，最近的在前，返回移动的条数，最多 [`RECENT_SHOWN`] 条。
+    ///
+    /// 不在 `hits` 中的条目当前不可用，不计入条数，记录保留。
+    fn palette_recent_first(&self, hits: &mut Vec<usize>) -> usize {
+        let stored = self.state.recent_commands();
+        if stored.is_empty() {
+            return 0;
+        }
+        let mut found = vec![None; stored.len()];
+        for &index in hits.iter() {
+            let rank = self
+                .palette_id(index)
+                .and_then(|id| stored.iter().position(|known| *known == id));
+            if let Some(rank) = rank {
+                found[rank].get_or_insert(index);
+            }
+        }
+        let recent: Vec<usize> = found.into_iter().flatten().take(RECENT_SHOWN).collect();
+        hits.retain(|index| !recent.contains(index));
+        let count = recent.len();
+        hits.splice(0..0, recent);
+        count
+    }
+
+    /// 返回面板第 `index` 项写入状态文件的标识，没有可用标识的项为 `None`。
+    ///
+    /// 内置命令、插件命令、对话框和页面的写法与配置中按键条目的命令名相同。其余各项由
+    /// 种类、冒号和插件标识组成，种类为 `restart`（重新启动进程）、`log`（输出记录）、`inputs`
+    /// （记住的输入值）或 `settings`（插件设置）。
+    fn palette_id(&self, index: usize) -> Option<Cow<'_, str>> {
+        if let Some(action) = palette().get(index) {
+            return Some(action.id().into());
+        }
+        let offset = index - palette().len();
+        if let Some(command) = self.plugin_command(offset) {
+            return Some(command.id.as_str().into());
+        }
+        let offset = offset - self.plugin_commands().len();
+        let dialogs = self.plugin_dialogs();
+        if let Some(dialog) = dialogs.get(offset) {
+            return Some(dialog.id.as_str().into());
+        }
+        let offset = offset - dialogs.len();
+        if let Some((plugin, _, page)) = self.plugin_code_page(offset) {
+            return Some(format!("page:{plugin}.{}", page.id).into());
+        }
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        let offset = offset - pages;
+        if let Some((plugin, _, action)) = self.code_process_entry(offset) {
+            let kind = match action {
+                CodeProcessAction::Restart => "restart",
+                CodeProcessAction::ShowLog => "log",
+            };
+            return Some(format!("{kind}:{plugin}").into());
+        }
+        let offset = offset - self.code_process_count();
+        let groups = self.plugin_input_groups();
+        if let Some(group) = groups.get(offset) {
+            return Some(format!("inputs:{}", group.plugin_id).into());
+        }
+        let plugin = self.own_plugin_id(offset - groups.len())?;
+        Some(format!("settings:{plugin}").into())
+    }
+
+    /// 把标识为 `id` 的面板条目记为最近用过，写入各窗口共用的状态文件。
+    fn remember_palette_item(&mut self, id: Option<String>) {
+        if let Some(id) = id {
+            self.update_state(move |state| state.remember_command(&id));
+        }
     }
 
     /// 返回命令面板中插件条目的标题与副标题。
@@ -405,7 +476,7 @@ impl App {
         Some((std::borrow::Cow::Owned(title), ""))
     }
 
-    /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
+    /// 执行选中的命令：关闭面板，并将该命令记为最近用过。
     pub(in crate::app) fn palette_accept(&mut self) {
         let Some(&index) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
@@ -414,10 +485,12 @@ impl App {
             let Some(offset) = index.checked_sub(palette().len()) else {
                 return;
             };
+            let id = self.palette_id(index).map(Cow::into_owned);
             if let Some(command) = self.plugin_command(offset) {
                 if self.plugin_command_context().available(command) {
                     let force = self.alt_held();
                     self.close_picker();
+                    self.remember_palette_item(id);
                     self.run_plugin_command_with(
                         offset,
                         crate::app::plugins::PluginTarget::Active,
@@ -431,6 +504,7 @@ impl App {
             let dialogs_len = self.plugin_dialogs().len();
             if offset < dialogs_len {
                 self.close_picker();
+                self.remember_palette_item(id);
                 self.open_plugin_dialog(offset, crate::app::plugins::PluginTarget::Active);
                 self.request_redraw();
                 return;
@@ -444,6 +518,7 @@ impl App {
                 });
             if let Some(target) = target {
                 self.close_picker();
+                self.remember_palette_item(id);
                 self.run_code_target(&target, CodeSource::Palette, PluginTarget::Active);
                 self.request_redraw();
                 return;
@@ -457,6 +532,7 @@ impl App {
                 .map(|(id, _, action)| (id.to_owned(), action));
             if let Some((plugin, action)) = processes {
                 self.close_picker();
+                self.remember_palette_item(id);
                 self.run_code_process_action(&plugin, action);
                 self.request_redraw();
                 return;
@@ -465,12 +541,14 @@ impl App {
             let groups = self.plugin_input_groups();
             if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
                 self.close_picker();
+                self.remember_palette_item(id);
                 self.open_plugin_input_save(&plugin_id);
                 self.request_redraw();
             } else {
                 let plugin = offset - groups.len();
                 if self.plugin_row(plugin).is_some() {
                     self.close_picker();
+                    self.remember_palette_item(id);
                     self.open_plugin_settings(plugin);
                 }
             }
@@ -513,9 +591,7 @@ impl App {
     }
 
     pub(in crate::app) fn run_palette_action(&mut self, action: Action) {
-        self.history.commands.retain(|&a| a != action);
-        self.history.commands.insert(0, action);
-        self.history.commands.truncate(5);
+        self.remember_palette_item(action.in_palette().then(|| action.id()));
         self.run_action(action);
         self.request_redraw();
     }

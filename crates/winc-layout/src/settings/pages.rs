@@ -618,6 +618,7 @@ impl SettingsPage {
                             S::InsertFinalNewline,
                             S::FormatOnSave,
                             S::FixOnSave,
+                            S::OrganizeImportsOnSave,
                             S::SkipOnSave,
                         ],
                     ),
@@ -795,6 +796,7 @@ impl Setting {
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }
+            S::OrganizeImportsOnSave => SettingsPage::Format,
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
             S::LspAutoStart
             | S::LspInlayHints

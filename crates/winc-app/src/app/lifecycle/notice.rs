@@ -238,11 +238,8 @@ impl App {
         if let Some(message) = &self.status.message {
             return Some(Cow::Borrowed(message));
         }
-        let format = self.format_in_progress().map(|task| match task {
-            winc_editor::format::Task::Format => t!("workspace-status-formatting"),
-            winc_editor::format::Task::Fix => t!("workspace-status-fixing"),
-        });
-        let busy = format.or_else(|| self.http_busy().then(|| t!("editor-http-sending")));
+        let busy = (self.format_in_progress())
+            .or_else(|| self.http_busy().then(|| t!("editor-http-sending")));
         busy.map(Cow::Borrowed)
     }
 

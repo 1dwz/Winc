@@ -13,6 +13,7 @@ use winc_backend::remote::{self, Exec, Running, Stopper};
 use winc_i18n::t;
 use winc_lsp::{Control, Exit, Launch, Spawned};
 
+use super::remote_files::HostFiles;
 use super::{
     Error, ErrorKind, LspCheck, Resolved, Shell, VersionCheck, names_a_path, split_command,
     typescript,
@@ -37,10 +38,12 @@ impl LspPlace {
         }
     }
 
-    /// 是否由客户端监视文件：只在本机。发行版和远端的文件经文件共享或连接访问，变化通知不一定
-    /// 送达，由服务器在它所在的主机上自己监视。
-    pub fn watches(&self) -> bool {
-        matches!(self, Self::Local)
+    /// 返回客户端监视远端主机上的文件所用的接口，本机为 `None`，由客户端直接监视。
+    pub fn remote_files(&self) -> Option<Arc<dyn winc_lsp::RemoteFiles>> {
+        match self {
+            Self::Local => None,
+            Self::Remote(at) => Some(Arc::new(HostFiles::new(at.target.clone()))),
+        }
     }
 
     /// 把命令中的程序 `name` 换算为这台主机上的写法，以相对路径指定程序时返回 `None`。

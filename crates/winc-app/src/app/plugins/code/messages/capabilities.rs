@@ -124,6 +124,7 @@ fn limits() -> Json {
         ("statusTooltip", number(status::MAX_TOOLTIP)),
         ("badgeTooltip", number(badges::MAX_TOOLTIP)),
         ("selections", number(selection::MAX_SELECTIONS)),
+        ("setSelections", number(winc_editor::MAX_CURSORS)),
         ("selectionMs", number(selection::GAP.as_millis() as usize)),
         ("filePatterns", number(files::MAX_PATTERNS)),
         ("filePatternBytes", number(files::MAX_PATTERN)),
@@ -230,7 +231,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(44.0)),
+        ("revision", Json::Number(45.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -316,7 +317,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             fields(&[
                 (
                     "documentView",
-                    "id version formats features maxTileRequests height tools",
+                    "id version formats features maxTileRequests height tools layoutRevision",
                 ),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
@@ -405,6 +406,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 (
                     "winc/applyEdit",
                     "document revision edits edits.start edits.end edits.text edits.snippet",
+                ),
+                (
+                    "winc/setSelection",
+                    "document revision selections.start selections.end selections.reversed applied",
                 ),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab item version"),

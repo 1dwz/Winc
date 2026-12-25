@@ -140,6 +140,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/reveal", |params| navigate(params, false)),
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
+    ("winc/setSelection", selection::set_selection),
     ("winc/run", host::run),
     ("winc/openTerminal", terminals::open),
     ("winc/terminalOutput", terminals::output),
@@ -215,6 +216,8 @@ pub(super) enum Reason {
     ManySnippets,
     /// `winc/applyEdit` 中设置了 `snippet` 的修改，其 `text` 不是有效的代码片段语法。
     BadSnippet,
+    /// `winc/setSelection` 的选区中 `field` 所指的位置在文本之外。
+    SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
 }
@@ -257,6 +260,9 @@ impl Reason {
             Self::EditsOverlap => t!("plugin-log-code-edits-overlap").to_owned(),
             Self::ManySnippets => t!("plugin-log-code-edits-many-snippets").to_owned(),
             Self::BadSnippet => t!("plugin-log-code-edit-bad-snippet").to_owned(),
+            Self::SelectionOutside(field) => {
+                t!("plugin-log-code-selection-outside", field = *field)
+            }
             Self::ImageTooLarge { length, limit } => {
                 t!(
                     "plugin-log-code-image-too-large",
@@ -888,6 +894,8 @@ pub(super) enum Request {
     },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
+    /// `winc/setSelection`：设置文本文档的选区。
+    SetSelection(selection::SelectionRequest),
     /// `winc/openFolder`：打开文件夹。
     OpenFolder {
         /// 插件给出的位置。
