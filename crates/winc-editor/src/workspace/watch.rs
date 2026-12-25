@@ -58,6 +58,8 @@ impl Changes {
 
 #[derive(Default)]
 struct Pending {
+    /// 只监视根目录这一层的直接子项（工作区外已打开文件的父目录）：不做 Git 或排除规则过滤。
+    shallow: bool,
     track_root_entries: bool,
     root_entries_changed: bool,
     paths: HashSet<PathBuf>,
@@ -83,6 +85,20 @@ struct Pending {
 impl Pending {
     /// 记录发生变化的路径 `paths`（`base` 是打开的目录）。
     fn add_paths(&mut self, base: &Path, paths: impl IntoIterator<Item = PathBuf>) {
+        if self.shallow {
+            if !self.rescan {
+                for path in paths {
+                    if path == base || path.parent() == Some(base) {
+                        self.paths.insert(path);
+                    }
+                }
+                if self.paths.len() > MAX_PATHS {
+                    self.paths.clear();
+                    self.rescan = true;
+                }
+            }
+            return;
+        }
         // 已经要重新扫描时不再记录路径（反正用不上），只看 `.git` 是否变化。
         for path in paths {
             if self.track_root_entries && (path == base || path.parent() == Some(base)) {
@@ -176,18 +192,46 @@ impl Watcher {
     ///
     /// 系统无法创建监视器或无法监视该目录时返回 `notify::Error`。
     pub fn start(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> notify::Result<Watcher> {
+        Self::start_with(root, false, wake)
+    }
+
+    /// 仅非递归监视 `root` 这一层的直接子项（不跟随子目录，不做排除规则过滤），用于追踪工作区外
+    /// 已打开文件的外部修改；其余同 [`Watcher::start`]。
+    ///
+    /// # Errors
+    ///
+    /// 系统无法创建监视器或无法监视该目录时返回 `notify::Error`。
+    pub fn start_shallow(
+        root: &Path,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> notify::Result<Watcher> {
+        Self::start_with(root, true, wake)
+    }
+
+    fn start_with(
+        root: &Path,
+        shallow: bool,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> notify::Result<Watcher> {
         let wake = Arc::new(wake);
+        let initial_pending = || {
+            Arc::new(Mutex::new(Pending {
+                shallow,
+                ..Pending::default()
+            }))
+        };
         // 远端主机上的目录由服务进程在那台主机上监视，经连接报告。须在后台线程上调用：
         // 界面线程不发出远端的请求。
         if let Some(at) = winc_backend::locate(root) {
-            let exec = winc_backend::remote::Exec::this_server()
-                .arg("watch")
-                .arg(&at.path)
-                .keep_stdin();
+            let mut exec = winc_backend::remote::Exec::this_server().arg("watch");
+            if shallow {
+                exec = exec.arg("--shallow");
+            }
+            let exec = exec.arg(&at.path).keep_stdin();
             let running = winc_backend::remote::spawn(root, &exec).map_err(notify::Error::io)?;
             let target = at.target;
             let to_local = move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
-            let pending = Arc::new(Mutex::new(Pending::default()));
+            let pending = initial_pending();
             let (shared, base) = (Arc::clone(&pending), root.to_path_buf());
             let record = move |report| {
                 if distro::apply(&shared, &base, report) {
@@ -201,7 +245,7 @@ impl Watcher {
                 inner: Inner::Distro(helper.map_err(notify::Error::io)?),
             });
         }
-        let pending = Arc::new(Mutex::new(Pending::default()));
+        let pending = initial_pending();
         let shared = Arc::clone(&pending);
         let base = root.to_path_buf();
         // `root` 是符号链接时，有的系统按它指向的真实路径报告变化：换回链接下的路径，文件树
@@ -250,7 +294,7 @@ impl Watcher {
             },
             config,
         )?;
-        let watching = match wide {
+        let watching = match shallow || wide {
             true => inner.watch(&watched, RecursiveMode::NonRecursive),
             false => winc_watch::watch_tree(&mut inner, &watched),
         };
