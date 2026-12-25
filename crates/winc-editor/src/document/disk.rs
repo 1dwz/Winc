@@ -806,6 +806,27 @@ impl Document {
         }
         match reread.outcome {
             Outcome::Loaded(Ok(loaded)) => {
+                // 透明加密驱动异步回写、备份程序或 `touch` 仅推进了磁盘 mtime 而解码后的文本、编码与
+                // 换行风格完全未变时，只刷新磁盘记录，保留已有的撤销历史、折叠与编辑状态。
+                let loaded_eol = if loaded.text.line_count() <= 1 {
+                    self.editorconfig.end_of_line.unwrap_or(loaded.line_ending)
+                } else {
+                    loaded.line_ending
+                };
+                if self.unsupported.is_none()
+                    && self.encoding == loaded.encoding
+                    && self.utf16_bom == loaded.utf16_bom
+                    && self.line_ending == loaded_eol
+                    && self.escape_origin == loaded.origin
+                    && matches!((&self.text, &loaded.text), (Content::Rope(a), Content::Rope(b)) if a == b)
+                {
+                    self.source = loaded.source;
+                    self.disk_mtime = loaded.mtime;
+                    self.disk_len = loaded.len;
+                    self.deleted_on_disk = false;
+                    self.conflict = false;
+                    return Ok(DiskChange::Unchanged);
+                }
                 self.unsupported = None;
                 self.replace_content(loaded);
                 Ok(DiskChange::Reloaded)
