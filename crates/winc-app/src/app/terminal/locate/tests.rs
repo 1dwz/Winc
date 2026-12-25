@@ -76,4 +76,5 @@ fn plain_paths_include_line_anchors_and_keep_closers_outside() {
         [("src/a.rs".to_owned(), 12, Some(5), "src/a.rs#L12C5-L20C9")]
     );
     assert!(found("README.md#heading-1").is_empty());
+    assert!(found("README.md#1_intro").is_empty());
 }

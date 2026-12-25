@@ -294,7 +294,9 @@ pub(super) fn position(text: &[char], at: usize) -> Option<(usize, Option<usize>
         }
         '#' => {
             let mut stop = at + 1;
-            while stop < text.len() && (text[stop].is_ascii_alphanumeric() || text[stop] == '-') {
+            while stop < text.len()
+                && (text[stop].is_ascii_alphanumeric() || matches!(text[stop], '-' | '_'))
+            {
                 stop += 1;
             }
             if stop == at + 1 {
