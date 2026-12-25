@@ -234,8 +234,12 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         });
         return None;
     }
-    // PDF：逐页显示；打开失败时说明原因。
-    if app.editor.documents[index].unsupported == Some(Unsupported::Pdf) {
+    // PDF 与 PPTX：逐页显示；打开失败时说明原因。
+    if app.editor.documents[index]
+        .unsupported
+        .as_ref()
+        .is_some_and(Unsupported::reads_as_pages)
+    {
         match app.preview.pdf.pages.clone() {
             Some(Err(reason)) => {
                 use PlaceholderAction::*;
@@ -346,6 +350,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             | Unsupported::Workbook
             | Unsupported::Sqlite
             | Unsupported::Docx
+            | Unsupported::Pptx
             | Unsupported::Epub
             | Unsupported::Pdf => &[
                 (Retry, t!("editor-retry")),

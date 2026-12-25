@@ -14,8 +14,8 @@ use std::sync::Arc;
 use roxmltree::{Document, Node};
 use winc_i18n::t;
 
-use crate::convert::{escape, html_attr, link_target, previewable_image};
-use crate::ooxml::{package_target, parse, part, relations};
+use crate::convert::{Format, escape, flush_runs, format_table, link_target};
+use crate::ooxml::{attr, child, image_markdown, package_target, parse, part, rel_attr, relations};
 use crate::zip::{self, Archive};
 
 /// 包关系中没有主文档时的默认位置。
@@ -24,11 +24,6 @@ const DEFAULT_DOCUMENT: &str = "word/document.xml";
 /// 能读的 docx 文件的大小上限（字节）：与 xlsx 预览使用同一上限，两种 Office 文档包的读取
 /// 方式相同。
 const MAX_FILE: u64 = crate::table::MAX_FILE;
-
-/// 转换为表格的图表最多的分类数：超过时表格过长，改为只列出标题和数据组。
-///
-/// 取自调参：50 行的表格约占预览的两屏，再长时逐行阅读数据已不如查看原图表。
-const MAX_CHART_ROWS: usize = 50;
 
 /// 沿样式继承链查找的最大层数：样式表中出现循环继承时在此处停止。
 ///
@@ -165,29 +160,6 @@ fn by_id<'a, 'i>(doc: Option<&'a Document<'i>>, tag: &str) -> HashMap<String, No
     .unwrap_or_default()
 }
 
-/// 返回 `node` 本地名称为 `name` 的属性，不区分命名空间。
-fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
-    node.attributes()
-        .find(|a| a.name() == name)
-        .map(|a| a.value())
-}
-
-/// 返回 `node` 中引用关系编号的属性（`r:id`、`r:embed`）：命名空间为关系命名空间。
-fn rel_attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
-    node.attributes()
-        .find(|a| {
-            a.name() == name
-                && a.namespace()
-                    .is_some_and(|ns| ns.ends_with("/relationships"))
-        })
-        .map(|a| a.value())
-}
-
-/// 返回 `node` 中本地名称为 `name` 的第一个子元素。
-fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    node.children().find(|n| n.tag_name().name() == name)
-}
-
 /// 返回 `parent` 中本地名称为 `name` 的子元素，包括外面套着内容控件或自定义标记的。
 fn wrapped<'a, 'i>(parent: Node<'a, 'i>, name: &str) -> Vec<Node<'a, 'i>> {
     let mut found = Vec::new();
@@ -206,70 +178,22 @@ fn on(node: Node<'_, '_>) -> bool {
     !matches!(attr(node, "val"), Some("0" | "false" | "off" | "none"))
 }
 
-/// 行内文字的样式：转换时写成 HTML 标签，不受 Markdown 强调标记左右两侧字符的限制。
-///
-/// `CommonMark` 的 `**` 前后紧挨中文标点和文字时可能不构成强调，而 `<b>` 等标签没有这一限制。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Format {
-    /// 加粗。
-    bold: bool,
-    /// 倾斜。
-    italic: bool,
-    /// 删除线（单线、双线）。
-    strike: bool,
-    /// 上标。
-    sup: bool,
-    /// 下标。
-    sub: bool,
-}
-
-impl Format {
-    /// 读取格式属性 `rpr`（`<w:rPr>`），在 `self` 的基础上覆盖其中写明的项。
-    fn apply(mut self, rpr: Node<'_, '_>) -> Format {
-        for n in rpr.children().filter(Node::is_element) {
-            match n.tag_name().name() {
-                "b" => self.bold = on(n),
-                "i" => self.italic = on(n),
-                "strike" | "dstrike" => self.strike = on(n),
-                "vertAlign" => {
-                    let value = attr(n, "val");
-                    self.sup = value == Some("superscript");
-                    self.sub = value == Some("subscript");
-                }
-                _ => {}
+/// 读取格式属性 `rpr`（`<w:rPr>`），在 `format` 的基础上覆盖其中写明的项。
+fn apply_format(mut format: Format, rpr: Node<'_, '_>) -> Format {
+    for n in rpr.children().filter(Node::is_element) {
+        match n.tag_name().name() {
+            "b" => format.bold = on(n),
+            "i" => format.italic = on(n),
+            "strike" | "dstrike" => format.strike = on(n),
+            "vertAlign" => {
+                let value = attr(n, "val");
+                format.sup = value == Some("superscript");
+                format.sub = value == Some("subscript");
             }
-        }
-        self
-    }
-
-    /// 写出开始标签，顺序与 [`Format::close`] 相反。
-    fn open(self, out: &mut String) {
-        for (set, tag) in self.tags() {
-            if set {
-                out.push_str(&format!("<{tag}>"));
-            }
+            _ => {}
         }
     }
-
-    /// 写出结束标签。
-    fn close(self, out: &mut String) {
-        for (set, tag) in self.tags().into_iter().rev() {
-            if set {
-                out.push_str(&format!("</{tag}>"));
-            }
-        }
-    }
-
-    /// 各样式是否打开及对应的 HTML 标签。
-    fn tags(self) -> [(bool, &'static str); 5] {
-        [
-            (self.bold, "b"),
-            (self.italic, "i"),
-            (self.strike, "s"),
-            (self.sup, "sup"),
-            (self.sub, "sub"),
-        ]
-    }
+    format
 }
 
 /// 样式表中的一个样式。
@@ -780,22 +704,6 @@ impl<'a, 'i> Converter<'a, 'i> {
     fn inline(&mut self, parent: Node<'a, 'i>, format: Format) -> String {
         let mut runs: Vec<(String, Format)> = Vec::new();
         let mut out = String::new();
-        // 相邻且样式相同的文字合并后再写标签，避免逐段开闭标签。
-        let flush = |runs: &mut Vec<(String, Format)>, out: &mut String| {
-            let mut i = 0;
-            while i < runs.len() {
-                let style = runs[i].1;
-                let mut text = String::new();
-                while i < runs.len() && runs[i].1 == style {
-                    text.push_str(&runs[i].0);
-                    i += 1;
-                }
-                style.open(out);
-                out.push_str(&text);
-                style.close(out);
-            }
-            runs.clear();
-        };
         for node in parent.children().filter(Node::is_element) {
             match node.tag_name().name() {
                 "r" => {
@@ -804,7 +712,7 @@ impl<'a, 'i> Converter<'a, 'i> {
                         if let Some(id) = child(rpr, "rStyle").and_then(|n| attr(n, "val")) {
                             style = self.styles.format(id, style);
                         }
-                        style = style.apply(rpr);
+                        style = apply_format(style, rpr);
                     }
                     for item in node.children().filter(Node::is_element) {
                         match item.tag_name().name() {
@@ -821,14 +729,14 @@ impl<'a, 'i> Converter<'a, 'i> {
                             }
                             "noBreakHyphen" => runs.push(("\\-".to_owned(), style)),
                             other => {
-                                flush(&mut runs, &mut out);
+                                flush_runs(&mut runs, &mut out);
                                 self.run_object(other, item, &mut out);
                             }
                         }
                     }
                 }
                 "hyperlink" => {
-                    flush(&mut runs, &mut out);
+                    flush_runs(&mut runs, &mut out);
                     let inner = self.inline(node, format);
                     let target = rel_attr(node, "id")
                         .and_then(|id| self.target(id))
@@ -841,17 +749,17 @@ impl<'a, 'i> Converter<'a, 'i> {
                     }
                 }
                 "ins" | "smartTag" | "customXml" | "fldSimple" | "bdo" | "dir" | "moveTo" => {
-                    flush(&mut runs, &mut out);
+                    flush_runs(&mut runs, &mut out);
                     out.push_str(&self.inline(node, format));
                 }
                 "sdt" => {
-                    flush(&mut runs, &mut out);
+                    flush_runs(&mut runs, &mut out);
                     if let Some(content) = child(node, "sdtContent") {
                         out.push_str(&self.inline(content, format));
                     }
                 }
                 "oMath" | "oMathPara" => {
-                    flush(&mut runs, &mut out);
+                    flush_runs(&mut runs, &mut out);
                     let math: String = node
                         .descendants()
                         .filter(|n| n.tag_name().name() == "t")
@@ -864,7 +772,7 @@ impl<'a, 'i> Converter<'a, 'i> {
                 _ => {}
             }
         }
-        flush(&mut runs, &mut out);
+        flush_runs(&mut runs, &mut out);
         out
     }
 
@@ -964,7 +872,10 @@ impl<'a, 'i> Converter<'a, 'i> {
                     .descendants()
                     .find(|n| n.tag_name().name() == "docPr")
                     .and_then(|n| attr(n, "title").or_else(|| attr(n, "descr")));
-                let block = self.chart(&path, title);
+                let block = Block {
+                    text: crate::ooxml::chart(self.archive, &path, title),
+                    list: None,
+                };
                 self.pending.insert(0, block);
             }
             return;
@@ -988,153 +899,18 @@ impl<'a, 'i> Converter<'a, 'i> {
             .and_then(|n| attr(n, "cx")?.parse::<u64>().ok())
             .map(|cx| cx / 9525)
             .filter(|&w| w > 0);
-        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let ext = name
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !previewable_image(&ext) {
-            let message = t!(
-                "preview-docx-image-unsupported",
-                name = name.clone(),
-                format = ext.to_uppercase()
-            );
-            let mut text = String::new();
-            escape(&message, &mut text);
-            out.push_str(&format!("<i>{text}</i>"));
-            return;
-        }
-        if !self.media.iter().any(|(url, _)| *url == path)
-            && let Some(Ok(bytes)) = self.archive.read(&path)
-        {
-            self.media.push((path.clone(), bytes.into()));
-        }
-        let width = width.map_or(String::new(), |w| format!(" width=\"{w}\""));
-        out.push_str(&format!(
-            "<img src=\"{}\" alt=\"{}\"{width}>",
-            html_attr(&link_target(&path)),
-            html_attr(alt)
+        out.push_str(&image_markdown(
+            self.archive,
+            &mut self.media,
+            &path,
+            alt,
+            width,
         ));
     }
 
     /// 关系编号 `id` 的目标：包中的路径，外部链接为原样的网址。
     fn target(&self, id: &str) -> Option<String> {
         self.rels.get(id).map(|(_, target)| target.clone())
-    }
-
-    /// 转换包中 `path` 处的图表：饼图转换为 mermaid 饼图，分类不多的图表转换为表格，其余
-    /// 只列出标题和各组数据的名称。`fallback` 是图表对象上写的标题。
-    fn chart(&mut self, path: &str, fallback: Option<&str>) -> Block {
-        let block = |text: String| Block { text, list: None };
-        let Some(Ok(bytes)) = self.archive.read(path) else {
-            return block(String::new());
-        };
-        let Ok(doc) = parse(&bytes, path) else {
-            return block(String::new());
-        };
-        let root = doc.root_element();
-        // 图表本身的标题是 `<c:chart>` 的直接子元素；坐标轴的标题在各坐标轴之下，不取。
-        let title: String = child(root, "chart")
-            .and_then(|c| child(c, "title"))
-            .map(|t| {
-                t.descendants()
-                    .filter(|n| n.tag_name().name() == "t")
-                    .filter_map(|n| n.text())
-                    .collect()
-            })
-            .filter(|t: &String| !t.trim().is_empty())
-            .or_else(|| fallback.map(str::to_owned))
-            .unwrap_or_default();
-        let plot = root
-            .descendants()
-            .find(|n| n.tag_name().name().ends_with("Chart") && n.tag_name().name() != "chart");
-        let kind = plot.map(|p| p.tag_name().name()).unwrap_or_default();
-        let series: Vec<Series> = plot
-            .map(|p| {
-                p.children()
-                    .filter(|n| n.tag_name().name() == "ser")
-                    .map(Series::read)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let categories = series.first().map_or(&[][..], |s| s.categories.as_slice());
-
-        // 饼图、圆环图：第一组数据画成 mermaid 饼图。
-        if matches!(kind, "pieChart" | "pie3DChart" | "doughnutChart")
-            && let Some(first) = series.first()
-            && !first.values.is_empty()
-        {
-            let quote = |s: &str| s.replace('"', "'");
-            let mut text = String::from("```mermaid\npie");
-            if !title.is_empty() {
-                text.push_str(&format!(" title {}", quote(&title)));
-            }
-            text.push('\n');
-            for (k, value) in first.values.iter().enumerate() {
-                let name = first
-                    .categories
-                    .get(k)
-                    .cloned()
-                    .unwrap_or_else(|| (k + 1).to_string());
-                text.push_str(&format!("    \"{}\" : {value}\n", quote(&name)));
-            }
-            text.push_str("```");
-            return block(text);
-        }
-
-        let mut heading = String::new();
-        let caption = if title.is_empty() {
-            t!("preview-docx-chart").to_owned()
-        } else {
-            t!("preview-docx-chart-titled", title = title.clone())
-        };
-        heading.push_str("<b>");
-        escape(&caption, &mut heading);
-        heading.push_str("</b>");
-
-        // 散点图没有分类；分类太多时表格过长。
-        let tabular = kind != "scatterChart"
-            && !categories.is_empty()
-            && categories.len() <= MAX_CHART_ROWS
-            && !series.is_empty();
-        if !tabular {
-            let names: Vec<String> = series
-                .iter()
-                .enumerate()
-                .map(|(k, s)| s.name.clone().unwrap_or_else(|| (k + 1).to_string()))
-                .collect();
-            let summary = t!(
-                "preview-docx-chart-series",
-                count = series.len().to_string(),
-                names = names.join("、")
-            );
-            let mut text = format!("> {heading}<br>");
-            escape(&summary, &mut text);
-            return block(text);
-        }
-        let cell = |s: &str| {
-            let mut out = String::new();
-            escape(s, &mut out);
-            out
-        };
-        let mut text = format!(
-            "{heading}\n\n| {} |",
-            cell(t!("preview-docx-chart-category"))
-        );
-        for (k, s) in series.iter().enumerate() {
-            let name = s.name.clone().unwrap_or_else(|| (k + 1).to_string());
-            text.push_str(&format!(" {} |", cell(&name)));
-        }
-        text.push_str("\n|");
-        text.push_str(&" --- |".repeat(series.len() + 1));
-        for (k, category) in categories.iter().enumerate() {
-            text.push_str(&format!("\n| {} |", cell(category)));
-            for s in &series {
-                let value = s.values.get(k).cloned().unwrap_or_default();
-                text.push_str(&format!(" {} |", cell(&value)));
-            }
-        }
-        block(text)
     }
 
     /// 转换表格：合并的单元格留空，段落之间以换行分隔；只有一格的表格常用作框住一段内容，
@@ -1161,34 +937,7 @@ impl<'a, 'i> Converter<'a, 'i> {
             }
             rows.push(row);
         }
-        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if columns == 0 {
-            return String::new();
-        }
-        if rows.len() == 1 && columns == 1 {
-            return rows[0][0]
-                .split("<br>")
-                .map(|line| format!("> {line}"))
-                .collect::<Vec<_>>()
-                .join("<br>\n");
-        }
-        let mut out = String::new();
-        for (k, row) in rows.iter().enumerate() {
-            out.push('|');
-            for c in 0..columns {
-                out.push(' ');
-                out.push_str(row.get(c).map_or("", String::as_str));
-                out.push_str(" |");
-            }
-            out.push('\n');
-            if k == 0 {
-                out.push('|');
-                out.push_str(&" --- |".repeat(columns));
-                out.push('\n');
-            }
-        }
-        out.pop();
-        out
+        format_table(&rows)
     }
 
     /// 转换单元格：各段落（含嵌套表格中的文字）以 `<br>` 连接成一行。
@@ -1251,56 +1000,6 @@ impl<'a, 'i> Converter<'a, 'i> {
         Converted {
             markdown,
             media: self.media,
-        }
-    }
-}
-
-/// 图表中的一组数据。
-struct Series {
-    /// 数据组的名称。
-    name: Option<String>,
-    /// 各分类（散点图为横坐标）的文字。
-    categories: Vec<String>,
-    /// 各分类的数值，按图表中缓存的文字。
-    values: Vec<String>,
-}
-
-impl Series {
-    /// 读取 `<c:ser>`：名称、分类与数值都取图表中缓存的值（`strCache`、`numCache`）。
-    fn read(ser: Node<'_, '_>) -> Series {
-        let points = |name: &str| -> Vec<String> {
-            let Some(node) = child(ser, name) else {
-                return Vec::new();
-            };
-            let mut points: Vec<(usize, String)> = node
-                .descendants()
-                .filter(|n| n.tag_name().name() == "pt")
-                .filter_map(|pt| {
-                    let idx = attr(pt, "idx")?.parse().ok()?;
-                    Some((idx, child(pt, "v")?.text()?.to_owned()))
-                })
-                .collect();
-            points.sort_by_key(|(idx, _)| *idx);
-            points.into_iter().map(|(_, v)| v).collect()
-        };
-        let name = child(ser, "tx").and_then(|tx| {
-            tx.descendants()
-                .find(|n| n.tag_name().name() == "v")
-                .and_then(|n| n.text())
-                .map(str::to_owned)
-        });
-        let categories = match points("cat") {
-            c if c.is_empty() => points("xVal"),
-            c => c,
-        };
-        let values = match points("val") {
-            v if v.is_empty() => points("yVal"),
-            v => v,
-        };
-        Series {
-            name,
-            categories,
-            values,
         }
     }
 }

@@ -119,6 +119,15 @@ preview-docx-chart-series = { $count } series: { $names }
 preview-docx-chart-category = Category
 preview-docx-image-unsupported = The image “{ $name }” is in { $format } format and can’t be previewed
 
+## PowerPoint presentation preview
+
+preview-pptx-invalid = Not a valid pptx file
+preview-pptx-unsupported = Encrypted and zip64 pptx files aren’t supported
+preview-pptx-too-large = The file is too large
+preview-pptx-no-slides = The presentation has no slides to show
+preview-pptx-slide = Slide { $number }
+preview-pptx-slide-titled = Slide { $number }: { $title }
+
 ## EPUB book preview
 
 preview-epub-invalid = Not a valid EPUB file

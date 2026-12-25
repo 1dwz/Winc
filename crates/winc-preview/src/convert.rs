@@ -1,4 +1,101 @@
-//! 把其他格式的文档（docx、EPUB）转换成 Markdown 时共用的转义与判断。
+//! 把其他格式的文档（docx、pptx、EPUB）转换成 Markdown 时共用的转义、样式、表格与判断。
+
+/// 行内文字的样式：转换时写成 HTML 标签，不受 Markdown 强调标记左右两侧字符的限制。
+///
+/// `CommonMark` 的 `**` 前后紧挨中文标点和文字时可能不构成强调，而 `<b>` 等标签没有这一限制。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Format {
+    /// 加粗。
+    pub(crate) bold: bool,
+    /// 倾斜。
+    pub(crate) italic: bool,
+    /// 删除线（单线、双线）。
+    pub(crate) strike: bool,
+    /// 上标。
+    pub(crate) sup: bool,
+    /// 下标。
+    pub(crate) sub: bool,
+}
+
+impl Format {
+    /// 写出开始标签，顺序与 [`Format::close`] 相反。
+    pub(crate) fn open(self, out: &mut String) {
+        for (set, tag) in self.tags() {
+            if set {
+                out.push_str(&format!("<{tag}>"));
+            }
+        }
+    }
+
+    /// 写出结束标签。
+    pub(crate) fn close(self, out: &mut String) {
+        for (set, tag) in self.tags().into_iter().rev() {
+            if set {
+                out.push_str(&format!("</{tag}>"));
+            }
+        }
+    }
+
+    /// 各样式是否打开及对应的 HTML 标签。
+    fn tags(self) -> [(bool, &'static str); 5] {
+        [
+            (self.bold, "b"),
+            (self.italic, "i"),
+            (self.strike, "s"),
+            (self.sup, "sup"),
+            (self.sub, "sub"),
+        ]
+    }
+}
+
+/// 将相邻且样式相同的文字片段合并后写出 HTML 样式标签并清空 `runs`。
+pub(crate) fn flush_runs(runs: &mut Vec<(String, Format)>, out: &mut String) {
+    let mut i = 0;
+    while i < runs.len() {
+        let style = runs[i].1;
+        let mut text = String::new();
+        while i < runs.len() && runs[i].1 == style {
+            text.push_str(&runs[i].0);
+            i += 1;
+        }
+        style.open(out);
+        out.push_str(&text);
+        style.close(out);
+    }
+    runs.clear();
+}
+
+/// 把二维单元格文本格式化成 Markdown 管道表格；单格表格转换为引用块。
+pub(crate) fn format_table(rows: &[Vec<String>]) -> String {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if columns == 0 {
+        return String::new();
+    }
+    if rows.len() == 1 && columns == 1 {
+        return rows[0][0]
+            .split("<br>")
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("<br>\n");
+    }
+    let mut out = String::new();
+    for (k, row) in rows.iter().enumerate() {
+        out.push('|');
+        for c in 0..columns {
+            out.push(' ');
+            out.push_str(row.get(c).map_or("", String::as_str));
+            out.push_str(" |");
+        }
+        out.push('\n');
+        if k == 0 {
+            out.push('|');
+            out.push_str(&" --- |".repeat(columns));
+            out.push('\n');
+        }
+    }
+    out.pop();
+    out
+}
 
 /// 把 `text` 作为 Markdown 正文写进 `out`：ASCII 标点前加反斜杠，原样显示，不被当作标记。
 ///
