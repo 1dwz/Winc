@@ -34,7 +34,7 @@ pub(super) use code_plugin::EnvWait;
 pub(in crate::app) use code_plugin::PluginTerminal;
 #[cfg(all(test, unix))]
 pub(in crate::app) use plugin::run_background;
-pub(in crate::app) use plugin::{PluginCommandContext, background_process};
+pub(in crate::app) use plugin::{Halt, PluginCommandContext, background_process};
 
 /// 传给辅助进程的环境变量，每项是（键，值）。
 type Env = Vec<(Vec<u8>, Vec<u8>)>;

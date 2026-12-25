@@ -30,6 +30,7 @@ mod languages;
 mod locales;
 mod main;
 mod permissions;
+mod pickers;
 mod platforms;
 mod problem_pattern;
 mod requires;
@@ -71,6 +72,7 @@ pub use permissions::{
     Permission, changes_program_lookup, changes_tool_setup, permits, permits_direct, permits_tool,
     plain_program, windows_program,
 };
+pub use pickers::{MAX_PICKER_PROVIDERS, MAX_TRIGGER_CHARS, PickerProvider};
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
 pub use requires::{
@@ -151,6 +153,8 @@ pub struct Plugin {
     pub main: Option<MainProcess>,
     /// 由主进程绘制的页面，没有有效的 `main` 时为空。
     pub pages: Vec<Page>,
+    /// 快速打开面板的来源。
+    pub pickers: Vec<PickerProvider>,
     /// 被忽略的清单项及其原因。
     pub problems: Vec<String>,
 }
@@ -348,6 +352,7 @@ impl Plugin {
                 dialogs: Vec::new(),
                 main: None,
                 pages: Vec::new(),
+                pickers: Vec::new(),
                 problems: Vec::new(),
             });
         }
@@ -421,6 +426,7 @@ impl Plugin {
             dialogs: Vec::new(),
             main: None,
             pages: Vec::new(),
+            pickers: Vec::new(),
             problems: Vec::new(),
         };
         plugin.main = match main::read(root, &plugin, report) {
@@ -515,6 +521,7 @@ impl Plugin {
             settings: &[],
             inputs: &[],
             problem_patterns: named,
+            picker: false,
         };
         discover_commands(
             (contributes, "settings", report),
@@ -559,6 +566,7 @@ impl Plugin {
             settings: &self.settings,
             inputs: &self.inputs,
             problem_patterns: named,
+            picker: false,
         };
         let tool = |kind, fields| {
             move |item: &Json, notes: &mut Vec<Issue>| tool(item, &scope, kind, fields, notes)
@@ -597,12 +605,14 @@ impl Plugin {
         // 运行命令或打开对话框的条目在命令与对话框之后读取，以便识别指向无效条目的目标。
         let dialogs = dialogs::parse_all(contributes, (&scope, &self.id), report);
         let pages = main::parse_pages(contributes, self.main.is_some(), report);
+        let pickers = pickers::parse_all(contributes, &scope, report);
         let invalid = report.invalid_names();
         let plugin = self.id.as_str();
         let own = main::Own {
             plugin,
             main: self.main.is_some(),
             pages: &pages,
+            pickers: &pickers,
         };
         let keybindings = items(contributes, "keybindings", report, |item, notes| {
             let binding = Keybinding::parse(item, &scope, notes)?;
@@ -640,6 +650,7 @@ impl Plugin {
         self.buttons = buttons;
         self.dialogs = dialogs;
         self.pages = pages;
+        self.pickers = pickers;
         self.qualify_local_commands();
     }
 
@@ -702,6 +713,11 @@ impl Plugin {
         self.command_files_with(|_, _| {})
     }
 
+    /// 返回快速打开面板各来源列出候选项的命令和选中后运行的命令。
+    pub fn picker_commands(&self) -> impl Iterator<Item = &Command> {
+        (self.pickers.iter()).flat_map(|picker| picker.commands.iter().chain(&picker.accept))
+    }
+
     /// 同 `Self::command_files`，并传出入口路径和类型，供调用方核对目录入口和未打包的候选文件。
     pub fn command_files_with(&self, mut entry: impl FnMut(&str, MainEntry)) -> Vec<PathBuf> {
         let discovered = (self
@@ -718,7 +734,8 @@ impl Plugin {
         let mut collect = |line: &str, shell| {
             files.extend(plugin_files(line, shell).into_iter().map(PathBuf::from));
         };
-        for command in self.commands.iter().chain(discovered) {
+        let picked = self.picker_commands();
+        for command in self.commands.iter().chain(discovered).chain(picked) {
             collect(&command.run.command, command.shell);
             for arg in &command.run.args {
                 collect(arg, false);
@@ -947,6 +964,8 @@ pub(crate) fn invalid_target(
         (Declared::Dialog, local(id)?)
     } else if let Some(id) = target.strip_prefix("page:") {
         (Declared::Page, local(id)?)
+    } else if let Some(id) = target.strip_prefix("picker:") {
+        (Declared::Picker, local(id)?)
     } else if target.starts_with("snippet:") || target.starts_with("main:") {
         return None;
     } else {
@@ -959,6 +978,7 @@ pub(crate) fn invalid_target(
     Some(match kind {
         Declared::Dialog => Reason::InvalidDialog(target.to_owned(), entry.clone()),
         Declared::Page => Reason::InvalidPage(target.to_owned(), entry.clone()),
+        Declared::Picker => Reason::InvalidPicker(target.to_owned(), entry.clone()),
         _ => Reason::InvalidCommand(target.to_owned(), entry.clone()),
     })
 }

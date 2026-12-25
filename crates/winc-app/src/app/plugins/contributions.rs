@@ -74,6 +74,8 @@ pub(in crate::app) struct Contributions {
     /// 清单中指向可用页面或主进程动作的键绑定：插件序号、绑定在清单中的序号和目标。
     pub(super) code_keys: Vec<(usize, usize, code::CodeTarget)>,
     pub(super) input_plugins: Vec<PluginInputGroup>,
+    /// 快速打开面板的来源，各来源选中一项后运行的命令在 `commands` 中，标识相同。
+    pub(in crate::app) pickers: Vec<super::pickers::PickerSource>,
     pub(super) snippets: SnippetIndex,
     pub(super) reads_selection: bool,
     pub(super) on_save: Vec<super::save_commands::OnSaveCommand>,
@@ -131,7 +133,7 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) needs_host_os: bool,
     /// 命令引用了 `${host:arch}`，须已知运行主机的处理器架构。
     pub(in crate::app) needs_host_arch: bool,
-    /// 命令引用的 Git 变量，只在提供这些值的 Git 菜单中可以运行。
+    /// 命令引用的 Git 变量和快速打开来源的变量，只在提供这些值的菜单或面板中可以运行。
     pub(in crate::app) git_variables: Vec<ContextVariable>,
     /// 命令引用了 `${plugin:dir}` 时为插件所在的目录，命令只能在本机运行。
     pub(in crate::app) plugin_dir: Option<PathBuf>,
@@ -200,6 +202,20 @@ pub(super) fn conflict(field: &str, target: &str) -> String {
 /// 同一插件多次提供 `target` 时的说明。
 fn repeated(field: &str, target: &str) -> String {
     t!("settings-plugin-repeated", field = field, target = target)
+}
+
+/// 返回命令 `command` 引用的输入字段，按清单中的声明顺序排列。
+pub(super) fn used_inputs(plugin: &Plugin, command: &plugin::Command) -> Vec<plugin::Input> {
+    let used: std::collections::BTreeSet<&str> = command_references(command)
+        .filter_map(|reference| match reference {
+            Reference::Input(key) => Some(key),
+            _ => None,
+        })
+        .collect();
+    (plugin.inputs.iter())
+        .filter(|input| used.contains(input.key.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// 按平台去重把一条工具记录加入 `entries`；与已有条目平台重叠时只在其余平台加入并返回错误，
@@ -342,7 +358,7 @@ fn tool_commands(
     Some(commands)
 }
 
-fn uncovered(field: &str, command: &str) -> String {
+pub(super) fn uncovered(field: &str, command: &str) -> String {
     t!(
         "config-plugin-uncovered-command",
         field = field,
@@ -486,7 +502,9 @@ impl CommandFrom<'_> {
                 .any(|reference| reference == Reference::Context(ContextVariable::HostArch)),
             git_variables: command_references(command)
                 .filter_map(|reference| match reference {
-                    Reference::Context(variable) if variable.is_git() => Some(variable),
+                    Reference::Context(variable) if variable.is_git() || variable.is_picker() => {
+                        Some(variable)
+                    }
                     _ => None,
                 })
                 .fold(Vec::new(), |mut found, variable| {
@@ -604,9 +622,8 @@ impl Contributions {
             let conditions = plugin
                 .conditions()
                 .flat_map(|when| when.languages.iter().flatten());
-            let outputs = plugin
-                .commands
-                .iter()
+            let outputs = (plugin.commands.iter())
+                .chain(plugin.picker_commands())
                 .filter_map(|command| match &command.output {
                     plugin::CommandOutput::NewDocument { language } => language.as_ref(),
                     _ => None,
@@ -679,18 +696,7 @@ impl Contributions {
                     let skipped = (id.clone(), hidden::Hidden::Repeated);
                     out.skipped_commands.insert((index, row), skipped);
                 } else {
-                    let used: std::collections::BTreeSet<&str> = command_references(command)
-                        .filter_map(|reference| match reference {
-                            Reference::Input(key) => Some(key),
-                            _ => None,
-                        })
-                        .collect();
-                    let inputs = plugin
-                        .inputs
-                        .iter()
-                        .filter(|input| used.contains(input.key.as_str()))
-                        .cloned()
-                        .collect();
+                    let inputs = used_inputs(plugin, command);
                     indices.push(out.commands.len());
                     interface::add_patterns(&mut out.interface.project_files, &command.when);
                     let save_when = command.run_on_save.as_ref().map(|when| {
@@ -702,6 +708,7 @@ impl Contributions {
                     out.commands.push(entry);
                 }
             }
+            super::pickers::add(&mut out, &from, config, problems);
             if let Some(main) = &plugin.main {
                 match code::resolve(installed, plugin, main, (grants, saved), &source) {
                     Ok(code) => {

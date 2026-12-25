@@ -1086,6 +1086,14 @@ plugin-log-code-ask-busy = Winc is showing another list or dialog
 plugin-pick-hint = { $title } · { $name }
 plugin-pick-placeholder = Type to filter
 plugin-pick-empty = No matching items
+plugin-source-count = { $title } · { $count } { $count ->
+    [one] item
+   *[other] items
+}
+plugin-source-loading = Loading…
+plugin-source-none = No items
+plugin-source-failed = Couldn’t list the items: { $error }
+plugin-source-blocked = “{ $title }” didn’t run: { $reason }
 plugin-input-value = Value
 plugin-input-password = Password
 plugin-input-ok = OK
@@ -1347,6 +1355,8 @@ settings-plugin-provides-replaced = Replaced Shortcuts
 settings-plugin-provides-snippets = Snippets
 settings-plugin-provides-dialogs = Dialogs
 settings-plugin-provides-pages = Pages
+settings-plugin-provides-pickers = Quick Open sources
+settings-plugin-provides-trigger = { $title } ({ $trigger })
 settings-plugin-provides-servers = Language Servers
 settings-plugin-provides-debuggers = Debuggers
 settings-plugin-provides-formatters = Formatters
@@ -1374,6 +1384,8 @@ settings-plugin-dialog-project = This Project
 settings-plugin-dialog-apply = Apply
 settings-plugin-dialog-palette = { $name }: { $title }
 settings-plugin-page-palette = { $name }: Open { $title }
+settings-plugin-source-palette = { $name }: { $title }
+settings-plugin-trigger-taken = The Quick Open prefix { $trigger } of “{ $title }” is already used by { $plugin }. Open the source with a command or key instead.
 settings-plugin-restart-palette = { $name }: Restart Process
 settings-plugin-log-palette = { $name }: Show Output
 settings-plugin-restart-process = Restart process

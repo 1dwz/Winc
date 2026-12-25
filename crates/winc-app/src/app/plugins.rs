@@ -44,6 +44,7 @@ pub(crate) mod page_images;
 pub(crate) mod page_input;
 pub(crate) mod pages;
 mod panel;
+pub(crate) mod pickers;
 mod platforms;
 mod preview_pages;
 pub(in crate::app) mod problems;
@@ -110,10 +111,10 @@ pub(in crate::app) use snippets::SnippetEntry;
 
 pub use install::{InstallPlugin, PluginOperation};
 pub(in crate::app) use interface::OwnedPluginTarget;
-pub(in crate::app) use interface::PluginTarget;
 pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
+pub(in crate::app) use interface::{PickedItem, PluginTarget};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;

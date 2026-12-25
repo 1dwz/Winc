@@ -288,6 +288,15 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: Locale)
             resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
         }
     }
+    for picker in &mut plugin.pickers {
+        resolve(&mut picker.title, REQUIRED, problems);
+        for command in picker.commands.iter_mut().chain(&mut picker.accept) {
+            command.run.name.clone_from(&picker.title);
+            if let Some(confirm) = &mut command.confirm {
+                resolve(confirm, Some(MAX_CONFIRM_CHARS), problems);
+            }
+        }
+    }
     for menu in &mut plugin.menus {
         if let Some(title) = &mut menu.title {
             resolve(title, REQUIRED, problems);

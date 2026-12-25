@@ -20,7 +20,7 @@ pub use lsp::{
 };
 pub use process::{
     BackgroundExit, BackgroundOutput, Cancel, Feed, Head, HeadOutput, Kept, LISTING_LIMIT,
-    PLUGIN_TEXT_LIMIT, capture_background, capture_head, capture_listing,
+    PLUGIN_TEXT_LIMIT, capture_background, capture_head, capture_items, capture_listing,
 };
 
 use std::ffi::{OsStr, OsString};

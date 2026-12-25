@@ -69,6 +69,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "buttons",
     "dialogs",
     "pages",
+    "pickerProviders",
 ];
 
 /// 界面语言包条目的键。
@@ -304,6 +305,29 @@ pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse", "au
 /// `discover` 中 `command` 对象的键，出现其他键时条目无效。
 pub const DISCOVER_COMMAND_FIELDS: &[&str] =
     &["command", "args", "cwd", "env", "shell", "platforms"];
+
+/// 快速打开面板来源条目的键。
+pub const PICKER_FIELDS: &[&str] = &["id", "title", "trigger", "mode", "command", "accept"];
+
+/// 来源条目 `mode` 的取值。
+pub const PICKER_MODES: &[&str] = &["load", "query"];
+
+/// 来源条目中 `accept` 对象的键。
+pub const PICKER_ACCEPT_FIELDS: &[&str] = &[
+    "command",
+    "args",
+    "cwd",
+    "env",
+    "shell",
+    "in",
+    "stdin",
+    "output",
+    "save",
+    "problemPattern",
+    "platforms",
+    "confirm",
+    "requires",
+];
 
 /// `discover` 中 `browse` 的取值。
 pub const DISCOVER_BROWSE: &[&str] = &["file", "folder"];

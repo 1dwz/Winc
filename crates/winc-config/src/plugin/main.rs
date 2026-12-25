@@ -128,6 +128,7 @@ pub(super) fn read(
         settings: &[],
         inputs: &[],
         problem_patterns: &[],
+        picker: false,
     };
     let mut notes = Vec::new();
     let parsed = MainProcess::parse(item, &scope, &mut notes);
@@ -798,16 +799,23 @@ pub(super) struct Own<'a> {
     pub main: bool,
     /// 本插件有效的页面。
     pub pages: &'a [Page],
+    /// 本插件有效的快速打开来源。
+    pub pickers: &'a [super::PickerProvider],
 }
 
 impl Own<'_> {
-    /// 检查 `page:` 与 `main:` 目标指向本插件，页面已声明，主进程有效。其他目标不检查。
+    /// 检查 `page:`、`main:` 与 `picker:` 目标指向本插件，页面和来源已声明，主进程有效。
+    /// 其他目标不检查。
     pub fn check(&self, target: &KeybindingTarget) -> Result<(), Issue> {
         let fail = |reason: Reason| Err(Issue::from(reason).at("command"));
         match target {
             KeybindingTarget::Page(id) => match self.local(id, "page:") {
                 Some(page) if self.pages.iter().any(|each| each.id == page) => Ok(()),
                 _ => fail(Reason::UnknownPage(id.clone())),
+            },
+            KeybindingTarget::Picker(id) => match self.local(id, "picker:") {
+                Some(picker) if self.pickers.iter().any(|each| each.id == picker) => Ok(()),
+                _ => fail(Reason::UnknownPicker(id.clone())),
             },
             KeybindingTarget::Main(id) => match self.local(id, "main:") {
                 None => fail(Reason::UnknownMain(id.clone())),
