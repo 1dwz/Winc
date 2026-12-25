@@ -126,8 +126,12 @@ struct Fold {
 /// 插件给出的取值与上次不同时才采用，重复给出或不给出时保留用户的选择。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TreeState {
+    /// 上次核对的各项，内容未变时不再核对。
+    items: Option<Arc<[TreeItem]>>,
     /// 插件上次给出的选中项，见 [`ItemTree::selected`]。
     given: Option<Option<Arc<str>>>,
+    /// 插件给出的选中项尚未出现在内容中，出现后再选中。
+    pending: bool,
     /// 选中项和它的各级上级的标识，从下往上排列，没有选中时为空。
     selected: Vec<Arc<str>>,
     /// 近期告知插件的选中项。
@@ -177,6 +181,7 @@ impl TreeState {
 
     /// 选中 `tree` 中的第 `at` 项，已经选中时返回 `false`。
     pub(crate) fn select(&mut self, tree: &ItemTree, at: usize) -> bool {
+        self.pending = false;
         let path = tree.lineage(at);
         if path.is_empty() || path.first() == self.selected.first() {
             return false;
@@ -208,13 +213,23 @@ impl TreeState {
     ///
     /// 选中项消失后改选仍在的最近的上级，与文件树相同。
     fn sync(&mut self, tree: &ItemTree) -> bool {
+        let same = (self.items.as_ref()).is_some_and(|old| Arc::ptr_eq(old, &tree.items));
+        if same && tree.selected == self.given {
+            return false;
+        }
+        self.items = Some(Arc::clone(&tree.items));
         self.sync_folds(tree);
         if tree.selected != self.given {
             self.given.clone_from(&tree.selected);
-            if let Some(chosen) = &tree.selected
-                && !self.echoes(chosen.as_ref())
-            {
-                let at = chosen.as_ref().and_then(|id| tree.find(id));
+            self.pending =
+                (tree.selected.as_ref()).is_some_and(|chosen| !self.echoes(chosen.as_ref()));
+        }
+        if self.pending
+            && let Some(chosen) = &tree.selected
+        {
+            let at = chosen.as_ref().and_then(|id| tree.find(id));
+            if at.is_some() || chosen.is_none() {
+                self.pending = false;
                 self.selected = at.map_or_else(Vec::new, |at| tree.lineage(at));
                 return false;
             }
