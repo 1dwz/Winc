@@ -236,6 +236,7 @@ impl Winc {
         let app = self.by_key(key)?;
         app.open_settings_local(target);
         app.resumed(event_loop);
+        app.settings_nav_into_view();
         app.raise();
         self.refresh_shared();
         Some(key)

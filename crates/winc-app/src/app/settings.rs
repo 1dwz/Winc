@@ -1246,8 +1246,11 @@ impl App {
 
     /// 把当前页在分类列表中的一项滚到可见范围内：从其他地方切换过来的页（如打开快捷键页）、
     /// 用键盘移到的下一页在列表下方时，也能看到它被选中。
-    pub(in crate::app) fn settings_nav_into_view(&mut self) {
+    pub(crate) fn settings_nav_into_view(&mut self) {
         let layout = self.settings_layout();
+        if layout.nav_body.h <= 0.0 {
+            return;
+        }
         let page = self.settings.selected.page();
         let Some(&(_, row)) = layout.pages.iter().find(|(p, _)| *p == page) else {
             return;
