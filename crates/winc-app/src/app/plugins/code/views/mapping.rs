@@ -376,6 +376,10 @@ impl Mount {
                 .set_offset(&self.id, y as f32, self.port.max, false);
         }
         self.remember(app);
+        // 预览跟随编辑区时，更换快照后仍重新对齐。
+        if let Some(l) = &mut self.live {
+            l.map.row = None;
+        }
     }
 
     fn remember(&mut self, app: &mut App) {
