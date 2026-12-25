@@ -94,6 +94,7 @@ pub(super) const NODE_TYPES: &[&str] = &[
     "animation",
     "box",
     "tabs",
+    "tree",
 ];
 
 /// 处理一条插件发来的通知的函数。

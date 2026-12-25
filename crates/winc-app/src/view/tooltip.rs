@@ -121,6 +121,9 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         | Hover::Commit(CommitTarget::File(_) | CommitTarget::Dir(_) | CommitTarget::Sticky(..)) => {
             TipPlace::Pointer
         }
+        Hover::PluginPage(index) if app.page_tree_row(index, app.mouse()).is_some() => {
+            TipPlace::Pointer
+        }
         _ => TipPlace::Below,
     };
     let blame = match app.pointer.hover {

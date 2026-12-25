@@ -181,6 +181,7 @@ impl App {
             }
             self.report_page_focus();
         }
+        self.open_to_tree_selection(doc, &id);
         self.plugin_page_mut(doc)
             .ok_or(Failure::PageDenied)?
             .view

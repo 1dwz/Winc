@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::item_tree::TreeState;
 use super::media::{Anim, Repeat};
 use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
 use super::{LinkTarget, PageAction, PageEvent, PageState, PluginPage, URL_KEY};
@@ -138,8 +139,8 @@ impl AnimState {
     }
 }
 
-/// 滚动容器标识、可见节点标识及其相对视口的纵坐标。
-type ScrollAnchor = (Option<Arc<str>>, Arc<str>, f32);
+/// 滚动容器标识、可见节点标识、该节点为树形列表时其中可见的项，以及相对视口的纵坐标。
+type ScrollAnchor = (Option<Arc<str>>, Arc<str>, Option<Arc<str>>, f32);
 
 /// 将键盘交给输入框之前，必须先排出该输入框。
 #[derive(Debug, Clone)]
@@ -191,6 +192,8 @@ pub(crate) struct PageView {
     pub anims: HashMap<Arc<str>, AnimState>,
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
+    /// 内容中各树形列表的展开和选中状态，见 [`PluginPage::sync_trees`]。
+    pub trees: HashMap<Arc<str>, TreeState>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
     pub revision: u64,
     /// 输入框高度或表格滚动位置变化后使上次绘制的命中范围失效。
@@ -551,6 +554,9 @@ impl PluginPage {
             PageEvent::Activate(id) => tree
                 .visible(id, &self.view)
                 .is_some_and(|n| n.kind.activatable()),
+            PageEvent::ClickItem { id, item } | PageEvent::Expand { id, item, .. } => self
+                .item_tree(id)
+                .is_some_and(|items| items.find(item).is_some()),
             PageEvent::Click(id) if tree.contains(id) => {
                 matches!(self.action_of(id), Some(PageAction::Click(_)))
                     || tree
@@ -629,6 +635,7 @@ impl Stops<'_> {
                         | NodeKind::Link { url: None, .. }
                         | NodeKind::Input { .. }
                         | NodeKind::Control(..)
+                        | NodeKind::Tree(_)
                 ))
         {
             return;
@@ -663,6 +670,11 @@ impl Stops<'_> {
                             PageAction::Control,
                         ));
                     }
+                }
+            }
+            NodeKind::Tree(tree) if !tree.items.is_empty() => {
+                if let Some(id) = &node.id {
+                    self.list.push((id.clone(), PageAction::Tree));
                 }
             }
             NodeKind::Anim(_) => {

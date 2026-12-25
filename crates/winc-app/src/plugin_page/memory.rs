@@ -89,6 +89,7 @@ impl PageRow {
                     + t.links.len() * 96
             }
             RowKind::TabStrip { titles, .. } => bytes(titles),
+            RowKind::Tree(_, rows) => rows.bytes(),
             _ => 0,
         }
     }

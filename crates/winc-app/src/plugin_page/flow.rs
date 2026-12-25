@@ -134,6 +134,7 @@ fn key_walk(
             key_walk(&children[at], path, view, images, hasher);
             path.pop();
         }
+        NodeKind::Tree(_) => item_tree::state_key(node, view).hash(hasher),
         NodeKind::Control(_, Widget::Select { compact: true, .. }) => {
             node.id
                 .as_ref()
@@ -697,6 +698,13 @@ impl Flow<'_> {
                 };
                 (kind, h, width)
             }
+            NodeKind::Tree(tree) => {
+                let Some(id) = &node.id else { return 0.0 };
+                let full = x == 0.0 && width == self.width;
+                let rows = TreeRows::new(tree, self.view.trees.get(id), full);
+                let h = rows.height();
+                (RowKind::Tree(id.clone(), rows), h, width)
+            }
             NodeKind::Separator => (RowKind::Separator, 1.0, width),
             NodeKind::Media(media) => {
                 let (w, h, scale) = self.media_box(media, None, width);
@@ -779,6 +787,14 @@ impl Flow<'_> {
                 if let Some(level) = level {
                     self.route[level] = 0;
                 }
+                let full = pad == 0.0
+                    && nested.iter().any(|row| {
+                        matches!(
+                            &row.kind,
+                            RowKind::Tree(_, TreeRows { full: true, .. })
+                                | RowKind::Container { full: true, .. }
+                        )
+                    });
                 let content = Laid {
                     widths: Vec::new(),
                     anchors: Vec::new(),
@@ -812,6 +828,7 @@ impl Flow<'_> {
                         card: *card,
                         pad,
                         backdrop,
+                        full,
                         content: Arc::new(content),
                     },
                     height,

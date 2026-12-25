@@ -51,7 +51,7 @@ pub use discover::{
     Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
     SystemText, glob_matches, parse_discovered_line,
 };
-pub use file_icons::{FileIcon, MAX_FILE_ICON_NAMES, MAX_FILE_ICONS};
+pub use file_icons::{FileIcon, MAX_FILE_ICON_NAMES};
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
 pub use inputs::{
@@ -497,12 +497,7 @@ impl Plugin {
             }
         }
         let mut taken = file_icons::Taken::default();
-        let mut count = 0;
         self.file_icons = items(contributes, "fileIcons", report, |item, notes| {
-            count += 1;
-            if count > MAX_FILE_ICONS {
-                return Err(Reason::Limit(MAX_FILE_ICONS).into());
-            }
             FileIcon::parse(item, &mut taken, notes)
         });
         let mut setting_keys = std::collections::BTreeSet::new();

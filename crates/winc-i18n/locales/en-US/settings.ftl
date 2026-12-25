@@ -1120,8 +1120,8 @@ plugin-log-code-edit-snippet-target = a snippet edit of winc/applyEdit needs the
 plugin-log-code-edit-no-interaction = edits are only allowed once within 30 seconds after a click on the plugin, an action or a page you opened
 plugin-log-code-dropped =
     { $count ->
-        [one] 1 node of the page "{ $page }" was dropped because it is invalid or over the limit
-       *[other] { $count } nodes of the page "{ $page }" were dropped because they are invalid or over the limit
+        [one] 1 node or tree item of the page "{ $page }" was dropped because it is invalid or over the limit
+       *[other] { $count } nodes or tree items of the page "{ $page }" were dropped because they are invalid or over the limit
     }
 plugin-log-code-update-missing = Ignored winc/update: page "{ $page }" has no open node "{ $id }"
 plugin-log-code-too-large = { $method } accepts messages of up to 1 MiB ({ $length } bytes)

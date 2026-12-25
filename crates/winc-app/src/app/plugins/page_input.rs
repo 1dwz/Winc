@@ -4,6 +4,8 @@
 mod controls;
 mod field;
 pub(super) mod images;
+mod item_tree;
+pub(crate) use item_tree::PageItem;
 mod scroll;
 mod selection;
 pub(crate) use selection::PageSelection;
@@ -50,6 +52,8 @@ pub(crate) enum HitKind {
     Repeat,
     /// 标签组中第几个子节点的标题。
     Tab(u16),
+    /// 树形列表的一行，值为所示的项在本帧各行中的序号。
+    TreeRow(usize),
     /// Markdown 折叠块的标题，`id` 保存含开合标识的内部地址。
     Details(u64),
     /// 图片在本帧热点组中的序号。
@@ -115,7 +119,11 @@ impl App {
         (x, y): (f32, f32),
     ) -> Option<(Rect, PageHit)> {
         let (clip, hit) = self.hits.plugin_page.get(index)?;
-        if hit.stamp != self.page_hit_stamp(hit.doc) {
+        // 树形列表的行按项的标识核对，内容更新后仍有效。
+        let row = matches!(hit.kind, HitKind::TreeRow(_))
+            && (self.plugin_page(hit.doc))
+                .is_some_and(|page| matches!(page.state, PageState::Ready(_)));
+        if !row && hit.stamp != self.page_hit_stamp(hit.doc) {
             return None;
         }
         let HitKind::Image(i) = hit.kind else {
@@ -224,7 +232,7 @@ impl App {
         }
     }
 
-    /// 链接和可点击的控件显示手形指针。
+    /// 链接和可点击的控件显示手形指针，树形列表的行与文件树相同，不改变指针。
     pub(in crate::app) fn page_link_hovered(&self) -> bool {
         if self.document_hover() == Some(true) {
             return true;
@@ -233,7 +241,12 @@ impl App {
             return false;
         };
         self.page_hit_at(at, self.pointer.mouse)
-            .is_some_and(|(_, hit)| !matches!(hit.kind, HitKind::Field(_) | HitKind::Inert))
+            .is_some_and(|(_, hit)| {
+                !matches!(
+                    hit.kind,
+                    HitKind::Field(_) | HitKind::Inert | HitKind::TreeRow(_)
+                )
+            })
     }
 
     /// 按横向滚动量 `dx`（逻辑像素，向右滚动为负）滚动页面 `doc` 中位于 (`x`, `y`) 的比正文列
@@ -267,7 +280,11 @@ impl App {
             return None;
         };
         let (rect, hit) = self.page_hit_at(at, self.pointer.mouse)?;
-        Some((rect, hit.tip?))
+        let tip = match hit.kind {
+            HitKind::TreeRow(at) if hit.tip.is_none() => self.tree_row_tip(&hit, at),
+            _ => hit.tip,
+        };
+        Some((rect, tip?))
     }
 
     /// 输入框、下拉菜单和拖动条在按下时立即处理。
@@ -376,6 +393,11 @@ impl App {
             | HitKind::Play
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at) => self.click_page_tab(doc, &id, at),
+            HitKind::TreeRow(at) => {
+                if let Some((item, _)) = self.hits.page_items.get(at).cloned() {
+                    self.click_tree_item(doc, &id, &item);
+                }
+            }
             HitKind::Details(scope) => self.toggle_page_details(doc, scope, &id),
             _ => {
                 if let Some(page) = self.plugin_page_mut(doc) {
@@ -424,6 +446,7 @@ impl App {
             | PageAction::Control
             | PageAction::Field
             | PageAction::Tabs
+            | PageAction::Tree
             | PageAction::Anim => {}
         }
     }
@@ -450,7 +473,8 @@ impl App {
     ///
     /// 上下键滚动两行，翻页键和空格滚动编辑区高度的九成，`Home` 和 `End` 到两端。`Tab` 和
     /// `⇧Tab` 按文档顺序循环移动焦点。回车激活焦点节点，空格在可激活的容器和 Markdown
-    /// 节点上仍滚动页面。左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。
+    /// 节点上仍滚动页面。左右键在焦点所在的标签组中切换子节点，`Esc` 去掉焦点。焦点在树形
+    /// 列表上时，方向键、翻页键、`Home`、`End`、回车和空格由列表处理，见 [`Self::tree_key`]。
     pub(in crate::app) fn page_key(&mut self, key: &Key) -> bool {
         let Some(doc) = self.keyboard_page() else {
             return false;
@@ -479,7 +503,7 @@ impl App {
         let page = (self.page_area(doc).h * 0.9).max(step);
         let space =
             matches!(key, Key::Named(NamedKey::Space)) || *key == Key::Character(" ".into());
-        if self.control_key(doc, key, space) {
+        if self.control_key(doc, key, space) || self.tree_key(doc, key, space) {
             return;
         }
         let button = match key {

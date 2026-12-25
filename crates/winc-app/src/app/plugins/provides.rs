@@ -9,6 +9,9 @@ use winc_layout::ProvidesLine;
 /// 确认框中一类贡献最多列出的名称数，其余只给出数目。
 const NAMES: usize = 6;
 
+/// 插件设置页中一类贡献最多列出的名称数，其余只给出数目。
+const PAGE_NAMES: usize = 200;
+
 /// 插件是否启动程序：声明了任何进程权限。没有权限的插件只提供主题、语言、快捷键、片段这类
 /// 声明式内容，命令与工具在读取清单时就因没有权限覆盖而无效。
 pub(in crate::app) fn runs_programs(permissions: &[Permission]) -> bool {
@@ -34,18 +37,15 @@ fn editor_permission(permission: &Permission) -> bool {
 
 /// 返回 `names` 中不重复的非空项，保持原有顺序。
 fn unique<T: AsRef<str>>(names: impl IntoIterator<Item = T>) -> Vec<String> {
-    let mut unique: Vec<String> = Vec::new();
-    for name in names {
-        let name = name.as_ref();
-        if !name.is_empty() && !unique.iter().any(|seen| seen == name) {
-            unique.push(name.to_owned());
-        }
-    }
-    unique
+    let mut seen = std::collections::HashSet::new();
+    let names = names.into_iter().map(|name| name.as_ref().to_owned());
+    names
+        .filter(|name| !name.is_empty() && seen.insert(name.clone()))
+        .collect()
 }
 
 /// 把 `items` 连成一行，超过 [`NAMES`] 项时只列前几项并给出其余的数目。
-fn listed(items: &[String]) -> String {
+pub(super) fn listed(items: &[String]) -> String {
     let separator = t!("settings-list-separator");
     let shown = items[..items.len().min(NAMES)].join(separator);
     match items.len().checked_sub(NAMES).filter(|&rest| rest > 0) {
@@ -532,6 +532,18 @@ impl App {
             return Vec::new();
         }
         let (mut lines, programs) = self.plugin_provides_parts(installed);
+        for line in &mut lines {
+            let rest = line.items.len().saturating_sub(PAGE_NAMES);
+            if rest > 0 {
+                line.items.truncate(PAGE_NAMES);
+                let last = &mut line.items[PAGE_NAMES - 1];
+                *last = t!(
+                    "settings-plugin-provides-more",
+                    names = last.as_str(),
+                    count = rest
+                );
+            }
+        }
         lines.push(programs_line(programs));
         lines
     }
