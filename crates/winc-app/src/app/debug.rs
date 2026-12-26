@@ -255,6 +255,11 @@ impl App {
         self.debug.building.is_some()
     }
 
+    /// 是否正在等待官方调试插件安装或加载完成后开始调试。
+    pub(crate) fn debug_waiting(&self) -> bool {
+        self.debug.waiting.is_some()
+    }
+
     /// 停止开始调试之前的构建。
     fn cancel_debug_build(&mut self) {
         if let Some((entry, name)) = self.debug.building.take() {
@@ -386,6 +391,7 @@ impl App {
         if self.debug_stopped() {
             self.resume_debugging(dap::Request::Continue);
         } else if !self.debugging() && !self.debug_building() {
+            self.debug.waiting = None;
             let target = self.editor.active().and_then(|doc| doc.path.clone());
             // 当前文件可能就是配置文件，保存后再读取。
             if self.save_for_debugging(target.as_deref()) {
@@ -424,6 +430,8 @@ impl App {
         if let Some((root, then)) = self.debug.waiting.take()
             && root.as_deref() == self.editor.root()
             && self.debug_enabled()
+            && !self.debugging()
+            && !self.debug_building()
         {
             then(self);
         }
@@ -446,6 +454,10 @@ impl App {
         }
         let found = (self.editor.documents.iter())
             .position(|doc| target.is_some() && doc.path == target && doc.title.is_none());
+        // 等待插件安装期间用户关闭了请求调试的目标文件，不再误启动其他配置或生成配置。
+        if waited && target.is_some() && found.is_none() {
+            return;
+        }
         let language = found.map(|i| self.editor.documents[i].highlighter.language().id);
         let folder = target.as_deref().and_then(Path::parent);
         // 选用配置文件中的配置时，由打开会话的一步安装它的适配器。
@@ -455,6 +467,8 @@ impl App {
             && !(self.installed_adapters(folder.unwrap_or(Path::new(""))))
                 .any(|adapter| adapter.debugs(language))
             && let Some(debugger) = official_debugger(language)
+            && !(self.installed_adapters(folder.unwrap_or(Path::new(""))))
+                .any(|adapter| adapter.declared.name == debugger.name)
         {
             if self.await_official_debugger(|one| one.languages.contains(&language), waited) {
                 self.wait_for_adapters(|app| app.start_loaded_debug(target, true));
@@ -467,7 +481,7 @@ impl App {
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
-            if !self.draft_debug_config(target) {
+            if !self.draft_debug_config(doc.and_then(|d| d.path.clone())) {
                 self.notify_nothing_to_debug();
             }
             return;
@@ -535,6 +549,7 @@ impl App {
         if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
+        self.debug.waiting = None;
         self.cancel_debug_build();
         if !self.save_for_debugging(entry.target.as_deref()) {
             return;
@@ -580,6 +595,12 @@ impl App {
     /// 启动适配器，打开调试面板。没有适配器时等待或提示安装提供它的官方插件，`waited` 表示已经等过
     /// 安装。
     fn open_debug_session(&mut self, entry: DebugEntry, waited: bool) {
+        if self.debugging() || self.debug_building() || !self.debug_enabled() {
+            return;
+        }
+        if waited && !entry.file && !self.run_folders().contains(&entry.folder) {
+            return;
+        }
         let name = entry.config.adapter.clone();
         let found = (self.installed_adapters(&entry.folder))
             .find(|adapter| adapter.declared.name == name)

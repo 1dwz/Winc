@@ -40,20 +40,26 @@ impl Debuggers {
                 .or_default(),
         };
         let mut rest = platforms;
+        let mut split = Vec::new();
         for (used, existing, earlier) in entries.iter_mut() {
             let same = match official {
                 true => existing.declared.name == adapter.declared.name,
                 false => Arc::ptr_eq(earlier, &source) && existing.same_program(&adapter),
             };
-            if same && platforms.includes(*used) {
-                for language in &adapter.languages {
-                    if !existing.languages.contains(language) {
-                        existing.languages.push(language);
-                    }
+            let overlap = used.without(used.without(rest));
+            if same && !overlap.is_empty() {
+                if *used == overlap {
+                    merge_languages(&mut existing.languages, &adapter.languages);
+                } else {
+                    let mut merged = existing.clone();
+                    merge_languages(&mut merged.languages, &adapter.languages);
+                    *used = used.without(overlap);
+                    split.push((overlap, merged, Arc::clone(earlier)));
                 }
-                rest = rest.without(*used);
+                rest = rest.without(overlap);
             }
         }
+        entries.extend(split);
         let wanted = rest;
         let mut same = true;
         for (used, existing, earlier) in entries.iter() {
@@ -87,16 +93,72 @@ impl Debuggers {
     }
 
     /// 返回在系统 `platform` 上可用的适配器，同类型的只取优先的一个。
+    ///
+    /// 系统未知（`None`，如远端非 Linux Unix 主机或探测完成前）时，若某类型适配器的全部条目合集
+    /// 覆盖全部 Unix 系统但按 `macos` 与其余系统拆成了不同命令，回退使用 `Linux` 条目（即 `default`
+    /// 命令）。
     pub(super) fn on(&self, platform: Option<Platform>) -> impl Iterator<Item = &Adapter> {
-        let fits = move |(platforms, ..): &&Entry| matches_platform(*platforms, platform);
-        let replaced = move |name: &str| {
-            (self.others.get(name)).is_some_and(|entries| entries.iter().any(|e| fits(&e)))
-        };
-        let official =
-            (self.official.iter()).filter(move |(_, adapter, _)| !replaced(&adapter.declared.name));
-        (self.others.values().flatten().chain(official))
-            .filter(fits)
-            .map(|(_, adapter, _)| adapter)
+        let mut chosen: Vec<&Adapter> = Vec::new();
+        let mut covered: BTreeSet<&str> = BTreeSet::new();
+        for (name, entries) in &self.others {
+            let before = chosen.len();
+            push_matching(entries, name, platform, &mut chosen);
+            if chosen.len() > before {
+                covered.insert(name.as_str());
+            }
+        }
+        let mut official_names: Vec<&str> = Vec::new();
+        for (_, adapter, _) in &self.official {
+            let name = adapter.declared.name.as_str();
+            if !covered.contains(name) && !official_names.contains(&name) {
+                official_names.push(name);
+            }
+        }
+        for name in official_names {
+            push_matching(&self.official, name, platform, &mut chosen);
+        }
+        chosen.into_iter()
+    }
+}
+
+fn merge_languages(dst: &mut Vec<&'static str>, src: &[&'static str]) {
+    for &language in src {
+        if !dst.contains(&language) {
+            dst.push(language);
+        }
+    }
+}
+
+fn push_matching<'a>(
+    entries: &'a [Entry],
+    name: &str,
+    platform: Option<Platform>,
+    out: &mut Vec<&'a Adapter>,
+) {
+    let exact = entries.iter().any(|(platforms, adapter, _)| {
+        adapter.declared.name == name && matches_platform(*platforms, platform)
+    });
+    let split_unix = platform.is_none() && !exact && {
+        let mut union = Platforms::default();
+        for (platforms, adapter, _) in entries {
+            if adapter.declared.name == name {
+                for p in platforms.iter() {
+                    union = union.with(p);
+                }
+            }
+        }
+        union.includes(Platforms::UNIX)
+    };
+    for (platforms, adapter, _) in entries {
+        let fits = adapter.declared.name == name
+            && if split_unix {
+                platforms.includes(Platforms::default().with(Platform::Linux))
+            } else {
+                matches_platform(*platforms, platform)
+            };
+        if fits {
+            out.push(adapter);
+        }
     }
 }
 
@@ -142,5 +204,83 @@ mod tests {
         };
         assert_eq!(on(Platform::Linux), [("own", vec!["c"])]);
         assert_eq!(on(Platform::Macos), [("a", vec!["c", "cpp", "rust"])]);
+    }
+
+    /// 平台部分重叠时拆分条目并保留全部语言；按 macos/default 拆分的条目在未知 Unix 平台下回退到 default。
+    #[test]
+    fn partial_platform_overlap_preserves_languages_and_split_unix_matches_unknown_host() {
+        let entries = r#"[{"type":"lldb","languages":["c","cpp"],"commands":{"macos":["xcrun lldb-dap"],"default":["lldb-dap"]}},
+            {"type":"lldb","language":"rust","commands":["lldb-dap"],"platforms":["macos","linux"]}]"#;
+        let plugin = Plugin::parse(
+            &format!(
+                r#"{{"id":"acme.debug","name":"Debug","version":"1.0.0","winc":">=0.2.0",
+                "permissions":["process"],"contributes":{{"debuggers":{entries}}}}}"#
+            ),
+            "0.2.500",
+        )
+        .unwrap();
+        let c_decl = plugin.debuggers[0].debugger.as_ref().unwrap();
+        let r_decl = plugin.debuggers[2].debugger.as_ref().unwrap();
+        let mut found = Debuggers::default();
+        let make = |declared: &Arc<winc_config::plugin::Debugger>,
+                    commands: Vec<String>,
+                    languages: Vec<&'static str>| Adapter {
+            declared: Arc::clone(declared),
+            commands,
+            languages,
+            official: true,
+            bins: None,
+            env: Vec::new(),
+            interpreter: Arc::default(),
+        };
+        let mac = Platforms::default().with(Platform::Macos);
+        let lin_win = Platforms::default()
+            .with(Platform::Linux)
+            .with(Platform::Windows);
+        let unix = Platforms::UNIX;
+        assert_eq!(
+            found.insert(
+                mac,
+                make(c_decl, vec!["xcrun lldb-dap".into()], vec!["c", "cpp"]),
+                "c".into(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            found.insert(
+                lin_win,
+                make(c_decl, vec!["lldb-dap".into()], vec!["c", "cpp"]),
+                "c".into(),
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            found.insert(
+                unix,
+                make(r_decl, vec!["lldb-dap".into()], vec!["rust"]),
+                "rust".into(),
+            ),
+            Ok(())
+        );
+        let mac_langs: Vec<_> = found
+            .on(Some(Platform::Macos))
+            .flat_map(|a| a.languages.clone())
+            .collect();
+        let lin_langs: Vec<_> = found
+            .on(Some(Platform::Linux))
+            .flat_map(|a| a.languages.clone())
+            .collect();
+        let win_langs: Vec<_> = found
+            .on(Some(Platform::Windows))
+            .flat_map(|a| a.languages.clone())
+            .collect();
+        let unknown: Vec<_> = found
+            .on(None)
+            .map(|a| (a.commands[0].as_str(), a.languages.clone()))
+            .collect();
+        assert_eq!(mac_langs, ["c", "cpp", "rust"]);
+        assert_eq!(lin_langs, ["c", "cpp", "rust"]);
+        assert_eq!(win_langs, ["c", "cpp"]);
+        assert_eq!(unknown, [("lldb-dap", vec!["c", "cpp", "rust"])]);
     }
 }
