@@ -972,6 +972,8 @@
         "crashes": 3,
         "declaredKeys": 16,
         "decorationBytes": 67108864,
+        "decorationIcons": 64,
+        "decorationMenu": 32,
         "dropFiles": 32,
         "grantedFiles": 256,
         "pastedImages": 8,
@@ -1847,6 +1849,7 @@
         "command",
         "accept"
       ],
+      "additionalProperties": false,
       "properties": {
         "id": {
           "description": "Source identifier, opened with picker:<plugin>.<id>: lowercase letters, digits, - and _.",
