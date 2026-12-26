@@ -71,7 +71,7 @@ pub use workspace::tree::{
     FolderLinks, Listing, Workspace, copy_entry, create_at, list_dir, list_dir_with, move_at,
     natural_cmp, rename_at, segment_name, sort_entries,
 };
-pub use workspace::watch::{Changes, Watcher};
+pub use workspace::watch::{Changes, Watcher, rest_after};
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
