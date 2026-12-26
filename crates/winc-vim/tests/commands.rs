@@ -129,6 +129,20 @@ fn edits_do_not_run_on_a_bad_pattern_or_after_a_command_left_to_the_host() {
 }
 
 #[test]
+fn pending_writes_and_jumps_keep_the_source_text() {
+    let mut s = Session::new("one\ntwo");
+    s.keys("x");
+    for line in ["w copy.txt | undo", "normal 'Add", "normal gtu"] {
+        s.ex(line);
+        assert_eq!(s.text(), "ne\ntwo", "{line}");
+        assert_eq!(s.messages(), [Message::Unsupported], "{line}");
+    }
+    s.keys("u").ex("bn | redo");
+    assert_eq!(s.text(), "one\ntwo");
+    assert_eq!(s.messages(), [Message::Unsupported]);
+}
+
+#[test]
 fn playback_stops_at_the_limits() {
     let mut s = Session::new("@a");
     s.vim.limit_playback(10_000, Duration::from_secs(60));

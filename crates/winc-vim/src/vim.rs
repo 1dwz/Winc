@@ -962,8 +962,8 @@ impl Vim {
                 self.join_lines(shared, host, command, action == Action::JoinLines);
             }
             Action::Undo | Action::Redo => {
-                if self.blocked(host) {
-                    return;
+                if self.handed_over {
+                    return self.error(host, Message::Unsupported);
                 }
                 let times = command.count.unwrap_or(1);
                 // 重做之后光标回到修改之前所在的行与列，而不是修改之后的位置；该行已不存在时
