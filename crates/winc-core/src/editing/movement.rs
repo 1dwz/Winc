@@ -19,6 +19,11 @@ pub use paragraph::{is_blank_line, paragraph_edge, paragraph_line};
 /// 字符数。
 const GRAPHEME_WINDOW: usize = 64;
 
+/// 按扩展字素簇依次返回文本切片。
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
+    text.graphemes(true)
+}
+
 /// 返回 `pos` 向左移动一个字素后的位置。
 ///
 /// 在行首时返回上一行行末，在文本开头时返回 0。只检查 `pos` 之前至多 `GRAPHEME_WINDOW` 个
