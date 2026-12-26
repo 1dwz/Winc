@@ -443,6 +443,9 @@ pub trait Host {
         usize::MAX
     }
 
+    /// 编译模式并设为宿主当前高亮的查找内容，无法编译时返回假。
+    fn prepare_query(&mut self, query: &Query) -> bool;
+
     /// 返回起点不小于 `from`（`forward` 为真）或小于 `from` 的最近一处匹配的位置区间。
     ///
     /// 匹配互不重叠，每行从行首起依次确定；找不到、模式无法编译时返回 `None`。同时把该模式

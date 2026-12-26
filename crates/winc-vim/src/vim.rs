@@ -188,6 +188,8 @@ pub struct Vim {
     recording: Option<macros::Recording>,
     /// 等待回放的按键，以及各按键是否经过用户的映射。
     typeahead: VecDeque<(Key, bool)>,
+    /// 立即回放的嵌套层数。
+    play_depth: usize,
     /// 回放的预算；最外层的一次按键结束时清除。
     budget: Option<macros::Budget>,
     /// 回放的上限：按键数与时间。
@@ -196,6 +198,8 @@ pub struct Vim {
     aborted: bool,
     /// 最近一次按键中是否有命令失败。
     failed: bool,
+    /// 本次按键中是否已有保存或切换文档的命令交给宿主，见 [`Vim::hand_over`]。
+    handed_over: bool,
     /// 进行中的逐处确认。
     confirm: Option<substitute::Confirm>,
     /// 是否正在逐行执行 `:g` 的命令。
@@ -235,10 +239,12 @@ impl Default for Vim {
             line_literal: false,
             recording: None,
             typeahead: VecDeque::new(),
+            play_depth: 0,
             budget: None,
             limits: (macros::MAX_STEPS, macros::MAX_TIME),
             aborted: false,
             failed: false,
+            handed_over: false,
             confirm: None,
             in_global: false,
             sandboxed: false,
@@ -348,6 +354,7 @@ impl Vim {
             host.end_group();
         }
         self.budget = None;
+        self.handed_over = false;
     }
 
     /// 提示出错的 `message`，并记下命令已失败。
@@ -813,8 +820,12 @@ impl Vim {
         applied
     }
 
-    /// 文档只读时提示并返回真。
+    /// 文档只读，或已有保存、切换文档的命令交给宿主时，提示并返回真。
     fn blocked(&mut self, host: &mut impl Host) -> bool {
+        if self.handed_over {
+            self.error(host, Message::Unsupported);
+            return true;
+        }
         let blocked = host.read_only();
         if blocked {
             self.error(host, Message::ReadOnly);
@@ -1089,7 +1100,7 @@ impl Vim {
             self.end_visual(host);
             self.settle(host, visual.cursor);
         }
-        if !host.app(command) {
+        if !self.hand_over(host, command) {
             self.error(host, Message::Unsupported);
         }
     }

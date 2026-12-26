@@ -24,6 +24,9 @@ pub(super) const MAX_TIME: Duration = Duration::from_secs(2);
 /// 队列中等待回放的按键数上限（个）；次数使按键超过上限时命令不执行。
 const MAX_QUEUE: usize = 1_000_000;
 
+/// `:normal` 与宏相互执行时的嵌套层数上限。
+const MAX_DEPTH: usize = 16;
+
 /// 回放的预算：从最外层的一次按键开始计。
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Budget {
@@ -107,8 +110,7 @@ fn keys_text(keys: &[(Key, bool)]) -> String {
         .collect();
     let mut text = String::new();
     for (index, piece) in pieces.iter().enumerate() {
-        let ahead: String = pieces[index..].concat();
-        if piece == "<" && noted(&ahead).is_some() {
+        if piece == "<" && noted(&pieces[index..].concat()).is_some() {
             text.push_str("<lt>");
         } else {
             text.push_str(piece);
@@ -267,7 +269,7 @@ impl Vim {
         self.limits = (steps, time);
     }
 
-    /// 消耗一步预算；步数或时间用尽时提示、丢弃全部待回放的按键并返回假。
+    /// 消耗一步预算。步数或时间用尽、嵌套过深时提示，丢弃全部待回放的按键并返回假。
     pub(super) fn spend(&mut self, host: &mut impl Host) -> bool {
         if self.aborted {
             return false;
@@ -280,7 +282,7 @@ impl Vim {
         budget.steps = budget.steps.saturating_sub(1);
         // 时间每隔若干步核对一次。
         let expired = budget.steps.is_multiple_of(64) && budget.started.elapsed() > time;
-        if budget.steps == 0 || expired {
+        if budget.steps == 0 || expired || self.play_depth > MAX_DEPTH {
             self.aborted = true;
             self.typeahead.clear();
             self.parser.reset();
@@ -333,9 +335,11 @@ impl Vim {
         for key in keys.iter().rev() {
             self.typeahead.push_front((*key, remap));
         }
+        self.play_depth += 1;
         self.drain(shared, host, base);
         // 回放结束时仍在等待后续按键的映射按已有的按键执行。
         self.map_timeout(shared, host);
+        self.play_depth -= 1;
     }
 
     /// 按键入的方式处理按键 `key`：等待输入时进入行内的输入，插入模式下没有定义的按键作为
