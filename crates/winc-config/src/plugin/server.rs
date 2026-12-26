@@ -350,6 +350,27 @@ impl Servers {
             .collect();
         let partners = all().filter(|server| companions.contains(server.name.as_str()));
         changed.extend(partners.flat_map(|s| &s.languages).map(String::as_str));
+        // 反向传播：被配合的服务器（如 TypeScript）发生变化时，声明依赖它的服务器（如 Vue）也要刷新。
+        let changed_names: BTreeSet<&str> = all()
+            .filter(|server| {
+                server
+                    .languages
+                    .iter()
+                    .any(|id| changed.contains(id.as_str()))
+            })
+            .map(|server| server.name.as_str())
+            .collect();
+        let dependents: Vec<&str> = all()
+            .filter(|server| {
+                server.companion.as_ref().is_some_and(|companion| {
+                    changed.contains(companion.language.as_str())
+                        || changed_names.contains(companion.server.as_str())
+                })
+            })
+            .flat_map(|s| &s.languages)
+            .map(String::as_str)
+            .collect();
+        changed.extend(dependents);
         changed
     }
 
@@ -392,8 +413,10 @@ pub(super) fn parse(
         official: false,
         version,
         section: optional_text(item, "settingsSection")?,
-        root_markers: list(item, "rootMarkers", |item| root_markers(item, notes))?,
-        install: list(item, "install", |item| {
+        root_markers: list(item, "rootMarkers", notes, |item, notes| {
+            root_markers(item, notes)
+        })?,
+        install: list(item, "install", notes, |item, notes| {
             install(item, scope, tool.platforms, notes)
         })?,
         initialization_options: options(item, "initializationOptions", PROJECT_PYTHON)?,
@@ -425,11 +448,12 @@ fn names(item: &Json, key: &'static str) -> Result<Vec<String>, Issue> {
     debugger::list(item, key, blank, |name| !name.trim().is_empty())
 }
 
-/// 读取可选的对象数组，逐项以 `parse` 解析。
+/// 读取可选的对象数组，逐项以 `parse` 解析，错误和未知键提示都带上元素下标和字段名。
 fn list<T>(
     item: &Json,
     key: &'static str,
-    mut parse: impl FnMut(&Json) -> Result<T, Issue>,
+    notes: &mut Vec<Issue>,
+    mut parse: impl FnMut(&Json, &mut Vec<Issue>) -> Result<T, Issue>,
 ) -> Result<Vec<T>, Issue> {
     let Some(value) = item.get(key) else {
         return Ok(Vec::new());
@@ -437,15 +461,17 @@ fn list<T>(
     let items = value
         .as_array()
         .ok_or_else(|| Issue::from(Reason::Type(Expected::Array)).at(key))?;
-    (items.iter().enumerate())
-        .map(|(index, item)| {
-            let parsed = match item.as_object() {
-                Some(_) => parse(item),
-                None => Err(Reason::Type(Expected::Object).into()),
-            };
-            parsed.map_err(|issue| issue.index(index).at(key))
-        })
-        .collect()
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let mut item_notes = Vec::new();
+        let parsed = match item.as_object() {
+            Some(_) => parse(item, &mut item_notes),
+            None => Err(Reason::Type(Expected::Object).into()),
+        };
+        notes.extend(item_notes.into_iter().map(|note| note.index(index).at(key)));
+        out.push(parsed.map_err(|issue| issue.index(index).at(key))?);
+    }
+    Ok(out)
 }
 
 /// 读取可选的对象字段，以 `parse` 解析。
@@ -490,7 +516,7 @@ fn options(item: &Json, key: &'static str, variable: &str) -> Result<Option<Json
 }
 
 fn root_markers(item: &Json, notes: &mut Vec<Issue>) -> Result<RootMarkers, Issue> {
-    notes.extend(nested_keys(item, ROOT_MARKER_FIELDS, "rootMarkers"));
+    notes.extend(unknown_keys(item, ROOT_MARKER_FIELDS));
     required(item, "files")?;
     let files = debugger::list(item, "files", Reason::BadFileName, valid_file_name)?;
     let pick = match optional_choice(item, "pick", ROOT_PICKS)? {
@@ -507,7 +533,7 @@ fn install(
     platforms: Platforms,
     notes: &mut Vec<Issue>,
 ) -> Result<ServerInstall, Issue> {
-    notes.extend(nested_keys(item, SERVER_INSTALL_FIELDS, "install"));
+    notes.extend(unknown_keys(item, SERVER_INSTALL_FIELDS));
     let via = text_field(item, "via")?;
     if !permissions::valid_name(&via) {
         return Err(Issue::from(Reason::BadProgram(via)).at("via"));
@@ -591,4 +617,46 @@ fn nested_keys(item: &Json, allowed: &'static [&'static str], path: &str) -> Vec
         .into_iter()
         .map(|issue| path.rsplit('.').fold(issue, |issue, key| issue.at(key)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::Plugin;
+
+    #[test]
+    fn changed_languages_propagates_companion_changes_in_both_directions() {
+        let vue = Plugin::parse(
+            r#"{"id":"winc.vue","name":"Vue","version":"1.0.0","winc":">=0.2.0",
+                "permissions":[{"kind":"process","command":"vue-language-server"}],
+                "contributes":{"languageServers":[{
+                    "language":"vue","command":"vue-language-server","args":["--stdio"],
+                    "npmPackage":{"name":"@vue/language-server"},
+                    "companion":{
+                        "language":"typescript","server":"typescript-language-server",
+                        "initializationOptions":{"plugins":[{"location":"${server:package}"}]},
+                        "missing":"m","unusable":"u","packageMissing":"p"
+                    }
+                }]}}"#,
+            "0.4.0",
+        )
+        .unwrap();
+        let ts = Plugin::parse(
+            r#"{"id":"winc.js","name":"JS","version":"1.0.0","winc":">=0.2.0",
+                "permissions":[{"kind":"process","command":"typescript-language-server"}],
+                "contributes":{"languageServers":[{
+                    "language":"typescript","command":"typescript-language-server","args":["--stdio"]
+                }]}}"#,
+            "0.4.0",
+        )
+        .unwrap();
+        let vue_server = vue.language_servers[0].server.clone().unwrap();
+        let ts_server = ts.language_servers[0].server.clone().unwrap();
+        let vue_only = Servers::new(vec![Arc::clone(&vue_server)]);
+        let both = Servers::new(vec![vue_server, ts_server]);
+        // 反向传播：安装或禁用 TypeScript 服务器时，依赖它的 Vue 也须重新检查与刷新。
+        let changed = vue_only.changed_languages(&both);
+        assert!(changed.contains("typescript"));
+        assert!(changed.contains("vue"));
+    }
 }

@@ -12,10 +12,11 @@ impl App {
         self.settings.listed.debug_adapters = types;
     }
 
-    /// 设置停在不再列出的页时改到「模块」页。
+    /// 设置停在不再列出的页时改到「模块」页；放弃尚未提交的输入，避免半截文字写入配置。
     pub(in crate::app) fn leave_unlisted_settings_page(&mut self) {
         let page = self.settings.selected.page();
         if self.settings.open && !SettingsPage::listed(self.settings_modules()).any(|p| p == page) {
+            self.settings_cancel_field();
             self.settings_show_page(SettingsPage::Modules);
         }
     }

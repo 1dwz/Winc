@@ -1072,6 +1072,9 @@ impl App {
             self.plugin_updates_page_opened();
             self.look_up_app_secret(AppSecret::GithubToken);
         }
+        if page == SettingsPage::LanguageServices {
+            self.look_up_listed_plugin_secrets();
+        }
         if page == SettingsPage::Git && self.settings.listed.ai_commit_enabled {
             self.look_up_app_secret(AppSecret::AiApiKey);
         }

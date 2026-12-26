@@ -314,8 +314,10 @@ impl App {
             crate::macos::relocalize_app_menu();
             crate::macos::relocalize_window_menus();
         }
-        if self.plugins_enabled() {
+        if self.plugins.is_some() {
             self.relocalize_plugins();
+        }
+        if self.plugins_enabled() {
             self.refresh_community_view();
             self.settings.community_readme_cache.clear();
             self.settings.local_readme_cache.clear();

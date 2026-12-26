@@ -2196,16 +2196,27 @@
       "required": [
         "command"
       ],
+      "dependentRequired": {
+        "companion": [
+          "npmPackage"
+        ]
+      },
       "oneOf": [
         {
           "required": [
             "language"
-          ]
+          ],
+          "properties": {
+            "languages": false
+          }
         },
         {
           "required": [
             "languages"
-          ]
+          ],
+          "properties": {
+            "language": false
+          }
         }
       ],
       "properties": {
@@ -2432,11 +2443,11 @@
                   "minLength": 1
                 },
                 "minimum": {
-                  "description": "Lowest version. Only the major and minor numbers are compared.",
+                  "description": "Lowest version (MAJOR.MINOR.PATCH). Only the major and minor numbers are compared.",
                   "type": "string"
                 },
                 "since": {
-                  "description": "Version of the server's own package from which minimum applies.",
+                  "description": "Version of the server's own package (MAJOR.MINOR.PATCH) from which minimum applies.",
                   "type": "string"
                 },
                 "unless": {
@@ -2488,7 +2499,8 @@
           ],
           "properties": {
             "languages": false,
-            "command": false
+            "command": false,
+            "args": false
           }
         },
         {
@@ -2508,7 +2520,8 @@
           ],
           "properties": {
             "language": false,
-            "command": false
+            "command": false,
+            "args": false
           }
         }
       ],

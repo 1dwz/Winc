@@ -707,7 +707,7 @@ impl Listed {
                 )
             }
             Setting::PluginRequired(..) => self.plugin_required_height(setting, row, measure),
-            Setting::PluginValue(..) => {
+            Setting::PluginValue(.., page) => {
                 let value = self.plugin_value(setting)?;
                 let checks = match value.checks {
                     0 => 0.0,
@@ -717,7 +717,7 @@ impl Listed {
                 if text.is_empty() {
                     return Some(SETTINGS_ROW.max(checks));
                 }
-                let indent = if searching {
+                let indent = if searching && page == SettingsPage::Plugins {
                     PLUGIN_SETTING_INDENT
                 } else {
                     0.0

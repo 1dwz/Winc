@@ -449,7 +449,11 @@ fn draw_row(
             .map_or("", |(name, _)| name.as_str()),
         _ => plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str()),
     };
-    let indent = if searching && plugin_value.is_some() {
+    let indent = if searching
+        && matches!(
+            row.setting,
+            Setting::PluginValue(.., winc_layout::SettingsPage::Plugins)
+        ) {
         PLUGIN_SETTING_INDENT
     } else {
         0.0
