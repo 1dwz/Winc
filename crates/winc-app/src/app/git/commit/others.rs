@@ -1188,7 +1188,7 @@ impl App {
 
     /// 队列中有等待的操作、且没有操作正在执行时，在后台执行下一步。
     fn pump_other_staging(&mut self) {
-        if self.git.commit.other_stage_running || self.git.root.is_none() {
+        if self.git.commit.other_stage_running {
             return;
         }
         let Some((other, on, paths)) = self.git.commit.other_stage_queue.pop_front() else {
@@ -1196,8 +1196,8 @@ impl App {
         };
         self.git.commit.other_stage_running = true;
         let sender = self.git.commit.results.0.clone();
-        self.run_git_job(move |git, _| {
-            let result = git.and_then(|git| match on {
+        self.spawn_git(UserEvent::GitCommit, move |tool| {
+            let result = tool.as_ref().map_err(unusable).and_then(|git| match on {
                 true => paths.stage(git, &other),
                 false => git.unstage(&other, &paths.files),
             });
