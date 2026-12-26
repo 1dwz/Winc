@@ -809,14 +809,27 @@ impl App {
         // 只重新解析改动所在的块。绘制之前没有其他地方持有 `parsed`，就地修改不复制。
         if let (Some(parsed), Some(checked), Some(cost)) = (md.parsed.as_mut(), md.checked, md.cost)
             && let Some(edit) = doc.byte_edit_since(checked)
-            && Arc::make_mut(parsed).reparse_local(
+            && let Some(keep_sections) = Arc::make_mut(parsed).reparse_local(
                 (edit.old, edit.new),
                 (rope.len_bytes(), inline_bytes(rope.len_bytes(), cost)),
                 |at| rope.byte_to_line(at),
                 |range| rope.byte_slice(range).to_string(),
             )
         {
-            md.parse_serial = md.parse_serial.wrapping_add(1);
+            let previous = md.parse_serial;
+            md.parse_serial = previous.wrapping_add(1);
+            if keep_sections {
+                if let Some(laid) = &mut md.layout
+                    && laid.sections_source == previous
+                {
+                    laid.sections_source = md.parse_serial;
+                }
+                if let Some(toc) = &mut md.toc_titles
+                    && toc.serial == previous
+                {
+                    toc.serial = md.parse_serial;
+                }
+            }
             md.pending = None;
             md.checked = Some(revision);
             return true;
