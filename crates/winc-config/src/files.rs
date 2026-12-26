@@ -184,7 +184,7 @@ fn simplify_verbatim(path: PathBuf) -> PathBuf {
     let awkward = plain
         .split('\\')
         .any(|part| part.ends_with('.') || part.ends_with(' '));
-    if plain.len() >= MAX_PATH || awkward {
+    if awkward || plain.encode_utf16().count() >= MAX_PATH {
         return path;
     }
     PathBuf::from(plain)

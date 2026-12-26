@@ -1338,7 +1338,7 @@ pub fn copy_entry(
 /// 名」……，直到找到未被占用的名字。
 ///
 /// 以 `.` 开头、没有扩展名的名字（`.env`）整个当作名字。
-fn free_name(dir: &Path, name: &Path) -> PathBuf {
+pub(super) fn free_name(dir: &Path, name: &Path) -> PathBuf {
     let first = dir.join(name);
     if !occupied(&first) {
         return first;

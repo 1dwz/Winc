@@ -191,10 +191,17 @@ fn copy_tree(
     if skips.is_none() && host(from).is_some_and(|target| host(to) == Some(target)) {
         return copy_children(from, to, links, copying);
     }
+    // 远端的不同名字在本机可能是同一个文件：本机不区分大小写，或名字换算后相同。
+    let check_names = winc_backend::is_remote(from) && !winc_backend::is_remote(to);
     for entry in winc_backend::fs::read_dir(from)? {
         let entry = entry?;
         let path = entry.path();
-        let target = to.join(winc_backend::carry_name(&entry.name, from, to));
+        let name = winc_backend::carry_name(&entry.name, from, to);
+        let target = if check_names {
+            super::tree::free_name(to, Path::new(&name))
+        } else {
+            to.join(name)
+        };
         let Some(skips) = skips.as_deref_mut() else {
             copy_tree(&path, &target, entry.kind, links, copying, None)?;
             continue;
