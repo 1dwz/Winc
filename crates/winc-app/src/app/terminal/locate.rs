@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use super::helper::{bytes_path, reported_path};
-use super::tab::logical_text;
+use super::tab::{Point, logical_text};
 use winc_pty::protocol::Line;
 use winc_pty::width::{cells as char_cells, char_width};
 
@@ -75,6 +75,33 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
     let (text, cols, cell_end) = cells(line);
     let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);
     scan_locations(&text, &col_of, bare)
+}
+
+/// 识别从 `first` 开始的逻辑行中的报错位置，保留选区两端各自的显示行和列。
+pub(super) fn error_locations(
+    first: u64,
+    rows: &[&Line],
+) -> impl Iterator<Item = (Location, Point, Point)> {
+    let (found, places) = if let [line] = rows {
+        (locations(line, false), Vec::new())
+    } else {
+        let (text, places) = flatten_rows(rows);
+        (scan_locations(&text, &|i| i, false), places)
+    };
+    found.into_iter().map(move |loc| {
+        let point = |row: usize, col| Point {
+            line: first + row as u64,
+            col,
+        };
+        let (start, end) = if places.is_empty() {
+            (point(0, loc.start), point(0, loc.end))
+        } else {
+            let (a, start, _) = places[loc.start];
+            let (b, _, end) = places[loc.end - 1];
+            (point(a, start), point(b, end))
+        };
+        (loc, start, end)
+    })
 }
 
 /// 在字符序列 `text` 中扫描所有文件路径位置；`col_of` 把字符下标映射为位置编号（单行时是列号，
