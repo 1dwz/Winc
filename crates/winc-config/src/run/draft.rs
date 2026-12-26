@@ -256,7 +256,12 @@ pub fn add_debug_config(root: &Path, draft: &DebugDraft) -> io::Result<String> {
     let text = insert(&source, &draft.text("    "))
         .ok_or_else(|| io::Error::other(t!("config-debug-draft-invalid")))?;
     if winc_backend::is_remote(root) {
-        winc_backend::fs::write(&path, text)?;
+        let options = winc_backend::fs::SaveOptions {
+            in_memory: true,
+            ..Default::default()
+        };
+        winc_backend::fs::save(&path, &options, |out| out.write_all(text.as_bytes()))
+            .map_err(io::Error::other)?;
     } else {
         crate::files::write_atomic(&path, &text)?;
     }
