@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use winc_editor::DocumentId;
 use winc_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
 use winc_i18n::t;
 
@@ -215,8 +216,8 @@ pub(super) enum Then {
     ConfirmForceDelete(String, bool),
     /// 重命名分支完成：把收藏记录从旧分支名迁移到新分支名。
     RenamedBranch(String, String),
-    /// 解决了冲突文件：同步这些路径在编辑器中已打开的文档与三栏视图，并刷新所属仓库状态。
-    ResolvedConflicts(PathBuf, Vec<PathBuf>),
+    /// 冲突解决后按操作开始时的文档标识、版本和路径同步标签，并刷新所属仓库状态。
+    ResolvedConflicts(PathBuf, Vec<(DocumentId, u64, PathBuf)>),
 }
 
 /// 一次操作的结果。

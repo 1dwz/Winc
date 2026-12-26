@@ -524,8 +524,8 @@ impl App {
             | Then::History(_)
             | Then::Warn(_)
             | Then::RenamedBranch(..) => return,
-            Then::ResolvedConflicts(root, paths) => {
-                self.sync_resolved_conflict_docs(&paths);
+            Then::ResolvedConflicts(root, docs) => {
+                self.sync_resolved_conflict_docs(&docs);
                 if self.git.root.as_deref() != Some(root.as_path()) {
                     self.git_read_summaries();
                     return;

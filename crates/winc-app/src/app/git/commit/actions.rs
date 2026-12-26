@@ -1109,11 +1109,15 @@ impl App {
                     self.peek_diff_arrived(request, title, view);
                 }
                 Outcome::History(outcome) => self.history_arrived(outcome),
-                Outcome::LastMessage(message) => {
-                    // 等结果的时候用户已经关闭了「修改上一次提交」，就不填。
-                    if self.git.commit.amend {
-                        self.git.commit.message.set_text(&message);
-                        self.git.commit.message.set_caret(message.len(), false);
+                Outcome::LastMessage(message, root) => {
+                    // 等结果的时候用户已经关闭了「修改上一次提交」、换了仓库或改过输入框，就不填。
+                    let commit = &mut self.git.commit;
+                    if commit.amend
+                        && self.git.root.as_deref() == Some(root.as_path())
+                        && commit.draft.as_deref() == Some(commit.message.text())
+                    {
+                        commit.message.set_text(&message);
+                        commit.message.set_caret(message.len(), false);
                     }
                 }
                 Outcome::Committed(result, message, root, pushes) => {
@@ -1561,7 +1565,7 @@ impl App {
                 t!("git-op-accept-incoming", count = paths.len())
             }
         };
-        let resolved = paths.clone();
+        let resolved = self.conflict_documents(&paths);
         self.git_operate_in(root.clone(), what, move |git, dir| {
             let summary = git.resolve_conflicts(dir, &paths, side)?;
             Ok((
@@ -1571,9 +1575,23 @@ impl App {
         });
     }
 
-    /// 冲突文件解决完成后，仅同步这些路径在编辑器中打开的标签（收起冲突三栏、用磁盘新版本替换
+    /// 返回冲突文件 `paths` 中已打开的文档：标识、当前版本和路径。
+    fn conflict_documents(&self, paths: &[PathBuf]) -> Vec<(DocumentId, u64, PathBuf)> {
+        (paths.iter())
+            .filter_map(|path| {
+                let doc = self.open_doc_at(path)?;
+                Some((doc.id, doc.revision, doc.path.clone()?))
+            })
+            .collect()
+    }
+
+    /// 冲突文件解决完成后，仅同步操作开始时已打开的标签 `docs`（收起冲突三栏、用磁盘新版本替换
     /// 已确认覆盖的未保存缓冲，或关闭/标记因采用删除侧而移除的文件），不触碰任何其他打开的文档。
-    pub(in crate::app::git) fn sync_resolved_conflict_docs(&mut self, paths: &[PathBuf]) {
+    /// 操作期间编辑过的文档保留其内容。
+    pub(in crate::app::git) fn sync_resolved_conflict_docs(
+        &mut self,
+        docs: &[(DocumentId, u64, PathBuf)],
+    ) {
         let active_panes_doc = self
             .git
             .merge
@@ -1585,17 +1603,20 @@ impl App {
         let mut to_take = Vec::new();
         let mut to_close = Vec::new();
         let mut to_mark_deleted = Vec::new();
-        for path in paths {
-            let Some(doc) = self.open_doc_at(path) else {
+        for (id, revision, path) in docs {
+            let Some(doc) = self.editor.document(*id) else {
                 continue;
             };
+            if doc.path.as_ref() != Some(path) {
+                continue;
+            }
             if active_panes_doc == Some(doc.id) {
                 close_panes = true;
             }
-            let gone = doc
-                .path
-                .as_deref()
-                .is_some_and(|p| !winc_backend::is_remote(p) && crate::system::is_gone(p));
+            if doc.revision != *revision {
+                continue;
+            }
+            let gone = !winc_backend::is_remote(path) && crate::system::is_gone(path);
             if gone {
                 if doc.is_dirty() {
                     to_mark_deleted.push(doc.id);
@@ -1646,7 +1667,7 @@ impl App {
             ),
             many => t!("git-op-mark-resolved-many", count = many.len()),
         };
-        let resolved = paths.clone();
+        let resolved = self.conflict_documents(&paths);
         self.git_operate_in(root.clone(), what, move |git, dir| {
             super::picks::stage_resolved(git, dir, &paths)?;
             Ok((
