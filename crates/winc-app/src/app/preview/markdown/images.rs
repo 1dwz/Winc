@@ -108,7 +108,10 @@ impl App {
                 Ok(picture) => Done::Drawn(version, path, Arc::new(picture.render(size.0, size.1))),
                 Err(_) => Done::Undrawn(version, path, size),
             };
+            // 拆分窗格时图片就绪事件总会重绘。读取失败时不发出，结果留到下一次重绘时处理。
+            let drawn = matches!(done, Done::Drawn(..));
             if sender.send(done).is_ok()
+                && drawn
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
