@@ -308,6 +308,8 @@ impl App {
         let mut scroll = doc.scroll_line;
         if centered {
             scroll = (row + 0.5 - visible / 2.0).max(0.0);
+        } else if visible < 3.0 {
+            scroll = scroll.clamp((row + 1.0 - visible).max(0.0), row);
         } else if row < scroll + top {
             scroll = (row - top).max(0.0);
         } else if row > scroll + visible - 2.0 {
@@ -328,8 +330,9 @@ impl App {
             .metrics
             .text_x(0.0)
             .x(doc.col_to_x(line, col, tab_width));
-        let margin = cell * 4.0;
-        let right = width - pad - margin - SCROLLBAR_HIT;
+        let room = (width - pad - SCROLLBAR_HIT).max(0.0);
+        let margin = (cell * 4.0).min(room / 2.0);
+        let right = room - margin;
 
         // 单行非空选区放得进视口时，同时保证起止两端可见，避免跳转匹配时左侧开头被裁切。
         let span = if position.is_none() && doc.selection.anchor != doc.selection.head {
