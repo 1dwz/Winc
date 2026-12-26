@@ -63,6 +63,43 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
 
+  # 与 Build 并行跑的测试：保持语言元数据与 languages/*.syntax 一致，并校验 AutoHotkey
+  # 示例仍与高亮快照匹配。从 Build job 里拆出来，不占构建的关键路径。
+  checks:
+    name: Checks (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Apply the patch series to the latest upstream source
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          cp patches/*.patch "$RUNNER_TEMP/patches/"
+          git config user.email "winc-patches@localhost"
+          git config user.name "winc patches"
+          git fetch --no-tags --depth=1 https://github.com/DEEIX-AI/Winc.git dev
+          git checkout --detach FETCH_HEAD
+          git am --3way --whitespace=nowarn "$RUNNER_TEMP"/patches/*.patch
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          # 与 Build job 的缓存分开，两者不会互相覆盖对方保存的条目。
+          prefix-key: checks
+
+      - name: Check language metadata and highlighting
+        run: cargo test --locked --target "$env:TARGET" -p winc-syntax -p xtask
+
   build:
     name: Build (Windows x64)
     runs-on: windows-2022
@@ -108,11 +145,6 @@ jobs:
             cargo build --release --locked --target "$TARGET" -p winc -p winc-pty
             echo "PROFILE_DIR=release" >> "$GITHUB_ENV"
           fi
-
-      # Keeps the generated language metadata in sync with languages/*.syntax, and checks that
-      # the AutoHotkey sample still matches its highlighting snapshot.
-      - name: Check language metadata and highlighting
-        run: cargo test --locked -p winc-syntax -p xtask
 
       # From here on only a release build is packaged into installers.
       - name: Generate icons
