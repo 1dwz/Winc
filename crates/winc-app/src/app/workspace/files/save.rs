@@ -131,7 +131,8 @@ impl App {
         // 另存为到已在其他标签中打开的文件时，两个标签对应同一个文件，但内容各自独立，
         // 先保存哪一个都会覆盖另一个的内容。因此对方有未保存的修改时不保存；对方没有修改时
         // 关闭对方的标签，内容以本次保存的为准。
-        let to = to.map(|path| self.editor.document_path(&path));
+        let destination = to.as_deref();
+        let to = destination.map(|path| self.editor.document_path(path));
         let saved_as = to.is_some();
         let other = to.as_ref().and_then(|path| {
             self.editor
@@ -262,7 +263,10 @@ impl App {
                 None => doc.save(),
             }
         };
-        let name = doc.name().into_owned();
+        let name = match (&result, destination) {
+            (Err(_), Some(path)) => winc_editor::display_name(path).into_owned(),
+            _ => doc.name().into_owned(),
+        };
 
         match result {
             Ok(()) => {

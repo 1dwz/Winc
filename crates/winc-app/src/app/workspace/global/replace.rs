@@ -25,8 +25,8 @@ pub(super) struct ReplaceTally {
 }
 
 impl ReplaceTally {
-    /// 记录文件 `path` 的替换结果：成功时为替换的处数，失败时为原因；`open` 表示文件已打开。
-    fn add(&mut self, path: &Path, result: Result<usize, String>, open: bool) {
+    /// 记录文件 `name` 的替换结果：成功时为替换的处数，失败时为原因；`open` 表示文件已打开。
+    fn add(&mut self, name: &str, result: Result<usize, String>, open: bool) {
         match result {
             Ok(n) => {
                 self.files += usize::from(n > 0);
@@ -34,7 +34,6 @@ impl ReplaceTally {
                 self.opened += usize::from(open && n > 0);
             }
             Err(e) => {
-                let name = winc_editor::display_name(path);
                 let message = t!("workspace-replace-failed-file", name = name, error = e);
                 self.failed.push(message);
             }
@@ -156,7 +155,7 @@ impl App {
             let result = replace_in_document(doc, &query, &replacement, &target.matches)
                 .map_err(str::to_owned);
             tally.expected += target.matches.len();
-            tally.add(&target.paths[0], result, true);
+            tally.add(&doc.name(), result, true);
             written.extend(target.paths);
         }
         // 已经关闭的未命名文档没有可以替换的内容。
@@ -180,7 +179,8 @@ impl App {
             let results = replace_in_files(&targets, &query, &replacement);
             for (target, result) in targets.iter().zip(results) {
                 tally.expected += target.matches.len();
-                tally.add(&target.paths[0], result, false);
+                let name = winc_editor::display_name(&target.paths[0]);
+                tally.add(&name, result, false);
             }
             let _ = sender.send(tally);
         });
