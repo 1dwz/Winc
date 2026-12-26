@@ -352,13 +352,6 @@ fn copy_one(
     })?;
     let name = winc_backend::carry_name(name, source, dir);
 
-    if meta.is_dir() && inside(dir, source) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            t!("editor-paste-into-itself"),
-        ));
-    }
-
     let target = free_path(dir, &name, meta.is_dir(), naming);
     match skips {
         Some(skips) => download_item(source, &target, copy_symlink, copying, skips)?,
@@ -415,7 +408,7 @@ fn same(a: &Path, b: &Path) -> bool {
 ///
 /// 两边都能解析成真实路径时按真实路径比较（`/tmp` 与 `/private/tmp` 视为同一处），否则按
 /// 字面比较。
-fn inside(path: &Path, dir: &Path) -> bool {
+pub(crate) fn inside(path: &Path, dir: &Path) -> bool {
     match (
         winc_config::files::canonicalize(path),
         winc_config::files::canonicalize(dir),

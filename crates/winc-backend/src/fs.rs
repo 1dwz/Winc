@@ -214,6 +214,20 @@ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     }
 }
 
+/// 在远端主机上解析目录路径中的符号链接，返回对应的虚拟路径。
+///
+/// # Errors
+///
+/// 路径不在远端，连接失败或目录无法访问时返回错误。
+pub fn remote_directory(path: &Path) -> io::Result<PathBuf> {
+    let at = locate(path).ok_or(io::ErrorKind::InvalidInput)?;
+    let (meta, real, _) = remote::connection(&at.target)?.open(&at.path, 0)?;
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(crate::virtual_path(&at.target, &real))
+}
+
 /// 返回 `path` 的文件信息，不跟随符号链接。
 ///
 /// # Errors
