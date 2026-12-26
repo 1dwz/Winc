@@ -41,6 +41,8 @@ pub struct Command<'a> {
     pub args: &'a [Vec<u8>],
     /// 工作目录。
     pub cwd: &'a [u8],
+    /// 无法进入工作目录时是否启动失败。为假时留在辅助进程的目录里启动。
+    pub require_cwd: bool,
     /// 环境变量，每项是（键，值）。
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。

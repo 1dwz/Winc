@@ -98,6 +98,8 @@ struct Tab {
     eof: bool,
     /// 读到了、这一轮的工作量用完时还没交给终端仿真的输出，下一轮先处理。
     unfed: Vec<u8>,
+    /// 本地进程已回收，等最后的输出处理完后再报告退出码和信号。
+    exit: Option<(i32, Option<u8>)>,
     /// 开始等待同步输出结束的时刻；不在同步中时为 `None`。
     sync_since: Option<Instant>,
     /// 上次查到的前台进程（进程号、名字），用于发现前台程序的变化；名字用于发现同一进程的 `exec`。
@@ -131,6 +133,7 @@ impl Tab {
             pasting: None,
             eof: false,
             unfed: Vec::new(),
+            exit: None,
             sync_since: None,
             process: None,
             process_checked: None,
@@ -673,6 +676,8 @@ impl Helper {
             argv0: &argv0,
             args: &args,
             cwd,
+            #[cfg(unix)]
+            require_cwd,
             env: &env,
             size,
             #[cfg(unix)]
@@ -741,28 +746,44 @@ impl Helper {
         term
     }
 
-    /// 回收退出的子进程：先读完剩下的输出，再挂断它留下的进程组并报退出。
+    /// 回收退出的子进程：先读出剩下的输出，再挂断它留下的进程组。
+    ///
+    /// 退出码由 [`Helper::send_frames`] 在输出处理完后报告。
     ///
     /// 收到 SIGCHLD 后调用。多个子进程先后退出时信号可能合并为一次，因此检查所有终端。
     fn reap(&mut self) {
-        let mut exited = Vec::new();
-        let buf = &mut self.buf;
-        for (&id, tab) in &mut self.tabs {
+        for tab in self.tabs.values_mut() {
             let Some(pty) = &tab.pty else { continue };
-            if let Some((code, signal)) = pty.try_wait() {
-                // 先把剩下的输出读完再报退出。
-                read_output(tab, buf, READ_BUDGET);
-                tab.exited(code);
-                // shell 退出后，留在后台、还占着这个终端的进程一起挂断。
-                if let Some(pty) = tab.pty.take() {
-                    pty.hang_up_group();
-                }
-                tab.input.clear();
-                exited.push((id, code, signal));
+            let Some(exit) = pty.try_wait() else { continue };
+            // Windows 的退出码可以重复查询，先让事件循环取完读线程缓存的输出。
+            #[cfg(windows)]
+            if !tab.eof {
+                continue;
             }
-        }
-        for (tab, code, signal) in exited {
-            self.send(&FromHelper::Exited { tab, code, signal });
+            // Unix 只收到一次退出通知。关闭主端前取出剩余字节，限制后台进程仍在写入时的读取量。
+            #[cfg(unix)]
+            while !tab.eof && tab.unfed.len() < READ_BUDGET {
+                let want = self.buf.len().min(READ_BUDGET - tab.unfed.len());
+                match pty.read(&mut self.buf[..want]) {
+                    Ok(0) => break,
+                    Ok(n) => tab.unfed.extend_from_slice(&self.buf[..n]),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+            tab.exit = Some(exit);
+            tab.input.clear();
+            pty.hang_up_group();
+            if let Some(pty) = tab.pty.take()
+                && let Some((Some(job), at)) = tab.stopping.take()
+            {
+                self.closing.push(Closing {
+                    pty,
+                    job: Some(job),
+                    reaped: true,
+                    kill_at: Some(at),
+                });
+            }
         }
     }
 
@@ -847,6 +868,18 @@ impl Helper {
         let mut messages = Vec::new();
 
         for (&id, tab) in &mut self.tabs {
+            if let Some((code, signal)) = tab.exit {
+                read_output(tab, &mut self.buf, READ_BUDGET);
+                if tab.unfed.is_empty() {
+                    tab.exit = None;
+                    tab.exited(code);
+                    messages.push(FromHelper::Exited {
+                        tab: id,
+                        code,
+                        signal,
+                    });
+                }
+            }
             for event in coalesce(tab.term.take_events()) {
                 messages.push(FromHelper::Event { tab: id, event });
             }

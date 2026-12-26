@@ -12,6 +12,7 @@
 #[path = "conpty/api.rs"]
 mod api;
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -84,7 +85,7 @@ const WRITE_CHUNK: usize = 64 << 10;
 #[derive(Default)]
 struct Pending {
     /// 读线程读到的、还没取走的字节。
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
     /// 读到了结尾（管道的另一端都关了）或出错。
     closed: bool,
     /// 不会再有人来取：读线程读到的直接丢弃，只为不让写的一端停住。
@@ -448,9 +449,7 @@ fn take(buffer: &Buffer, buf: &mut [u8]) -> io::Result<usize> {
             Err(io::ErrorKind::WouldBlock.into())
         };
     }
-    let n = buf.len().min(pending.bytes.len());
-    buf[..n].copy_from_slice(&pending.bytes[..n]);
-    pending.bytes.drain(..n);
+    let n = pending.bytes.read(buf)?;
     buffer.room.notify_all();
     Ok(n)
 }
@@ -467,7 +466,7 @@ fn read_in_background(mut source: impl Read + Send + 'static, buffer: Arc<Buffer
             let read = source.read(&mut buf);
             let mut shared = buffer.lock();
             match read {
-                Ok(n) if n > 0 && !shared.abandoned => shared.bytes.extend_from_slice(&buf[..n]),
+                Ok(n) if n > 0 && !shared.abandoned => shared.bytes.extend(&buf[..n]),
                 Ok(n) if n > 0 => continue,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 _ => {
