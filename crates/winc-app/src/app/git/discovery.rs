@@ -23,6 +23,7 @@ impl App {
     /// 仓库由后台查找（[`App::git_scan_repositories`]）加入。
     pub(in crate::app) fn git_folder_changed(&mut self) {
         self.git.scan_again = None;
+        self.git.summaries_due = None;
         self.git.repositories.clear();
         self.load_repository_edits();
         self.git.followed = None;
