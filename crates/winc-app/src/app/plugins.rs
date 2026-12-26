@@ -930,7 +930,6 @@ impl App {
                         | SettingsPart::Switch(Setting::Plugin(_) | Setting::PluginHeader(_))
                 )
             });
-            self.leave_unlisted_settings_page();
             self.request_redraw();
         }
         self.code_settled();

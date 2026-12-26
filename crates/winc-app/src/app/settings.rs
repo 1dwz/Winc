@@ -979,6 +979,7 @@ impl App {
             && self.settings.selected == first
         {
             self.settings.selected = before;
+            self.settle_settings_selection();
         }
         if !self.settings_searching() {
             if let Some(index) = self.settings.listed.plugin_page {

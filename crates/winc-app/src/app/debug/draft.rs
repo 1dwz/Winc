@@ -40,7 +40,10 @@ impl App {
             return false;
         };
         let folder = folder.to_path_buf();
-        let native = (self.installed_adapters(&folder)).find(|adapter| adapter.declared.native);
+        let language = self.editor.detect_language(&file.to_string_lossy()).id;
+        let native = (self.installed_adapters(&folder))
+            .filter(|adapter| adapter.declared.native)
+            .find(|adapter| adapter.languages.contains(&language));
         let adapter = native.map_or(native_debugger(), |adapter| &adapter.declared.name);
         let adapter = adapter.to_owned();
         let shell = self.format.formatter.shell().clone();

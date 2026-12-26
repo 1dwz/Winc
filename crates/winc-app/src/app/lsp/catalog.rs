@@ -103,16 +103,20 @@ impl App {
             self.lsp.pending.remove(&id);
             self.probe_lsp_requested(id, request);
         }
-        // 菜单的选项是服务器的序号，服务器改变后不再对应。
+        self.close_lsp_server_menu();
+        if self.settings.open {
+            self.refresh_lsp_rows();
+            self.settings.cache = None;
+        }
+    }
+
+    /// 关闭服务器菜单：选项是服务器的序号，服务器改变后不再对应。
+    pub(in crate::app) fn close_lsp_server_menu(&mut self) {
         if (self.overlays.context_menu.as_ref())
             .is_some_and(|menu| matches!(menu.target, MenuTarget::LspServer(..)))
         {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
-        }
-        if self.settings.open {
-            self.refresh_lsp_rows();
-            self.settings.cache = None;
         }
     }
 }

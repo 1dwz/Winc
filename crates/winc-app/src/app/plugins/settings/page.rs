@@ -4,7 +4,8 @@ use super::*;
 use winc_layout::{PluginTab, plugin_header_menu_rect, plugin_row_menu_rect};
 
 impl App {
-    /// 选中的行在插件重新载入后不再存在时，改为选中同一页中的另一行。
+    /// 选中的行在插件重新载入后不再存在时，改为选中同一页中的另一行，
+    /// 这一页不再列出时改到「模块」页。
     pub(in crate::app) fn settle_settings_selection(&mut self) {
         let selected = self.settings.selected;
         let missing = match selected {
@@ -16,6 +17,7 @@ impl App {
                     .any(|section| section.items.contains(&selected))
             }
             Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
+            Setting::LspCommand(id, slot) => !self.settings.listed.lsp.contains(&(id, slot)),
             Setting::DebugAdapter(name) => !self.settings.listed.debug_adapters.contains(&name),
             Setting::PluginRememberedEmpty(index)
             | Setting::PluginRememberedValue(index, _)
@@ -27,6 +29,9 @@ impl App {
             setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
             _ => false,
         };
+        if missing && matches!(&self.settings.editing, Some((edited, _)) if *edited == selected) {
+            self.settings_cancel_field();
+        }
         if missing && selected.page() != SettingsPage::Plugins {
             self.settings.selected = if selected.page() == SettingsPage::Debug {
                 (self.settings.listed.debug_adapters.first())
@@ -44,6 +49,7 @@ impl App {
                 Setting::PluginsModule
             };
         }
+        self.leave_unlisted_settings_page();
     }
 
     /// 页面标签和市场的「打开」按钮使用相同的导航与选中项加载逻辑。
@@ -87,6 +93,16 @@ impl App {
             .plugin_at(index)
             .and_then(|entry| entry.manifest.as_ref().ok());
         self.look_up_plugin_secrets(owner.and_then(secrets::secret_owner));
+    }
+
+    /// 查找语言服务器页列出的插件机密设置是否已保存。
+    pub(in crate::app) fn look_up_listed_plugin_secrets(&mut self) {
+        let sections = SettingsPage::LanguageServices.sections(&self.settings.listed);
+        for setting in sections.into_iter().flat_map(|section| section.items) {
+            if let Setting::PluginValue(index, _, plugin::SettingType::Secret, _) = setting {
+                self.load_plugin_secrets(index);
+            }
+        }
     }
 
     /// 为「已安装」右侧分栏详情加载所选插件的凭据掩码、重置状态与本地文档（不离开分栏视图）。
@@ -204,6 +220,7 @@ impl App {
 
     pub(in crate::app::plugins) fn sync_plugin_page(&mut self) {
         let Some(folder) = &self.settings.plugin_page else {
+            self.refresh_plugin_reset_links();
             return;
         };
         let old = self.settings.listed.plugin_page;
@@ -434,7 +451,7 @@ impl App {
 fn plugin_search_index(setting: Setting) -> Option<usize> {
     match setting {
         Setting::Plugin(index)
-        | Setting::PluginValue(index, ..)
+        | Setting::PluginValue(index, .., SettingsPage::Plugins)
         | Setting::PluginRememberedEmpty(index)
         | Setting::PluginRememberedValue(index, _)
         | Setting::PluginEditInputs(index)

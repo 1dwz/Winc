@@ -32,7 +32,7 @@ pub use display::{
     BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
     TextWidth,
 };
-pub use fields::set_settings_sections;
+pub use fields::add_settings_sections;
 pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};

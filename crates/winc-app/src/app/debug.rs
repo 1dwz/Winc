@@ -411,9 +411,12 @@ impl App {
         self.debug.waiting = Some((root, Box::new(then)));
     }
 
-    /// 启用的插件是否都已读好。没有事件循环（测试）时不会再读取，视为读好。
+    /// 启用的插件是否都已读好，没有插件时为插件清单是否已读出。没有事件循环（测试）时视为读好。
     fn adapters_settled(&self) -> bool {
-        (self.plugins.as_ref()).map_or(self.link.proxy.is_none(), |plugins| plugins.settled())
+        match &self.plugins {
+            Some(plugins) => plugins.settled(),
+            None => self.link.proxy.is_none() || self.link.shared.official.read(),
+        }
     }
 
     /// 插件读好或安装结束后，继续等着适配器的操作。

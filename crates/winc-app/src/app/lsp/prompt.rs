@@ -187,8 +187,9 @@ impl App {
 
     /// 语言服务器变为可用或不可用后更新本窗口。
     ///
-    /// 不可用时停止全部服务器，收起启用提示，并清除查找结果和本窗口服务器的已询问记录。可用时重新
-    /// 查找已打开的文档，无需重新打开文件即可给出启用提示或自动启动。
+    /// 不可用时不再使用各服务器，设置中写明关闭时停止全部服务器。同时收起启用
+    /// 提示，并清除查找结果和本窗口服务器的已询问记录。可用时重新查找已打开的文档，无需重新打开
+    /// 文件即可给出启用提示或自动启动。
     pub(in crate::app) fn lsp_module_changed(&mut self) {
         if self.lsp_enabled() {
             self.link.shared.lsp.borrow_mut().forget_exited();
@@ -202,7 +203,12 @@ impl App {
         self.close_problems_tab();
         self.lsp.projects = Default::default();
         self.lsp.manifests.fixes = Default::default();
-        self.stop_all_lsp();
+        // 设置中写明的关闭用于全部窗口，插件可以只在本窗口的项目中关闭。
+        if self.config.lsp_enabled == Some(false) {
+            self.stop_all_lsp();
+        } else {
+            self.leave_lsp();
+        }
         self.close_lsp_installs(|_| true);
         self.discard_lsp_installs();
         self.reset_lsp_settings();

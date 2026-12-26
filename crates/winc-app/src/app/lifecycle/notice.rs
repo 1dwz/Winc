@@ -517,7 +517,7 @@ impl App {
             NoticeAction::OpenProject(file) => self.open_project_file(&file),
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
             NoticeAction::ShowSetting(setting) => self.show_setting(setting),
-            NoticeAction::InstallLanguagePlugin(id) => self.install_language_plugin(id),
+            NoticeAction::InstallLanguagePlugin(id) => self.install_language_plugin(id, false),
             NoticeAction::NewTerminal => self.new_terminal_tab(),
             NoticeAction::AllowProjectPlugin(prompt) => self.accept_project_plugin_prompt(prompt),
             NoticeAction::GrantPluginPermissions(grant) => self.grant_plugin_permissions(grant),

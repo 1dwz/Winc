@@ -931,8 +931,11 @@ impl App {
     }
 
     pub(in crate::app) fn plugin_folder(&self) -> Option<&Path> {
-        self.editor
-            .root()
+        // 独立的设置窗口没有打开目录，使用打开它的窗口的目录。
+        let context = self.settings.lsp_context.as_ref();
+        context
+            .map(|(_, dir)| dir.as_path())
+            .or(self.editor.root())
             .or_else(|| self.editor.active()?.path.as_deref()?.parent())
     }
 
@@ -1038,7 +1041,7 @@ impl App {
         self.reset_preview_pages();
         self.sidebar_pages_changed();
         let active = self.contributions();
-        winc_config::set_settings_sections(
+        winc_config::add_settings_sections(
             active
                 .map(|active| active.servers.sections())
                 .unwrap_or_default(),
@@ -1079,6 +1082,7 @@ impl App {
         let changed = old.servers.changed_languages(&servers);
         if !changed.is_empty() {
             self.forget_lsp_checks(&changed);
+            self.close_lsp_server_menu();
         }
         let current = self.contributions().map(|current| &current.lsp);
         let mut affected: Vec<&str> = old

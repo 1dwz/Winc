@@ -122,23 +122,26 @@ impl App {
         if self.settings.open && shown && !self.lsp.checks.started {
             self.lsp.checks.started = true;
             self.refresh_lsp_rows();
+            self.look_up_listed_plugin_secrets();
         }
     }
 
     /// 重新计算语言服务器页的列表和各行；检查已开始时把缺少的命令交给后台。
     ///
-    /// 列出配置了命令的语言、已安装的插件提供服务器的语言，以及已经列出的语言，按名称排列。
-    ///每种语言按配置的命令各占一行，未配置时一行。
+    /// 列出配置了命令的语言和已安装的插件提供服务器的语言，按名称排列。
+    /// 每种语言按配置的命令各占一行，未配置时一行。
     /// 在设置中添加、尚未选定的服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let servers = self.lsp_servers();
+        let platform = crate::app::plugins::program_platform(self.plugin_folder());
         let old = std::mem::take(&mut self.settings.listed.lsp);
         let mut languages: Vec<_> = (self.editor.languages().iter())
             .filter(|l| {
                 self.effective_lsp_commands(l.id).is_some()
-                    || old.iter().any(|&(id, _)| id == l.id)
                     || !self.lsp.checks.removed.contains(l.id)
-                        && servers.automatic(l.id).next().is_some()
+                        && (servers.for_language(l.id)).any(|server| {
+                            server.official || matches_platform(server.platforms, platform)
+                        })
             })
             .map(|l| (l.id, l.name.to_lowercase()))
             .collect();
@@ -169,6 +172,9 @@ impl App {
         let tools = &mut self.settings.tool_rows;
         tools.retain(|(setting, _)| !matches!(setting, Setting::LspCommand(..)));
         tools.extend(rows);
+        if matches!(self.settings.selected, Setting::LspCommand(..)) {
+            self.settle_settings_selection();
+        }
         if self.lsp.checks.started {
             self.check_lsp_servers();
         }
@@ -408,6 +414,9 @@ impl App {
             {
                 _ if self.official_pending_language(id) => (t!("lsp-searching").to_owned(), None),
                 _ if unset && slot > 0 => (t!("settings-lsp-extra-unset").to_owned(), None),
+                _ if unset && self.lsp_servers().for_language(id).next().is_some() => {
+                    (String::new(), None)
+                }
                 _ if unset => (t!("settings-lsp-no-server").to_owned(), None),
                 None => (t!("lsp-searching").to_owned(), None),
                 Some(check) => check_detail(custom, check),
@@ -696,9 +705,12 @@ impl App {
         self.settings.error = None;
         self.set_focus(Focus::Settings);
         let default = self.lsp_default_command(id);
-        let mut list = match self.lsp_commands_for(id) {
-            Some(list) => list.clone(),
-            None => default.iter().cloned().map(LspCommand::from).collect(),
+        let provided = (self.effective_lsp_commands(id).into_iter().flatten())
+            .find(|entry| Some(&entry.line) == self.lsp_configured(id, 0));
+        let mut list = match (self.lsp_commands_for(id), provided) {
+            (Some(list), _) => list.clone(),
+            (None, Some(provided)) => vec![provided.clone()],
+            (None, None) => default.iter().cloned().map(LspCommand::from).collect(),
         };
         let edited = |previous: Option<&LspCommand>, line: String| {
             let mut command = LspCommand::edited(previous, line);

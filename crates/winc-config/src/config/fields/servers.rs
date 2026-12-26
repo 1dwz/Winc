@@ -82,15 +82,17 @@ pub(super) const PROJECT_LSP: &[Field] = &[
     },
 ];
 
-/// 各服务器的设置节，由 [`set_settings_sections`] 设定。
+/// 各服务器的设置节，由 [`add_settings_sections`] 记录。
 static SECTIONS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
-/// 设定各服务器（按名称）的设置节，即服务器自身的选项在 `settings` 中所在的键。
+/// 记录各服务器（按名称）的设置节，即服务器自身的选项在 `settings` 中所在的键。各窗口开启的插件
+/// 可以不同，已记录的其他服务器保留。
 ///
-/// 读入 `lsp.servers` 时，一项中无法识别的键按设置节提示应写入的完整位置，没有设定时只提示写在
+/// 读入 `lsp.servers` 时，一项中无法识别的键按设置节提示应写入的完整位置，没有记录时只提示写在
 /// `settings` 中。
-pub fn set_settings_sections(sections: BTreeMap<String, String>) {
-    *SECTIONS.write().unwrap_or_else(PoisonError::into_inner) = sections;
+pub fn add_settings_sections(sections: BTreeMap<String, String>) {
+    let mut known = SECTIONS.write().unwrap_or_else(PoisonError::into_inner);
+    known.extend(sections);
 }
 
 pub(in crate::config) const USER: &[&str] = &["settings", "initializationOptions", "env"];

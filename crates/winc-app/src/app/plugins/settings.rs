@@ -558,7 +558,7 @@ impl App {
 
     /// 为文件或文件夹设置弹出本机的选择面板，从当前值所在的目录或主目录开始。
     pub(in crate::app) fn browse_plugin_setting(&mut self, row: Setting) {
-        let Some((_, setting)) = self.plugin_setting(row) else {
+        let Some((id, setting)) = self.plugin_setting(row) else {
             return;
         };
         if !setting.is_path() {
@@ -576,7 +576,7 @@ impl App {
         };
         let (dir, _) = super::inputs::paths::browse_start(kind, &typed, None, None);
         let dir = dir.or(home);
-        let field = PickField::Setting(Box::new(row));
+        let field = PickField::Setting(Box::new((row, id.to_owned(), setting.key.clone())));
         let pick = match kind {
             plugin::InputType::Folder => Pick::PluginInputFolder { field, dir },
             _ => Pick::PluginInputFile {
@@ -589,10 +589,17 @@ impl App {
         self.pick(pick);
     }
 
-    /// 把选择面板返回的绝对路径写入文件或文件夹设置。
-    pub(in crate::app) fn plugin_setting_picked(&mut self, row: Setting, path: PathBuf) {
+    /// 把选择面板返回的绝对路径写入文件或文件夹设置。期间插件重新载入，这一行已是另一项设置时
+    /// 不写入。
+    pub(in crate::app) fn plugin_setting_picked(
+        &mut self,
+        (row, id, key): (Setting, String, String),
+        path: PathBuf,
+    ) {
         let text = path.to_string_lossy().into_owned();
-        let Some((_, setting)) = self.plugin_setting(row) else {
+        let Some((_, setting)) = (self.plugin_setting(row))
+            .filter(|(owner, setting)| *owner == id && setting.key == key)
+        else {
             return;
         };
         let is_choice = setting.kind == plugin::SettingType::Choice;

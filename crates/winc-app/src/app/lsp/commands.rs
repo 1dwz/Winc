@@ -354,7 +354,7 @@ impl App {
             MenuCommand::LspInstallPlugin => {
                 let doc = self.editor.document(id);
                 if let Some(plugin) = doc.and_then(|doc| self.lsp_plugin_missing(doc)) {
-                    self.install_language_plugin(plugin);
+                    self.install_language_plugin(plugin, true);
                     self.probe_lsp(id, false);
                 }
             }

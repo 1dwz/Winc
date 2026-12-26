@@ -180,11 +180,22 @@ fn used_before(config: &Config, state: &State, recent: impl Fn(&str) -> bool) ->
             });
         lsp || debug
     };
-    (OFFICIAL
+    let mut found: Vec<&Official> = OFFICIAL.iter().filter(used).collect();
+    // 编译型语言共用的适配器看不出语言，最近没有打开过这些语言的文件时取第一个提供它的插件。
+    let native = |official: &&Official| official.debugger.is_some_and(|debugger| debugger.native);
+    if config.debug_enabled == Some(true)
+        && !found.iter().any(native)
+        && let Some(official) = OFFICIAL.iter().find(native)
+        && official
+            .debugger
+            .is_some_and(|debugger| adapters.contains(debugger.name))
+    {
+        found.push(official);
+    }
+    found
         .iter()
-        .filter(used)
-        .map(|official| official.id.to_owned()))
-    .collect()
+        .map(|official| official.id.to_owned())
+        .collect()
 }
 
 /// 返回官方插件中调试编译好的程序的适配器的类型，没有时为空。
@@ -322,6 +333,17 @@ impl OfficialInstalls {
     /// 要读取的范围改变，原来的插件清单不再有效。
     pub(crate) fn unload(&self) {
         self.1.set(false);
+        // 读取序号重新计起，新的清单都包含已写入的插件。
+        for progress in self.0.borrow_mut().values_mut() {
+            if let Progress::Written(needed) = progress {
+                *needed = 0;
+            }
+        }
+    }
+
+    /// 当前范围的插件清单是否已读出。
+    pub(in crate::app) fn read(&self) -> bool {
+        self.1.get()
     }
 
     fn pending(&self, id: &str) -> bool {
@@ -523,11 +545,9 @@ impl App {
         }
     }
 
-    /// 用户选择安装官方插件 `id`。
-    pub(in crate::app) fn install_language_plugin(&mut self, id: &str) {
-        if let Some(official) = OFFICIAL.iter().find(|official| official.id == id) {
-            self.allow_tools(!official.languages.is_empty(), official.debugger.is_some());
-        }
+    /// 用户选择安装官方插件 `id`，以使用它的语言服务器（`lsp` 为 `true`）或调试适配器。
+    pub(in crate::app) fn install_language_plugin(&mut self, id: &str, lsp: bool) {
+        self.allow_tools(lsp, !lsp);
         self.reopen_official(id);
         self.need_official(true, |official| official.id == id);
         self.notify(
@@ -584,7 +604,7 @@ impl App {
     }
 
     fn official_pending(&self, serves: impl Fn(&Official) -> bool) -> bool {
-        let reading = self.link.proxy.is_some() && !self.link.shared.official.1.get();
+        let reading = self.link.proxy.is_some() && !self.link.shared.official.read();
         OFFICIAL
             .iter()
             .filter(|official| serves(official))
