@@ -310,20 +310,6 @@ pub(crate) fn restore_prepared(
     let earlier: Vec<DocumentId> = editor.tabs().iter().map(|doc| doc.id).collect();
     let earlier_active = editor.active().map(|doc| doc.id);
     let mut active = None;
-    // 先恢复书签、断点和折叠的块，之后打开各文件时由文件自行取用。
-    if let Some(session) = session {
-        editor.bookmarks = session
-            .bookmarks
-            .iter()
-            .map(|(path, lines)| (path.clone(), Bookmarks::from_lines(lines.clone())))
-            .collect();
-        for (path, lines) in &session.breakpoints {
-            let marks = editor.bookmarks.entry(path.clone()).or_default();
-            marks.set_breakpoints(lines.clone());
-        }
-        editor.folds = session.folds.iter().cloned().collect();
-    }
-
     // 已打开的文件有未保存的修改时，备份恢复到未命名标签，不覆盖这些修改。
     let dirty: HashSet<_> = editor
         .documents
@@ -431,6 +417,18 @@ pub(crate) fn restore_prepared(
 
     let mut terminal_active = None;
     if let Some(session) = session {
+        // 行号对应备份中的正文，须在恢复未保存的修改之后应用。
+        let mut bookmarks: winc_editor::BookmarkMap = session
+            .bookmarks
+            .iter()
+            .map(|(path, lines)| (path.clone(), Bookmarks::from_lines(lines.clone())))
+            .collect();
+        for (path, lines) in &session.breakpoints {
+            let marks = bookmarks.entry(path.clone()).or_default();
+            marks.set_breakpoints(lines.clone());
+        }
+        editor.restore_annotations(bookmarks, session.folds.iter().cloned().collect());
+
         let markers = restore_session_panes(editor, session, &opened, &[]);
         let groups = session.terminal.iter().flat_map(|t| &t.groups);
         terminal_active = groups.clone().zip(&markers).find_map(|(group, id)| {

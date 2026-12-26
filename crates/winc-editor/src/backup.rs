@@ -431,6 +431,23 @@ pub fn untitled_name() -> String {
 }
 
 impl Editor {
+    /// 按恢复后的正文设置书签、断点和折叠，保留恢复期间新设的标记。未读取的标签在读取时取用。
+    pub fn restore_annotations(&mut self, bookmarks: crate::BookmarkMap, folds: crate::FoldMap) {
+        self.bookmarks = bookmarks;
+        self.folds = folds;
+        for doc in &mut self.documents {
+            if doc.is_pending() {
+                continue;
+            }
+            if doc.bookmarks().is_empty() {
+                crate::adopt_bookmarks(&mut self.bookmarks, doc);
+            }
+            if doc.folds().is_empty() {
+                crate::adopt_folds(&mut self.folds, doc, self.tab_width);
+            }
+        }
+    }
+
     /// 把一个备份恢复为标签，返回（标签序号，是否冲突）。
     ///
     /// 对应的文件已打开时恢复到该标签；没有打开但磁盘上存在时先打开它；磁盘上已不存在时创建一个
