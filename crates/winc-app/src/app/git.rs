@@ -537,6 +537,8 @@ pub(crate) struct GitState {
     version_read: HashSet<PathBuf>,
     /// 输出标签的文档标识和已显示的字节数。
     output_shown: Option<(DocumentId, u64)>,
+    /// 输出标签已打开且没有待处理的更新通知。
+    output_ready: Arc<std::sync::atomic::AtomicBool>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -618,6 +620,7 @@ impl Default for GitState {
             merge: Default::default(),
             location_all: false,
             output_shown: None,
+            output_ready: Arc::default(),
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),
@@ -1456,7 +1459,9 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
-        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
+        if self.git.output_shown.is_some_and(|(doc, _)| doc == id) {
+            self.stop_git_output();
+        }
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();
