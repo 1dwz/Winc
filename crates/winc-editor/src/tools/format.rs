@@ -614,8 +614,16 @@ fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
 
 /// 拆分后的命令 `args` 是否把 `{file}` 当成要处理的文件，见 [`Plan::reads_file_from_disk`]。
 fn passes_file(args: &[String]) -> bool {
-    args.windows(2)
-        .any(|pair| pair[1] == command::FILE && !pair[0].starts_with('-'))
+    // 这些工具没有以文件名为值的选项，选项之后的 `{file}` 也是要处理的文件。
+    let no_value = |program: &String| {
+        let stem = Path::new(program).file_stem();
+        stem.is_some_and(|name| name == "gofmt" || name == "gofumpt")
+    };
+    args.windows(2).any(|pair| {
+        let prev = &pair[0];
+        pair[1] == command::FILE
+            && (!prev.starts_with('-') || prev == "--" || prev.contains('=') || no_value(&args[0]))
+    })
 }
 
 /// 拆分后的命令 `args` 是否用了 `{temp-file}`：工具改写临时文件，结果从中读回。

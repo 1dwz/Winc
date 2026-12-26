@@ -319,6 +319,18 @@ fn only_tools_that_can_format_part_of_a_file_are_restricted() {
 }
 
 #[test]
+fn file_after_a_switch_is_still_read_from_disk() {
+    assert!(Plan::reads_file_from_disk("gofmt -s {file}"));
+    assert!(Plan::reads_file_from_disk("cat -- {file}"));
+    assert!(Plan::reads_file_from_disk(
+        "clang-format -style=file {file}"
+    ));
+    assert!(!Plan::reads_file_from_disk(
+        "prettier --stdin-filepath {file}"
+    ));
+}
+
+#[test]
 fn results_apply_as_one_undo_step_and_follow_the_text() {
     use crate::{Command, DocumentId};
 
