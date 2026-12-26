@@ -456,9 +456,14 @@ impl Debugger {
 
     /// 返回会话的状态，没有会话时返回 `None`。
     pub fn state(&self) -> Option<&State> {
+        self.state_at(self.focus)
+    }
+
+    /// 返回第 `at` 个会话的状态，主会话正在结束时各会话都算正在结束。
+    fn state_at(&self, at: usize) -> Option<&State> {
         match &self.sessions.first()?.state {
             State::Ending => Some(&State::Ending),
-            _ => self.focused().map(|session| &session.state),
+            _ => self.sessions.get(at).map(|session| &session.state),
         }
     }
 
@@ -510,7 +515,7 @@ impl App {
 
     /// 处理第 `at` 个会话的事件。
     fn debug_event(&mut self, at: usize, event: Event) {
-        let ending = self.debug.state() == Some(&State::Ending);
+        let ending = self.debug.state_at(at) == Some(&State::Ending);
         let Some(session) = self.debug.sessions.get_mut(at) else {
             return;
         };
@@ -707,7 +712,7 @@ impl App {
 
     /// 第 `at` 个会话的程序停在线程 `thread` 中：读取调用栈。正在显示的会话没有停下时改为显示它。
     fn debuggee_stopped(&mut self, at: usize, thread: Option<i64>, text: Option<String>) {
-        if self.debug.state() == Some(&State::Ending) {
+        if self.debug.state_at(at) == Some(&State::Ending) {
             return;
         }
         if !self.debug_stopped() {
@@ -853,9 +858,13 @@ impl App {
         }
     }
 
-    /// 当前窗口是否正处于模态交互或关闭确认中，此时异步命中断点不应抢走编辑区焦点。
+    /// 当前窗口是否正处于模态交互、输入名字或关闭确认中，此时异步命中断点不应抢走焦点。
     fn debug_focus_blocked(&self) -> bool {
         self.search_dialog.open
+            || self.overlays.picker.open
+            || self.panels.name_input.is_some()
+            || self.tabs.rename.is_some()
+            || self.terminal.rename.is_some()
             || self.overlays.has_dialog()
             || self.modal_open()
             || self.settings.open
