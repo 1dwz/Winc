@@ -760,8 +760,13 @@ impl App {
         }
         if let Some((rest, make)) = &pending.retry
             && unanswered(&pending.feature, &result)
-            && (self.editor.document(pending.doc))
-                .is_some_and(|doc| doc.revision == pending.revision)
+            && let Some(doc) = self.editor.document(pending.doc)
+            && doc.revision == pending.revision
+            && (doc.selection == pending.selection
+                || !matches!(
+                    pending.feature,
+                    Feature::Navigate { .. } | Feature::Signature
+                ))
         {
             let mode = Mode::One { retry: true };
             let feature = pending.feature.clone();
