@@ -331,7 +331,7 @@ impl Document {
     /// `searched` 是已搜索到的行号（从 0 起），其后尚未搜索的行仍然显示。按匹配行直接构造
     /// 隐藏区间（`O(|shown|)`），大文件同样可用；非文本文档（图片等）不能筛选，返回 `false`。
     pub fn filter_lines(&mut self, shown: Option<&[usize]>, searched: usize) -> bool {
-        if !self.shows_text() {
+        if !self.shows_text() && (shown.is_some() || !self.folds.is_filtered()) {
             return false;
         }
         let line_count = self.text.line_count();

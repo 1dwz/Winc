@@ -729,7 +729,7 @@ impl Editor {
     /// 文本、未保存的修改、撤销记录、光标和书签随文档保留。
     pub fn adopt_document(&mut self, mut document: Document) -> usize {
         document.id = self.allocate_id();
-        document.parked = document::Parked::default();
+        document.detach_window();
         document.detach_all_lsp();
         document.detach_plugins();
         self.insert_document(document)

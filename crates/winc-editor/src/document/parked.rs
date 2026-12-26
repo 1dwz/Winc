@@ -141,6 +141,15 @@ impl Parked {
 }
 
 impl Document {
+    /// 移到其他窗口时清除原窗口的窗格状态、后台断行请求和查找条筛选。
+    pub(crate) fn detach_window(&mut self) {
+        self.parked = Parked::default();
+        self.invalidate_pending_wrap();
+        if self.folds.is_filtered() {
+            self.filter_lines(None, 0);
+        }
+    }
+
     /// 让文档显示在窗格 `pane` 里：当前的视图状态属于另一个窗格时先存入那个窗格，再换上
     /// `pane` 保存的；`pane` 没有保存时沿用 `from` 的副本，都没有时停在开头。当前的视图状态
     /// 不属于任何窗格时，`pane` 和 `from` 都没有保存就直接接过来。
