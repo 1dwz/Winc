@@ -129,15 +129,6 @@ type FetchBack = (u64, winc_editor::DirFetched);
 /// 目录读好并放进文件树的缓存后要做的事，参数是递归展开的范围。
 type AfterFetch = Box<dyn FnOnce(&mut App, winc_editor::Expansion)>;
 
-impl TreeScans {
-    /// 丢弃等目录读好后要做的事：换了打开的目录，它们说的行和路径属于原来的目录。
-    pub(in crate::app) fn forget_follow_ups(&mut self) {
-        self.after.clear();
-        self.then.clear();
-        self.new_file = None;
-    }
-}
-
 impl Default for TreeScans {
     fn default() -> Self {
         Self {
@@ -651,9 +642,9 @@ impl App {
         if let Some(rest) = scans.rest.filter(|rest| now < *rest) {
             return Some(rest);
         }
-        let dirs: Vec<PathBuf> = std::mem::take(&mut scans.waiting).into_iter().collect();
+        let dirs = std::mem::take(&mut scans.waiting);
         if let Some(ws) = &self.editor.workspace {
-            self.scan_changed(ws.scan(Some(&dirs)));
+            self.scan_changed(ws.scan_dirs(dirs.iter().map(PathBuf::as_path)));
         }
         None
     }
@@ -746,7 +737,9 @@ impl App {
                 let now = Instant::now();
                 let scans = &mut self.panels.tree.scans;
                 scans.running = false;
-                scans.rest = winc_editor::rest_after(took).map(|rest| now + rest);
+                if self.link.proxy.is_some() {
+                    scans.rest = winc_editor::rest_after(took).map(|rest| now + rest);
+                }
                 self.scan_waiting(now);
             }
             let mut tickets = tickets.into_iter();

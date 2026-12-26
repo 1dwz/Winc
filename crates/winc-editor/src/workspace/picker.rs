@@ -285,8 +285,8 @@ pub struct FileIndex {
     /// 后台更新时确认已不存在的文件和目录，由 [`Self::take_missing`] 取走。
     missing: Vec<PathBuf>,
     /// 后台忙碌或间隔期间收到的变化，之后再处理。
-    queued: Vec<PathBuf>,
-    /// 后台这一次开始的时刻。
+    queued: HashSet<PathBuf>,
+    /// 后台这一次按路径更新的开始时刻。
     started: Option<Instant>,
     /// 在此时刻之前不处理 `queued`（见 [`rest_after`]），`eager` 为真时不等。
     rest: Option<Instant>,
@@ -374,6 +374,7 @@ impl FileIndex {
         } else {
             background::spawn
         };
+        self.started = matches!(job, Job::Patch(_)).then(Instant::now);
         spawn(Box::new(move || {
             let files = match job {
                 Job::Walk => Some(Patched {
@@ -393,7 +394,6 @@ impl FileIndex {
 
         self.cancel = Some(cancel);
         self.receiver = Some(receiver);
-        self.started = Some(Instant::now());
     }
 
     /// 返回文件表所属的工作区根目录；没有索引时返回 `None`。
@@ -473,7 +473,7 @@ impl FileIndex {
         if let Some(rest) = self.rest.filter(|rest| !eager && now < *rest) {
             return Some(rest);
         }
-        let paths = std::mem::take(&mut self.queued);
+        let paths = std::mem::take(&mut self.queued).into_iter().collect();
         self.start(Job::Patch(paths));
         None
     }
@@ -522,7 +522,8 @@ impl FileIndex {
             return false;
         }
         self.eager = eager_rewalk;
-        let resting = !eager_rewalk && self.rest.is_some_and(|rest| Instant::now() < rest);
+        let now = Instant::now();
+        let resting = !eager_rewalk && self.rest.is_some_and(|rest| now < rest);
         if self.receiver.is_some() || resting || !self.queued.is_empty() {
             // 后台正在遍历或更新：等它完成后再处理这些变化，因为它开始之后发生的变化不一定被看到。
             // 遍历大目录需要数秒，期间持续有程序写文件（安装依赖、编译）时暂存的路径数会
@@ -530,7 +531,7 @@ impl FileIndex {
             if !self.rewalk {
                 self.queued.extend(changes.paths);
                 if self.queued.len() > MAX_QUEUED {
-                    self.queued = Vec::new();
+                    self.queued.clear();
                     if !eager_rewalk {
                         self.rewalk = false;
                         return true;
@@ -538,6 +539,7 @@ impl FileIndex {
                     self.rewalk = true;
                 }
             }
+            self.apply_queued(now, eager_rewalk);
         } else {
             self.start(Job::Patch(changes.paths));
         }

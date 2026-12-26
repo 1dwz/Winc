@@ -326,6 +326,7 @@ impl App {
             return;
         }
 
+        self.panels.tree.scans = Default::default();
         self.code_watch_host();
         self.apply_compact_folders();
         self.apply_tree_sort_order();
@@ -511,6 +512,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.panels.tree.scans = Default::default();
         self.prune_config_problems();
         self.code_watch_host();
         self.disk.restoring = None;
@@ -533,8 +535,6 @@ impl App {
     fn reset_folder_views(&mut self) {
         self.sync_terminal_labels();
         self.discard_debugging();
-        // 等文件树读好后要做的事（选中某一行等）属于旧目录。
-        self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
         self.panels.name_input = None;
         self.bars.goto_input = None;

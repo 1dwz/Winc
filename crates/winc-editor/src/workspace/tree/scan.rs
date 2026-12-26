@@ -127,8 +127,12 @@ impl Workspace {
             }
             dirs.insert(path);
         }
+        self.scan_dirs(dirs.into_iter())
+    }
+
+    /// 重读已选出的各个目录，跳过不再缓存或读取的目录。
+    pub fn scan_dirs<'a>(&self, dirs: impl Iterator<Item = &'a Path>) -> DirScan {
         let mut dirs: Vec<PathBuf> = dirs
-            .into_iter()
             .filter(|d| self.children.contains_key(*d) || self.missing.requested.contains(*d))
             .map(Path::to_path_buf)
             .collect();
