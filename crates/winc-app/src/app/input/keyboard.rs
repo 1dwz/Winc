@@ -1317,6 +1317,10 @@ impl App {
         let count = ws.rows().len();
 
         if count == 0 {
+            // 过滤后一行也没有时，`Esc` 同样关掉过滤框。
+            if matches!(key, Key::Named(NamedKey::Escape)) {
+                self.close_tree_filter();
+            }
             return;
         }
 
