@@ -67,17 +67,11 @@ fn key_text(key: Key, out: &mut String) {
 /// 返回 `text` 开头的尖括号记法所表示的按键与记法的长度：只识别在寄存器中写成记法的按键
 /// 与表示 `<` 的 `<lt>`。
 fn noted(text: &str) -> Option<(Key, usize)> {
-    let end = text.find('>')?;
-    if !text.starts_with('<') {
-        return None;
-    }
-    let [key] = notation::parse(&text[..=end])[..] else {
-        return None;
-    };
+    let (key, length) = notation::special(text)?;
     let mut written = String::new();
     key_text(key, &mut written);
     let special = written.len() > 1 && written.starts_with('<');
-    (special || key == Key::char('<')).then_some((key, end + 1))
+    (special || key == Key::char('<')).then_some((key, length))
 }
 
 /// 把寄存器中的文本 `text` 转换成按键：换行是回车，尖括号中的功能键名是该功能键。
