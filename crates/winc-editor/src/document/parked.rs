@@ -35,6 +35,19 @@ impl Parked {
         self.views.is_empty()
     }
 
+    /// 整体换入文本时按原来的行列定位各窗格的光标，丢弃依赖原文的选区和断行。
+    pub(super) fn replace_text(&mut self, old: &Content, new: &Content) {
+        for (_, view) in &mut self.views {
+            let (line, col) = old.pos_to_line_col(view.selection.head);
+            *view = View {
+                selection: Selection::point(new.line_col_to_pos(line, col)),
+                top: view.top,
+                scroll_x: view.scroll_x,
+                ..View::default()
+            };
+        }
+    }
+
     /// 文本即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符，`lines` 是修改
     /// 开始的行和增加的行数（减少时为负）。
     pub(crate) fn edit(

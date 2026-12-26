@@ -174,6 +174,7 @@ impl Document {
         let Some((_, saved)) = self.replaced.iter_mut().find(|(v, _)| *v == version) else {
             return;
         };
+        self.parked.replace_text(&self.text, saved);
         std::mem::swap(&mut self.text, saved);
         self.reset_run_text();
         self.reset_lsp_text();
