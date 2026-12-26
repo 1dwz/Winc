@@ -215,6 +215,8 @@ pub struct Plan {
     task: Task,
     /// 只格式化一部分时，是否只把所选内容交给命令（见 [`Fragment`]）。
     fragment: bool,
+    /// 传给工具的 `{file}` 是否换成内容为送去格式化的文本的临时文件，见 [`Plan::read_unsaved`]。
+    unsaved: bool,
 }
 
 impl Plan {
@@ -331,6 +333,7 @@ impl Plan {
             language: "",
             task: Task::Format,
             fragment: false,
+            unsaved: false,
         })
     }
 
@@ -447,6 +450,14 @@ impl Plan {
         }
         self.range = Some(range.clone());
         Ok(())
+    }
+
+    /// 让读磁盘文件的命令（见 [`Plan::reads_file_from_disk`]）处理送去格式化的文本，用于有未保存
+    /// 修改的文档。
+    ///
+    /// 文本写进原文件旁的临时文件，代替命令中的 `{file}`，结果仍取自标准输出。只支持本机文件。
+    pub fn read_unsaved(&mut self) {
+        self.unsaved = true;
     }
 
     /// 是否只格式化一部分。
@@ -612,18 +623,38 @@ fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
     String::from_utf8(home.path).ok().map(PathBuf::from)
 }
 
+/// 返回读磁盘文件的命令处理未保存内容时代替原文件的临时文件，内容为 `text`；不需要时返回
+/// `None`。
+///
+/// # Errors
+///
+/// 文件在远端主机上，或临时文件写不进去时返回原因。
+fn unsaved_snapshot(plan: &Plan, text: &str) -> Result<Option<temp::TempFile>, FormatError> {
+    if !plan.unsaved || !passes_file(&plan.args) {
+        return Ok(None);
+    }
+    if winc_backend::is_remote(&plan.file) {
+        return Err(FormatError::Failed(t!("format-tool-reads-disk").to_owned()));
+    }
+    let created = temp::TempFile::create(&plan.file, text);
+    created.map(Some).map_err(|e| temp_file_failed(&e))
+}
+
 /// 拆分后的命令 `args` 是否把 `{file}` 当成要处理的文件，见 [`Plan::reads_file_from_disk`]。
 fn passes_file(args: &[String]) -> bool {
+    (1..args.len()).any(|at| is_passed_file(args, at))
+}
+
+/// 第 `at` 个参数（从 1 起）是否为要处理的文件 `{file}`。
+fn is_passed_file(args: &[String], at: usize) -> bool {
     // 这些工具没有以文件名为值的选项，选项之后的 `{file}` 也是要处理的文件。
     let no_value = |program: &String| {
         let stem = Path::new(program).file_stem();
         stem.is_some_and(|name| name == "gofmt" || name == "gofumpt")
     };
-    args.windows(2).any(|pair| {
-        let prev = &pair[0];
-        pair[1] == command::FILE
-            && (!prev.starts_with('-') || prev == "--" || prev.contains('=') || no_value(&args[0]))
-    })
+    let prev = &args[at - 1];
+    args[at] == command::FILE
+        && (!prev.starts_with('-') || prev == "--" || prev.contains('=') || no_value(&args[0]))
 }
 
 /// 拆分后的命令 `args` 是否用了 `{temp-file}`：工具改写临时文件，结果从中读回。
@@ -953,6 +984,7 @@ impl Formatter {
         program: &Path,
         file: &Path,
         temp: Option<&Path>,
+        snapshot: Option<&Path>,
         range_args: &[String],
     ) -> (std::process::Command, Vec<OsString>) {
         let remote = winc_backend::is_remote(&plan.file);
@@ -963,10 +995,13 @@ impl Formatter {
             .any(|arg| arg.contains(command::RUST_EDITION))
             .then(|| tools::rust_edition(dir))
             .flatten();
-        let args: Vec<_> = plan.args[1..]
-            .iter()
-            .chain(range_args)
-            .map(|arg| command::expand(arg, file, temp, edition.as_deref()))
+        let args: Vec<_> = (plan.args.iter().enumerate().skip(1))
+            .map(|(at, arg)| match snapshot {
+                Some(snapshot) if is_passed_file(&plan.args, at) => (snapshot, arg),
+                _ => (file, arg),
+            })
+            .chain(range_args.iter().map(|arg| (file, arg)))
+            .map(|(file, arg)| command::expand(arg, file, temp, edition.as_deref()))
             .collect();
         let cwd = dir
             .ancestors()
@@ -1039,16 +1074,20 @@ impl Formatter {
         } else {
             None
         };
+        let snapshot = unsaved_snapshot(plan, &input)?;
+        let snapshot = snapshot.as_ref().map(temp::TempFile::path);
         // 读磁盘文件的命令可能直接改写那个文件，并只在标准输出里打印提示。运行前记下文件内容，
         // 运行后比较。
+        let read_from = snapshot.unwrap_or(&plan.file);
         let on_disk = (passes_file(&plan.args) && !remote)
-            .then(|| winc_backend::fs::read(&plan.file).ok())
+            .then(|| winc_backend::fs::read(read_from).ok())
             .flatten();
         let (mut command, args) = self.build_command(
             plan,
             &program,
             &file,
             temp.as_ref().map(temp::TempFile::path),
+            snapshot,
             &range_args,
         );
 
@@ -1060,7 +1099,7 @@ impl Formatter {
         let output = process::run(&mut command, input, job.timeout, cancel)
             .map_err(|e| map_run_error(e, &tool, job.timeout))?;
 
-        if on_disk.is_some_and(|before| winc_backend::fs::read(&plan.file).ok() != Some(before)) {
+        if on_disk.is_some_and(|before| winc_backend::fs::read(read_from).ok() != Some(before)) {
             return Err(FormatError::Failed(t!(
                 "format-tool-edited-file",
                 tool = tool.as_str()
@@ -1071,6 +1110,16 @@ impl Formatter {
             winc_backend::local::decode_console_output(&output.stderr)
         } else {
             String::from_utf8_lossy(&output.stderr)
+        };
+        // 工具的提示中写的是临时文件，换回原文件。
+        let stderr = match snapshot
+            .and_then(Path::file_name)
+            .zip(plan.file.file_name())
+        {
+            Some((temp, real)) => stderr
+                .replace(&*temp.to_string_lossy(), &real.to_string_lossy())
+                .into(),
+            None => stderr,
         };
         let name = display_name(&plan.file);
         let transcript = || build_transcript(&tool, &args, &name, output.status, &stderr);

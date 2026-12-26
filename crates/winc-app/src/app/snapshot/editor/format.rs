@@ -85,15 +85,30 @@ fn unsaved_text_is_not_replaced_by_a_command_that_reads_the_disk() {
     let dir = format_folder("format-disk");
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("src/main.rs"));
-    app.config
-        .format_commands
-        .insert("rust".to_owned(), "cat {file}".to_owned());
-    app.run(Command::Insert("x".into()));
-    let typed = text(&app);
+    let on_disk = || std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+    let saved = on_disk();
+    app.config.format_commands.insert(
+        "rust".to_owned(),
+        r"sed 's/^  \([^ ]\)/    \1/' {file}".to_owned(),
+    );
+    app.select(0, 0);
+    app.run(Command::Insert("// x\n".into()));
+    let formatted = "// x\nfn main() {\n    run();\n    stop();\n}\n";
 
+    // 工具读到的是未保存的内容，原文件不变。
     app.format_active();
-    assert_eq!(app.formatting_count(), 0);
-    assert_eq!(text(&app), typed);
+    app.wait_formatting();
+    assert_eq!(text(&app), formatted);
+    assert_eq!(on_disk(), saved);
+
+    // 保存时格式化同样处理未保存的内容。
+    app.config.format_on_save = Some(true);
+    app.select(0, 0);
+    app.run(Command::Insert("// y\n  // z\n".into()));
+    app.save_active();
+    app.wait_formatting();
+    assert_eq!(on_disk(), format!("// y\n    // z\n{formatted}"));
+    assert_eq!(std::fs::read_dir(dir.join("src")).unwrap().count(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

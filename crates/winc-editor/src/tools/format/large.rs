@@ -54,6 +54,7 @@ impl Formatter {
             &program,
             &file,
             temp.as_ref().map(temp::TempFile::path),
+            None,
             &[],
         );
 

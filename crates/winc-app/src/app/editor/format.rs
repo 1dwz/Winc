@@ -278,6 +278,8 @@ struct Launch {
     server: bool,
     /// 项目中检测到的预设工具程序名（在 [`fit`] 之前记录，避免区段限制失败后误退回语言服务器）。
     sign: Option<String>,
+    /// 读磁盘文件的命令是否要处理未保存的内容（见 [`Plan::read_unsaved`]）。
+    unsaved: bool,
 }
 
 /// 后台为一次格式化选好的工具，或选不出的原因。
@@ -668,10 +670,11 @@ impl App {
         {
             return self.start_plugin_format(plugin.to_owned(), id, save, range.is_some());
         }
-        if doc_path.is_some()
+        // 读磁盘文件的命令在有未保存修改时改为处理临时文件；大文件和远端文件不支持，直接拒绝。
+        let unsaved = doc_path.is_some()
             && doc.is_dirty()
-            && configured.is_some_and(|command| Plan::reads_file_from_disk(command))
-        {
+            && configured.is_some_and(|command| Plan::reads_file_from_disk(command));
+        if unsaved && (is_large || doc_path.as_deref().is_some_and(winc_backend::is_remote)) {
             return Err(FormatError::Failed(t!("format-tool-reads-disk").to_owned()));
         }
         let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
@@ -738,6 +741,7 @@ impl App {
             missing: None,
             server,
             sign: None,
+            unsaved,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
@@ -1428,6 +1432,9 @@ fn approval(plan: &Plan, root: Option<&Path>, project: Option<&str>) -> Option<A
 fn fit(mut plan: Plan, launch: &Launch, formatter: &Formatter) -> Result<Plan, FormatError> {
     if let Some(range) = &launch.range {
         plan.restrict(range)?;
+    }
+    if launch.unsaved {
+        plan.read_unsaved();
     }
     // 命令中的相对路径指向不存在的程序时直接报错，无需询问能否运行。
     // 远端程序在运行前查找，此处无需额外向远端发送请求。
