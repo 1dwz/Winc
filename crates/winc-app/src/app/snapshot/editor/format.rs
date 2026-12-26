@@ -114,6 +114,39 @@ fn unsaved_text_is_not_replaced_by_a_command_that_reads_the_disk() {
 }
 
 #[test]
+fn commands_reading_the_file_may_rewrite_it_or_only_report() {
+    let dir = format_folder("format-rewrite");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    let on_disk = || std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+    let saved = on_disk();
+    // 只改写两格缩进的行，改好之后只打印处理情况。
+    let body = r#"[ -n "$1" ] || exit 0
+sed 's/^  \([^ ]\)/    \1/' "$1" > "$1.new"
+if cmp -s "$1" "$1.new"; then rm "$1.new"; else mv "$1.new" "$1"; fi
+echo 'Formatted 1 file in 0.01 seconds.'"#;
+    let tool = fake_tool(&dir.join("bin"), "rewrite", body);
+    warm_up(&tool);
+    let command = format!("'{}' {{file}}", tool.display());
+    app.config
+        .format_commands
+        .insert("rust".to_owned(), command);
+    let formatted = "fn main() {\n    run();\n    stop();\n}\n";
+
+    // 有无未保存修改，原文件都不被工具改写。
+    for round in 0..2 {
+        app.format_active();
+        app.wait_formatting();
+        assert_eq!(text(&app), formatted, "第 {round} 轮");
+        assert_eq!(on_disk(), saved, "第 {round} 轮");
+    }
+    assert_eq!(app.status.message.as_deref(), Some("格式正确，无需更改"));
+    assert_eq!(std::fs::read_dir(dir.join("src")).unwrap().count(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn project_tools_run_only_after_asking() {
     let dir = format_folder("format-project");
     std::fs::write(dir.join(".prettierrc"), "{}").unwrap();
