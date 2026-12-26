@@ -146,9 +146,13 @@ impl App {
                     .and_then(|root| shell.lsp_environment_program(&known, language, root))
             })
             .flatten();
-            let mut servers: Vec<Found> = (commands.into_iter())
+            let mut found_servers: Vec<(
+                Found,
+                Option<std::sync::Arc<winc_config::plugin::Server>>,
+            )> = (commands.into_iter())
                 .map(|entry| {
                     let command = entry.map(|e| e.line.as_str());
+                    let from_catalog = entry.is_some() && configured.is_none();
                     let root = match &missing {
                         Some(need) => Err(missing_text(need)),
                         None => root.clone().ok_or_else(|| t!("lsp-unavailable").to_owned()),
@@ -163,6 +167,7 @@ impl App {
                         _ => false,
                     };
                     let mut paired = false;
+                    let mut found_preset = None;
                     let mut install = None;
                     let server = root.and_then(|root| {
                         // environment 哨兵：直接使用项目目录内找到的程序和参数，跳过 PATH 查找。
@@ -194,6 +199,16 @@ impl App {
                             })
                             .map_err(|error| error.to_string())?;
                         project |= from_project;
+                        let preset = companion::preset(&known, language, command, &program);
+                        let (overrides, plugin_env) = match entry {
+                            Some(e) => {
+                                (e.env.clone(), (plugin || from_catalog) && !e.env.is_empty())
+                            }
+                            None => match preset.filter(|server| !server.env.is_empty()) {
+                                Some(server) => (server.env.clone(), true),
+                                None => (Vec::new(), false),
+                            },
+                        };
                         let key = ServerKey {
                             root,
                             program,
@@ -201,58 +216,65 @@ impl App {
                             options: None,
                             user_options: None,
                             env: Vec::new(),
-                            overrides: entry.map(|e| e.env.clone()).unwrap_or_default(),
-                            plugin_env: plugin && entry.is_some_and(|e| !e.env.is_empty()),
+                            overrides,
+                            plugin_env,
                             project: None,
                         }
                         .configured(&settings, project_options.as_ref());
-                        let preset = companion::preset(&known, language, command, &key.program);
                         paired = preset.is_some_and(|server| server.companion.is_some());
+                        found_preset = preset.cloned();
                         Ok(match preset {
                             Some(server) => companion::with_companion(&shell, &known, server, key),
                             None => key,
                         })
                     });
-                    Found {
-                        server,
-                        paired,
-                        reuse: None,
-                        project,
-                        install,
-                    }
+                    (
+                        Found {
+                            server,
+                            paired,
+                            reuse: None,
+                            project,
+                            install,
+                        },
+                        found_preset,
+                    )
                 })
                 .collect();
             if plugin {
-                keep_first_found(&mut servers);
+                keep_first_found(&mut found_servers);
             }
             // 与服务器配合的另一个服务器和它同时运行。
-            let paired = servers.iter().enumerate().find_map(|(index, found)| {
+            let paired = found_servers.iter().find_map(|(found, preset)| {
                 let key = found.server.as_ref().ok().filter(|_| found.paired)?;
-                let line = configured.as_ref().and_then(|list| list.get(index));
-                let line = line.map(|entry| entry.line.as_str());
-                let server = companion::preset(&known, language, line, &key.program)?;
+                let server = preset.as_deref()?;
                 Some((key, server, server.companion.as_deref()?))
             });
-            if let Some((key, server, declared)) = paired
-                && !servers
-                    .iter()
-                    .any(|f| f.server.as_ref().is_ok_and(companion::hosts_plugin))
-            {
-                let server = companion::companion(
-                    &shell,
-                    &known,
-                    &key.root,
-                    (server, declared, &key.program),
-                    &settings,
-                    project_options.as_ref(),
-                );
-                servers.push(Found {
-                    server,
-                    paired: false,
-                    reuse: None,
-                    project: false,
-                    install: None,
+            let companion_found = paired
+                .filter(|_| {
+                    !found_servers
+                        .iter()
+                        .any(|(f, _)| f.server.as_ref().is_ok_and(companion::hosts_plugin))
+                })
+                .map(|(key, server, declared)| {
+                    let server = companion::companion(
+                        &shell,
+                        &known,
+                        &key.root,
+                        (server, declared, &key.program),
+                        &settings,
+                        project_options.as_ref(),
+                    );
+                    Found {
+                        server,
+                        paired: false,
+                        reuse: None,
+                        project: false,
+                        install: None,
+                    }
                 });
+            let mut servers: Vec<Found> = found_servers.into_iter().map(|(f, _)| f).collect();
+            if let Some(found) = companion_found {
+                servers.push(found);
             }
             Probe {
                 id,
@@ -472,8 +494,8 @@ impl App {
 }
 
 /// 插件为一种语言提供多个服务器时只保留第一个找到程序的，都没有找到时保留第一个。
-fn keep_first_found(servers: &mut Vec<Found>) {
-    let first = servers.iter().position(|found| found.server.is_ok());
+fn keep_first_found<T>(servers: &mut Vec<(Found, T)>) {
+    let first = servers.iter().position(|(found, _)| found.server.is_ok());
     let kept = servers.drain(..).nth(first.unwrap_or(0));
     servers.extend(kept);
 }

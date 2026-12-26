@@ -444,13 +444,10 @@ impl App {
     fn header_switch_key(&self, id: DocumentId) -> Option<ServerKey> {
         let servers = self.lsp_servers();
         let switches = |key: &&ServerKey| {
-            let name = key
-                .program
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy();
-            let name = name.to_ascii_lowercase();
-            servers.named(&name).any(|server| server.switches_header)
+            let name = winc_config::plugin::server_name(&key.program);
+            servers
+                .iter()
+                .any(|server| server.switches_header && server.name.eq_ignore_ascii_case(&name))
         };
         self.lsp.keys(id).find(switches).cloned()
     }

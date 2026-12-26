@@ -417,10 +417,18 @@ impl Hub {
         }
     }
 
-    /// 更新服务器重启时使用的设置（不立即发送通知；用于重启前重新探测环境）。
-    pub(super) fn set_launch_settings(&mut self, key: &ServerKey, settings: Option<String>) {
+    /// 更新服务器重启时使用的设置、初始化选项与服务器表（不立即发送通知；用于重启前重新探测环境）。
+    pub(super) fn set_launch_config(
+        &mut self,
+        key: &ServerKey,
+        settings: Option<String>,
+        initialization: Option<winc_config::Json>,
+        servers: Arc<winc_config::plugin::Servers>,
+    ) {
         if let Some(server) = self.servers.get_mut(key) {
             server.launch.settings = settings;
+            server.launch.initialization = initialization;
+            server.launch.servers = servers;
         }
     }
 

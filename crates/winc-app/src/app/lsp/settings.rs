@@ -329,6 +329,9 @@ impl App {
 
     /// 返回语言 `id` 第 `slot` 个服务器生效的命令（用户配置或插件提供），没有或为空时返回 `None`。
     fn lsp_configured(&self, id: &str, slot: usize) -> Option<&String> {
+        if slot > 0 && self.plugin_lsp_at(id, self.plugin_folder()) {
+            return None;
+        }
         self.effective_lsp_commands(id)?
             .get(slot)
             .map(|entry| &entry.line)
@@ -584,7 +587,7 @@ impl App {
         if self.lsp_off(id) {
             return None;
         }
-        let configured = configured(self.lsp_commands_for(id), slot);
+        let configured = self.lsp_configured(id, slot);
         let check = self
             .lsp
             .checks
@@ -705,12 +708,26 @@ impl App {
         self.settings.error = None;
         self.set_focus(Focus::Settings);
         let default = self.lsp_default_command(id);
-        let provided = (self.effective_lsp_commands(id).into_iter().flatten())
-            .find(|entry| Some(&entry.line) == self.lsp_configured(id, 0));
+        let fallback = self.lsp_fallback(id, default);
+        let resolved_primary = self.lsp_server_of(id, 0).map(|server| server.line.clone());
+        let provided = self.effective_lsp_commands(id).and_then(|entries| {
+            resolved_primary
+                .as_deref()
+                .and_then(|line| entries.iter().find(|entry| entry.line == line))
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .find(|entry| Some(&entry.line) == self.lsp_configured(id, 0))
+                })
+        });
         let mut list = match (self.lsp_commands_for(id), provided) {
             (Some(list), _) => list.clone(),
             (None, Some(provided)) => vec![provided.clone()],
-            (None, None) => default.iter().cloned().map(LspCommand::from).collect(),
+            (None, None) => fallback
+                .as_ref()
+                .and_then(|entries| entries.first().cloned())
+                .into_iter()
+                .collect(),
         };
         let edited = |previous: Option<&LspCommand>, line: String| {
             let mut command = LspCommand::edited(previous, line);
@@ -730,13 +747,16 @@ impl App {
             Some(command) => list.push(edited(None, command)),
             // 清空主服务器时改回默认的选择，没有默认的服务器时由下一个服务器接替。同时运行的
             // 服务器保留。
-            None if slot == 0 => match &default {
-                Some(default) if !list.is_empty() => list[0] = default.clone().into(),
-                _ if !list.is_empty() => {
+            None if slot == 0 => {
+                if list.len() <= 1 {
+                    list.clear();
+                } else if let Some(primary) = fallback.as_ref().and_then(|entries| entries.first())
+                {
+                    list[0] = primary.clone();
+                } else {
                     list.remove(0);
                 }
-                _ => {}
-            },
+            }
             None if slot < list.len() => {
                 list.remove(slot);
             }
@@ -748,7 +768,6 @@ impl App {
                 kept.push(command);
             }
         }
-        let fallback = self.lsp_fallback(id, default);
         let written = (!kept.is_empty() && Some(&kept) != fallback.as_ref()).then_some(kept);
         self.write_lsp_commands(id, written);
         self.refresh_lsp_rows();
@@ -775,6 +794,11 @@ impl App {
         self.settings_forget_row(Setting::LspCommand(id, slot));
         self.settings.listed.lsp.retain(|&row| row != (id, slot));
         self.settings.selected = Setting::LspCommand(id, slot - 1);
+        if slot >= self.lsp_commands_for(id).map_or(0, Vec::len) {
+            self.refresh_lsp_rows();
+            self.request_redraw();
+            return;
+        }
         self.settings_commit_lsp(id, slot, None);
     }
 
@@ -828,12 +852,17 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回不写语言 `id` 的服务器命令时所用的命令：打开的目录在远端主机上时为全局的设置，否则
-    /// （或全局没有写时）为默认的服务器 `default`。没有时返回 `None`。
+    /// 返回不写语言 `id` 的服务器命令时所用的命令：打开的目录在远端主机上时优先全局设置，否则
+    /// 按插件提供的命令与默认的服务器 `default` 依次回退。没有时返回 `None`。
     fn lsp_fallback(&self, id: &str, default: Option<String>) -> Option<Vec<LspCommand>> {
         let global = self.workspace_host().and(self.config.lsp_commands.get(id));
+        let plugin = self
+            .contributions()
+            .and_then(|active| active.lsp_tool(id, self.plugin_folder()))
+            .map(|(commands, _)| commands.clone());
         global
             .cloned()
+            .or(plugin)
             .or_else(|| default.map(|default| vec![default.into()]))
     }
 

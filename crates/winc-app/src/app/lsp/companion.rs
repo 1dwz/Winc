@@ -75,14 +75,16 @@ pub(super) fn companion(
     if server_name(&found) != companion.server {
         return Err(companion.unusable.clone());
     }
+    let overrides = wanted.map(|w| w.env.clone()).unwrap_or_default();
+    let plugin_env = !overrides.is_empty();
     let mut key = ServerKey {
         root: root.to_path_buf(),
         program: found,
         args: args.into_iter().map(Into::into).collect(),
         options: None,
         user_options: None,
-        overrides: Vec::new(),
-        plugin_env: false,
+        overrides,
+        plugin_env,
         project: None,
         env: Vec::new(),
     }
@@ -172,7 +174,7 @@ fn is_package_dir(dir: &Path) -> bool {
 /// 上级的包，最后是程序上级目录的 `lib/node_modules`。
 fn server_package(program: &Path, name: &str) -> Option<PathBuf> {
     let nested = Path::new("node_modules").join(name);
-    let linked = (winc_config::files::canonicalize(program).ok()).and_then(|real| {
+    let linked = (winc_editor::shell::lsp_real_path(program)).and_then(|real| {
         let found = real.ancestors().find(|dir| dir.ends_with(name));
         found.map(Path::to_path_buf)
     });

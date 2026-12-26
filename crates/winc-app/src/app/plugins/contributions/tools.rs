@@ -76,15 +76,34 @@ pub(super) struct OwnServers<'a> {
 }
 
 impl OwnServers<'_> {
-    /// 加入代入设置后命令为 `line` 的声明 `server`。返回是否由它代替官方插件的服务器：来自其他
-    /// 插件，并且参与自动选择。
-    fn add(&mut self, server: &Arc<plugin::Server>, line: &str) -> bool {
+    /// 加入代入设置后命令为 `line`、适用于 `platforms` 的声明 `server`，并按已授予的权限 `grants`
+    /// 过滤其安装命令。返回是否由它代替官方插件的服务器：来自其他插件，并且参与自动选择。
+    fn add(
+        &mut self,
+        server: &Arc<plugin::Server>,
+        line: &str,
+        platforms: Platforms,
+        grants: &[Permission],
+    ) -> bool {
         let mut server = Arc::clone(server);
         if server.line != line {
             server = Arc::new(server.with_line(line.to_owned()));
         }
-        if self.official {
-            Arc::make_mut(&mut server).official = true;
+        let permitted = |recipe: &plugin::ServerInstall| {
+            platforms.iter().all(|platform| {
+                plugin::permits(grants, &recipe.command, platform == Platform::Windows)
+            })
+        };
+        let drop_install = server.install.iter().any(|recipe| !permitted(recipe));
+        if self.official || server.platforms != platforms || drop_install {
+            let edited = Arc::make_mut(&mut server);
+            if self.official {
+                edited.official = true;
+            }
+            edited.platforms = platforms;
+            if drop_install {
+                edited.install.retain(permitted);
+            }
         }
         let replaces = server.auto && !self.official;
         if !self.list.contains(&server) {
@@ -281,7 +300,9 @@ impl Contributions {
                     let added = match field {
                         "languageServers" => {
                             let server = tool.server.as_ref();
-                            if server.is_some_and(|server| !servers.add(server, &command)) {
+                            if server.is_some_and(|server| {
+                                !servers.add(server, &command, platforms, grants)
+                            }) {
                                 continue;
                             }
                             let mut entry = winc_config::LspCommand::from(command);

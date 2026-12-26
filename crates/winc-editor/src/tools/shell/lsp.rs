@@ -18,6 +18,7 @@ mod place;
 mod remote_files;
 
 pub(in crate::tools) use npm::project_provides;
+pub use npm::real_path as lsp_real_path;
 pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
 
 use super::process::{self, Cancel};

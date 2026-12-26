@@ -462,9 +462,12 @@ impl App {
                 return;
             }
             let settings = self.lsp_settings_for(key);
+            let servers = self.lsp_servers();
+            let python = || self.lsp_python_for(key);
+            let initialization = configured::default_initialization(&servers, key, python);
             self.lsp_hub()
                 .borrow_mut()
-                .set_launch_settings(key, settings);
+                .set_launch_config(key, settings, initialization, servers);
         }
         let start = (self.lsp_hub().borrow_mut()).stop(key, self.lsp_owner(), restart);
         if start {
@@ -585,19 +588,24 @@ impl App {
         self.link.shared.lsp.borrow().running()
     }
 
-    /// 窗口关闭时解除全部文档关联，不再使用各服务器；其他窗口仍在使用的服务器继续运行。
+    /// 窗口关闭或禁用语言服务器时解除全部文档关联，不再使用各服务器；其他窗口仍在使用的服务器继续运行。
     pub(crate) fn leave_lsp(&mut self) {
         self.lsp_hub().borrow_mut().leave(self.lsp_owner());
         let sessions = std::mem::take(&mut self.lsp.sessions);
         self.lsp.groups.clear();
         self.lsp.origins.clear();
         self.lsp.project_starts.clear();
-        for (id, _) in sessions.into_values().flat_map(|session| session.documents) {
-            if let Some(doc) = self.editor.document_mut(id) {
-                doc.detach_all_lsp();
+        self.lsp.elsewhere.clear();
+        for (key, session) in sessions {
+            self.workspace_symbols_detached(&key);
+            for (id, _) in session.documents {
+                if let Some(doc) = self.editor.document_mut(id) {
+                    doc.detach_all_lsp();
+                }
+                self.forget_lsp_features(id);
             }
-            self.forget_lsp_features(id);
         }
+        self.lsp.bump_diagnostics();
         self.close_lsp_problems();
     }
 

@@ -92,7 +92,7 @@ impl App {
     }
 
     /// 官方插件的安装或读取已结束：继续等待中的查找，刷新设置页的各行。
-    pub(in crate::app) fn official_lsp_settled(&mut self) {
+    pub(crate) fn official_lsp_settled(&mut self) {
         let ready: Vec<_> = (self.lsp.pending.iter())
             .filter(|(_, lookup)| {
                 lookup.waiting && !self.official_pending_language(lookup.language)

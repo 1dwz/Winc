@@ -17,12 +17,19 @@ use crate::tools::remote_env;
 /// 各级目录中存放包的位置：npm 安装的包，以及 Yarn 与 pnpm 为编辑器生成的适配目录。
 const MODULE_FOLDERS: [&str; 4] = ["node_modules", ".vscode/pnpify", ".yarn/sdks", ".pnpm/sdks"];
 
+/// 从 `dir` 向上遍历同主机上的各级祖先目录，远端路径不越出远端根目录。
+fn same_host_ancestors(dir: &Path) -> impl Iterator<Item = &Path> {
+    let remote = winc_backend::is_remote(dir);
+    dir.ancestors()
+        .take_while(move |level| !remote || winc_backend::is_remote(level))
+}
+
 /// 从 `dir` 向上查找项目安装的包 `package`，返回第一级找到的包中 `file` 所在的目录。
 ///
 /// 只取最近的一级：该级的包没有 `file` 时也不再向上找。
 fn project_folder(dir: &Path, package: &str, file: &str) -> Option<PathBuf> {
     let inside = Path::new(package).join(Path::new(file).parent()?);
-    dir.ancestors().find_map(|level| {
+    same_host_ancestors(dir).find_map(|level| {
         (MODULE_FOLDERS.iter())
             .map(|folder| level.join(folder).join(&inside))
             .find(|folder| fs::is_dir(folder))
@@ -49,14 +56,14 @@ pub(super) fn usable(root: &Path, server: &Path, package: &str, loads: &Loads) -
         return true;
     };
     // Node 从包所在的目录向上，在各级的 `node_modules` 中解析另一个包，取第一个找到的。
-    let found = (own.ancestors())
+    let found = same_host_ancestors(&own)
         .map(|level| level.join("node_modules").join(&loads.package))
         .find(|dir| fs::is_dir(dir));
     found.is_some_and(|dir| fs::is_file(dir.join(&loads.file)))
 }
 
 /// 返回 `path` 解析符号链接后的路径：远端路径在远端主机上解析，其余路径在本机解析。
-fn real_path(path: &Path) -> Option<PathBuf> {
+pub fn real_path(path: &Path) -> Option<PathBuf> {
     match winc_backend::is_remote(path) {
         true => remote_env::real_path(path),
         false => winc_config::files::canonicalize(path).ok(),
