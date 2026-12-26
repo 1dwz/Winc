@@ -215,8 +215,11 @@ impl Document {
         }
         let ranges = self.fold_ranges(tab_width);
         let found = |&(start, end): &(usize, usize)| {
-            (ranges.iter())
-                .filter(|range| range.start == start && range.end.abs_diff(end) <= 1)
+            let first = ranges.partition_point(|range| range.start < start);
+            ranges[first..]
+                .iter()
+                .take_while(|range| range.start == start)
+                .filter(|range| range.end.abs_diff(end) <= 1)
                 .min_by_key(|range| range.end.abs_diff(end))
         };
         let folds: Vec<Fold> = (saved.iter().filter_map(found))
