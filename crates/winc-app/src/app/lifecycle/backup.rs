@@ -549,18 +549,13 @@ impl App {
 
     /// 记录刚恢复的文档已有备份，不需要立即重写；对磁盘上的文件在此期间被修改过的文档，提示用户。
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
-        if !self.terminal_enabled() {
+        if !self.can_restore_terminal() {
             for (_, document) in &restored.terminal_groups {
                 if let Some(document) = document {
                     self.detach_terminal_editor_document(*document);
                 }
             }
-        }
-        if self.terminal_enabled()
-            && restored.terminal_groups.iter().any(|(_, id)| id.is_some())
-            && self.terminal.tab_count() == 0
-            && self.terminal.want.is_empty()
-        {
+        } else if restored.terminal_groups.iter().any(|(_, id)| id.is_some()) {
             self.terminal.groups = restored
                 .terminal_groups
                 .into_iter()
