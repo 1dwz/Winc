@@ -132,13 +132,10 @@ impl App {
         };
         // 运行配置的块没有 shell 报告的目录和命令行，取自配置。
         let (cwd, command) = match &tab.run {
-            Some(entry) => {
-                let config = &entry.config;
-                let cwd =
-                    (config.cwd.as_ref()).map(|cwd| winc_editor::host::resolve(&entry.folder, cwd));
-                let cwd = cwd.unwrap_or_else(|| entry.folder.clone());
-                (Some(cwd), config.command.clone())
-            }
+            Some(entry) => (
+                Some(entry.working_directory()),
+                entry.config.command.clone(),
+            ),
             None => (
                 block_cwd(root.as_deref(), &block.cwd),
                 block.text.trim().to_owned(),

@@ -47,8 +47,6 @@ pub struct Command<'a> {
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
     pub size: Size,
-    /// 运行命令时必须进入指定的工作目录。
-    pub require_cwd: bool,
 }
 
 fn cstring(bytes: &[u8]) -> io::Result<CString> {

@@ -5,7 +5,7 @@
 //! 远端的命令先经用户在那台主机上的登录 shell 解释，写法按登录 shell 的种类选择，与新建终端相同
 //! （见 `helper::remote_launch`、`helper::windows_launch`）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use winc_backend::Location;
 use winc_backend::remote::{Host, Shell};
@@ -27,18 +27,23 @@ pub(super) fn host_kind(root: &Path) -> Option<ShellKind> {
     })
 }
 
-/// 返回在远端主机上的目录 `root` 中运行 `config` 的启动方式，`root` 在本机时返回 `None`。
-///
-/// 工作目录按那台主机上的路径解析：相对路径相对于 `root`，以 `/` 开头的和 Windows
-/// 主机上带盘符的是那台主机上的绝对路径。
-pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
+/// 解析远端工作目录：相对路径以 `root` 为起点，以 `/` 开头的和 Windows 主机上带盘符的是那台
+/// 主机上的绝对路径。
+pub(super) fn working_directory(config: &RunConfig, root: &Path) -> Option<PathBuf> {
     let cwd = config.cwd.as_deref().unwrap_or(".");
-    let at = winc_backend::locate(root)?;
-    let windows = winc_backend::remote::host(&at.target).is_some_and(Host::is_windows);
-    let at = match winc_backend::host_path::from_windows_text(cwd).filter(|_| windows) {
-        Some(path) => Location { path, ..at },
-        None => winc_backend::locate(&winc_backend::resolve(root, cwd)?)?,
-    };
+    let target = winc_backend::locate(root)?.target;
+    if winc_backend::remote::host(&target).is_some_and(Host::is_windows)
+        && let Some(path) = winc_backend::host_path::from_windows_text(cwd)
+    {
+        return Some(winc_backend::virtual_path(&target, &path));
+    }
+    winc_backend::resolve(root, cwd)
+}
+
+/// 返回在远端主机上的目录 `root` 中运行 `config` 的启动方式，`root` 在本机时返回 `None`。
+pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
+    let dir = working_directory(config, root)?;
+    let at = winc_backend::locate(&dir)?;
     let command = match host_kind(root)? {
         ShellKind::PowerShell => powershell(&at, config),
         ShellKind::Cmd => cmd(&at, config),

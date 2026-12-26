@@ -680,8 +680,6 @@ impl Helper {
             require_cwd,
             env: &env,
             size,
-            #[cfg(unix)]
-            require_cwd,
             #[cfg(windows)]
             inherit_cursor: !replay.is_empty() || !banner.is_empty(),
         };
