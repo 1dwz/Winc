@@ -1031,6 +1031,13 @@ impl App {
         matches!(self.focus, Focus::Prompt | Focus::Tree)
     }
 
+    /// 在后台提交的名字完成时能否移动焦点或恢复输入行：焦点没有移到别处，也没有开始新的输入。
+    pub(in crate::app) fn name_input_resumable(&self) -> bool {
+        self.name_input_holds_focus()
+            && self.panels.name_input.is_none()
+            && self.bars.goto_input.is_none()
+    }
+
     /// 其他输入部件要获得焦点时调用（跳转条、查找条、快速打开、搜索面板、设置）。
     ///
     /// 文件树中正在输入的名字与点击其他位置时一样先提交；提交失败（名字不合法）则放弃。
@@ -1120,7 +1127,7 @@ impl App {
                 }
 
                 // 提交期间焦点已移到别处时保持不变。
-                if self.name_input_holds_focus() {
+                if self.name_input_resumable() {
                     let focus = if entry.kind == EntryKind::Dir {
                         Focus::Tree
                     } else {
@@ -1152,7 +1159,7 @@ impl App {
                 self.picker_touched(top.into_iter().collect());
             }
             // 焦点已移到别处：放弃这次输入，只提示原因。
-            Err(e) if !self.name_input_holds_focus() => self.flash(e.to_string()),
+            Err(e) if !self.name_input_resumable() => self.flash(e.to_string()),
             Err(e) => {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
