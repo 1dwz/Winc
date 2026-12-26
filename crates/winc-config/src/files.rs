@@ -176,7 +176,7 @@ pub fn read_tab_path(value: &Json) -> Option<PathBuf> {
 /// 规范化路径：解开符号链接、`.` 和 `..`，规则同 [`std::fs::canonicalize`]。
 ///
 /// Windows 上 [`std::fs::canonicalize`] 返回带 `\\?\` 前缀的路径：该前缀显示出来不直观，其他程序
-/// 可能不认。不需要该前缀也能表示时去掉它，规则见 `simplify_verbatim`。
+/// 可能不认。不需要该前缀也能表示时去掉它，规则见 [`simplify_verbatim`]。
 ///
 /// # Errors
 ///
@@ -198,8 +198,8 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
 /// 去掉 Windows 路径中不必要的 `\\?\` 前缀，见 [`canonicalize`]；去掉后含义可能改变时原样返回。
 ///
 /// 网络路径换回 `\\服务器\共享`，盘符开头的路径去掉前缀；去掉后的路径不超过 `MAX_PATH`、各段不
-/// 以点或空格结尾时才去掉。
-fn simplify_verbatim(path: PathBuf) -> PathBuf {
+/// 以点或空格结尾时才去掉。不访问文件系统，路径不必存在。
+pub fn simplify_verbatim(path: PathBuf) -> PathBuf {
     /// 不带 `\\?\` 前缀时路径的最大长度（`MAX_PATH`，含结尾的 NUL）。
     const MAX_PATH: usize = 260;
     let Some(text) = path.to_str() else {

@@ -1480,15 +1480,18 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 /// 返回规范化后的绝对路径，解析符号链接（例如 macOS 上 `/var` 解析为 `/private/var`）。
 ///
 /// 文件不存在时，规范化其所在目录并保留原文件名，使占位标签的路径也能与已有路径比较；
-/// 所在目录同样无法规范化时返回原路径。
+/// 所在目录同样无法规范化时返回原路径，只去掉 Windows 上不必要的 `\\?\` 前缀，与文件建立之后的
+/// 写法一致。
 pub fn canonical_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = winc_config::files::canonicalize(path) {
         return canonical;
     }
 
     match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => winc_config::files::canonicalize(parent)
-            .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
+        (Some(parent), Some(name)) => winc_config::files::canonicalize(parent).map_or_else(
+            |_| winc_config::files::simplify_verbatim(path.to_path_buf()),
+            |parent| parent.join(name),
+        ),
         _ => path.to_path_buf(),
     }
 }
