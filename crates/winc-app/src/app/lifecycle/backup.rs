@@ -347,6 +347,7 @@ pub(crate) fn restore_prepared(
             if conflict {
                 restored.conflicts.push(doc.name().into_owned());
             }
+            let moved = moved.or(backup.path.filter(|_| doc.path.is_none()));
             restored.backups.push((doc.id, backup.file, moved));
             Some(index)
         };
@@ -593,7 +594,7 @@ impl App {
             }
             let revision = doc.revision;
             self.mark_written(id, file, revision, None);
-            // 原来的备份文件归已打开的那个文档使用，按路径已改变处理，下次写入自己的备份文件。
+            // 有路径的备份恢复成未命名文档后，下次写入自己的备份文件。
             if moved.is_some()
                 && let Some(written) = self.backup.written.get_mut(&id)
             {

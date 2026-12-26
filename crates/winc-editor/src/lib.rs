@@ -1109,6 +1109,7 @@ impl Editor {
             .as_ref()
             .zip(tree_from.file_name())
             .map(|(parent, name)| parent.join(name));
+        Document::detach_replaced(&mut self.documents, &from, &to);
         for doc in &mut self.documents {
             doc.moved_under(
                 &from,
@@ -1127,19 +1128,16 @@ impl Editor {
                 }
             }
         }
-        let moved: Vec<(PathBuf, PathBuf)> = self
-            .bookmarks
-            .keys()
-            .filter_map(|old| Some((old.clone(), rebase(old, &from, &to)?)))
-            .collect();
+        let relocated = |old: &PathBuf| rebase(old, &from, &to).map(|new| (old.clone(), new));
+        let moved: Vec<_> = self.bookmarks.keys().filter_map(relocated).collect();
         for (old, new) in moved {
             if let Some(marks) = self.bookmarks.remove(&old) {
                 self.bookmarks.insert(new, marks);
             }
         }
-        let moved: Vec<PathBuf> = self.folds.keys().cloned().collect();
-        for old in moved {
-            if let (Some(new), Some(folds)) = (rebase(&old, &from, &to), self.folds.remove(&old)) {
+        let moved: Vec<_> = self.folds.keys().filter_map(relocated).collect();
+        for (old, new) in moved {
+            if let Some(folds) = self.folds.remove(&old) {
                 self.folds.insert(new, folds);
             }
         }

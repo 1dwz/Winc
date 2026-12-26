@@ -41,6 +41,43 @@ fn stale_backups_are_removed_only_when_safe() {
 }
 
 #[test]
+fn renaming_over_a_deleted_file_keeps_both_drafts() {
+    use winc_backend::fs;
+
+    let root = std::env::temp_dir().join(backup::untitled_name());
+    fs::create_dir(&root).unwrap();
+    let (a, b) = (root.join("a.txt"), root.join("b.txt"));
+    let mut editor = Editor::default();
+    for (path, draft) in [(&a, "first"), (&b, "second")] {
+        fs::write(path, "disk").unwrap();
+        let index = editor.open(path);
+        let doc = &mut editor.documents[index];
+        doc.restore_draft(draft, doc.selection, false).unwrap();
+    }
+    let mut app = App::for_test(editor, winc_config::Config::default());
+    app.backup.root = Some(root.clone());
+    app.back_up_for_quit();
+    fs::remove_file(&a).unwrap();
+    fs::rename(&b, &a).unwrap();
+    app.editor.moved(&b, &a);
+    assert_eq!(app.editor.documents[0].path, None);
+    assert_eq!(
+        app.editor.documents[1].path,
+        Some(app.editor.document_path(&a))
+    );
+    app.back_up_for_quit();
+    drop(app);
+
+    let mut next = Editor::default();
+    let restored = restore_at_launch(&mut next, None, Some(&root));
+    assert_eq!(next.tabs().len(), 2);
+    assert_eq!(next.tabs()[0].text().rope().unwrap(), "first");
+    assert_eq!(next.tabs()[1].text().rope().unwrap(), "second");
+    drop(restored);
+    fs::remove_all(root).unwrap();
+}
+
+#[test]
 fn restoring_a_dirty_file_keeps_both_drafts_on_the_next_quit() {
     use winc_backend::fs;
 

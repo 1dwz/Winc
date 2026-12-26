@@ -474,14 +474,16 @@ impl Editor {
             }
             (Some(path), None) => {
                 let id = self.allocate_id();
-                self.documents
-                    .push(Document::missing(id, path.clone(), backup.mtime));
-                (Some(self.documents.len() - 1), false)
+                let doc = Document::missing(id, path.clone(), backup.mtime);
+                (Some(self.insert_tab(doc)), false)
             }
             (None, _) => (None, false),
         };
 
-        if let Some(index) = index {
+        // 几个备份的路径可能经符号链接指向同一个标签，已恢复的修改不覆盖。
+        if let Some(index) = index
+            && !self.documents[index].is_dirty()
+        {
             let doc = &mut self.documents[index];
             let restored = if has_disk_baseline {
                 doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)
