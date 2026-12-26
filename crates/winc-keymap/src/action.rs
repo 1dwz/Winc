@@ -553,8 +553,6 @@ pub enum Action {
     /// 把剪贴板粘贴到终端（见 `App::terminal_paste`）。
     TerminalPaste,
     NewTerminal,
-    /// 在内置终端的标签中运行 pi，并把当前窗口的上下文交给它（见 `App::open_ai_terminal`）。
-    OpenAiTerminal,
     /// 在当前编辑器窗格新建终端，不打开终端面板（见 `App::new_editor_terminal`）。
     NewEditorTerminal,
     /// 选一台 SSH 主机，在其上新建终端，不打开远端目录（见 `App::open_terminal_host_picker`）。

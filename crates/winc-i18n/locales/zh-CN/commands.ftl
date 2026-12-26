@@ -366,7 +366,6 @@ cmd-clear-terminal = 终端：清除
 cmd-terminal-copy = 终端：复制
 cmd-terminal-paste = 终端：粘贴
 cmd-new-terminal = 新建终端
-cmd-open-ai-terminal = 在内置终端中打开 AI（pi）
 cmd-close-terminal = 终端：关闭标签页
 cmd-next-terminal = 终端：下一个标签页
 cmd-previous-terminal = 终端：上一个标签页

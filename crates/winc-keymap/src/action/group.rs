@@ -350,7 +350,6 @@ impl Action {
             | TerminalCopy
             | TerminalPaste
             | NewTerminal
-            | OpenAiTerminal
             | NewEditorTerminal
             | NewSshTerminal
             | CloseTerminal
@@ -458,7 +457,6 @@ impl Action {
             | Action::TerminalCopy
             | Action::TerminalPaste
             | Action::NewTerminal
-            | Action::OpenAiTerminal
             | Action::NewEditorTerminal
             | Action::NewSshTerminal
             | Action::CloseTerminal

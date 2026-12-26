@@ -21,7 +21,6 @@ use winc_layout::Setting;
 use super::editor::PromptKind;
 use super::{App, Focus, NoticeAction, NoticeKind, UserEvent};
 
-pub(super) mod bridge;
 mod includes;
 
 /// 行内 AI 编辑与终端 AI 会话的状态。
@@ -32,8 +31,6 @@ pub(crate) struct AiState {
     inline: Option<Inline>,
     /// 后台请求的结果通道：发送端交给工作线程，接收端由界面线程轮询。
     results: (Sender<Outcome>, Receiver<Outcome>),
-    /// 与在内置终端中运行的 pi 交换上下文（见 `ai/bridge.rs`）。
-    pub(super) bridge: bridge::Bridge,
     /// 引用文件（AutoHotkey 的 `#Include`）内容的缓存。
     includes: includes::Includes,
 }
@@ -44,7 +41,6 @@ impl Default for AiState {
             next: 0,
             inline: None,
             results: channel(),
-            bridge: Default::default(),
             includes: Default::default(),
         }
     }
@@ -79,9 +75,6 @@ pub(super) struct Proposal {
     edits: Vec<InlineEdit>,
     /// 差异标签的文档编号。
     view: DocumentId,
-    /// 来自终端会话的提案的编号（结果写入会话目录的 `results/<编号>.json`）；模型直接生成的
-    /// 提案为 `None`。
-    bridge: Option<String>,
 }
 
 /// 后台行内编辑请求的结果。
@@ -105,7 +98,7 @@ impl App {
             return;
         }
         if let Some(Inline::Proposal(proposal)) = self.ai.inline.take() {
-            self.finish_proposal(&proposal, Rejection::Superseded);
+            self.finish_proposal(&proposal);
         }
         let Some(doc) = self.editor.active() else {
             self.flash(t!("ai-inline-no-document"));
@@ -320,16 +313,6 @@ impl App {
     ///
     /// 文档在请求期间被修改时以现在的文字为准：修改的原文仍能唯一找到才提出提案。
     fn propose_inline(&mut self, doc: DocumentId, reply: &str) -> Result<(), String> {
-        self.propose_inline_for(doc, reply, None)
-    }
-
-    /// 同 [`App::propose_inline`]，`bridge` 是来自终端会话的提案的编号。
-    pub(super) fn propose_inline_for(
-        &mut self,
-        doc: DocumentId,
-        reply: &str,
-        bridge: Option<String>,
-    ) -> Result<(), String> {
         let edits = ai::parse_inline_edits(reply)
             .map_err(|error| t!("ai-inline-bad-reply", reason = describe_inline(error)))?;
         if edits.is_empty() {
@@ -375,7 +358,6 @@ impl App {
             revision,
             edits,
             view: view_id,
-            bridge,
         }));
         self.set_focus(Focus::Editor);
         self.relayout();
@@ -412,17 +394,11 @@ impl App {
         let Some(Inline::Proposal(proposal)) = self.ai.inline.take() else {
             return;
         };
-        let verdict = match self.apply_proposal(&proposal) {
-            Ok(count) => {
-                self.flash(t!("ai-inline-applied", count = count));
-                Rejection::Applied(count)
-            }
-            Err(message) => {
-                self.notify(NoticeKind::Warning, message.clone());
-                Rejection::Failed(message)
-            }
-        };
-        self.finish_proposal(&proposal, verdict);
+        match self.apply_proposal(&proposal) {
+            Ok(count) => self.flash(t!("ai-inline-applied", count = count)),
+            Err(message) => self.notify(NoticeKind::Warning, message),
+        }
+        self.finish_proposal(&proposal);
     }
 
     /// `Esc`：拒绝提案，关闭差异标签，不改动文档。
@@ -431,7 +407,7 @@ impl App {
             return;
         };
         self.flash(t!("ai-inline-rejected"));
-        self.finish_proposal(&proposal, Rejection::Rejected);
+        self.finish_proposal(&proposal);
     }
 
     /// 差异标签被用户关闭或提案作废时丢弃提案。
@@ -441,7 +417,7 @@ impl App {
             _ => false,
         };
         if stale && let Some(Inline::Proposal(proposal)) = self.ai.inline.take() {
-            self.finish_proposal(&proposal, Rejection::Rejected);
+            self.finish_proposal(&proposal);
         }
     }
 
@@ -475,8 +451,8 @@ impl App {
         Ok(proposal.edits.len())
     }
 
-    /// 关闭提案的差异标签，回到要修改的文档；来自终端会话的提案把结果写回结果文件。
-    fn finish_proposal(&mut self, proposal: &Proposal, verdict: Rejection) {
+    /// 关闭提案的差异标签，回到要修改的文档。
+    fn finish_proposal(&mut self, proposal: &Proposal) {
         self.close_inline_view(proposal);
         // 回到被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签（返回标签序号），不切换
         // 活动标签；平着关闭排在最后的差异标签时，活动标签会先落到相邻的标签上。
@@ -488,7 +464,6 @@ impl App {
         {
             self.activate_tab(index);
         }
-        self.report_bridge(proposal, verdict);
         self.relayout();
         self.request_redraw();
     }
@@ -505,18 +480,6 @@ impl App {
         };
         self.editor.close(index);
     }
-}
-
-/// 提案的结果：应用了几处修改、被拒绝，或无法应用及原因。
-pub(super) enum Rejection {
-    /// 已应用，附修改的处数。
-    Applied(usize),
-    /// 用户拒绝，或差异标签已关闭。
-    Rejected,
-    /// 新的指示替换了旧提案。
-    Superseded,
-    /// 无法应用及原因。
-    Failed(String),
 }
 
 /// 返回修改无法定位或应用的原因（用于提示条的文字）。

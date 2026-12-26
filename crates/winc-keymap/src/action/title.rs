@@ -379,7 +379,6 @@ impl Action {
             TerminalCopy => t!("cmd-terminal-copy"),
             TerminalPaste => t!("cmd-terminal-paste"),
             NewTerminal => t!("cmd-new-terminal"),
-            OpenAiTerminal => t!("cmd-open-ai-terminal"),
             NewEditorTerminal => t!("cmd-new-editor-terminal"),
             NewSshTerminal => t!("cmd-new-ssh-terminal"),
             CloseTerminal => t!("cmd-close-terminal"),

@@ -83,8 +83,8 @@ pub use requires::{
     MAX_REQUIREMENT_MESSAGE_CHARS, MAX_REQUIREMENTS, Requirement, Wanted, merged, setting_program,
 };
 pub use server::{
-    AHK2_SERVER, Companion, Loads, NpmPackage, PROJECT_PYTHON, Peer, RootMarkers, RootPick, SERVER_PACKAGE,
-    Server, ServerInstall, Servers, builtin_servers, fill, server_name,
+    AHK2_SERVER, Companion, Loads, NpmPackage, PROJECT_PYTHON, Peer, RootMarkers, RootPick,
+    SERVER_PACKAGE, Server, ServerInstall, Servers, builtin_servers, fill, server_name,
 };
 pub(crate) use settings::valid_key;
 pub use settings::{Setting, SettingType, expand_home, setting_text};

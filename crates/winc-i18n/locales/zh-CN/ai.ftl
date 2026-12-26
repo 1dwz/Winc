@@ -1,4 +1,4 @@
-## 行内 AI 编辑与在终端中运行 AI 会话（pi）的文案。
+## 行内 AI 编辑的文案。
 
 ## 行内 AI 编辑的输入条
 
@@ -19,14 +19,11 @@ ai-inline-failed = 无法生成修改：{ $error }
 ai-inline-bad-reply = 模型的回答无法使用：{ $reason }
 ai-inline-empty-edits = 模型没有给出修改
 ai-inline-empty-reply = 模型未返回内容
-ai-inline-busy = Winc 还有一份 AI 提案在等待确认，请先处理它
-ai-inline-not-open = 要修改的文件没有在 Winc 中打开
 ai-inline-no-change = 模型给出的修改没有改变文本
 ai-inline-changed = 文档在请求期间被修改，AI 建议已放弃
 ai-inline-review = AI 建议：Enter 接受 · Esc 拒绝
 ai-inline-applied = 已应用 AI 的修改（{ $count } 处）
 ai-inline-rejected = 已拒绝 AI 建议
-ai-inline-superseded = 被新的 AI 请求替换
 ai-inline-document-closed = 要修改的文档已关闭
 
 ## 修改无法定位或应用的原因
@@ -43,7 +40,3 @@ ai-inline-error-overlap = 模型给出的修改范围互相重叠
 ai-inline-diff-title = AI 编辑：{ $name }
 ai-inline-side-before = 当前
 ai-inline-side-after = AI 建议
-
-## 在内置终端中运行 pi
-
-ai-terminal-title = AI (pi)

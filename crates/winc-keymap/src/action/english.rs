@@ -365,7 +365,6 @@ impl Action {
             TerminalCopy => "Terminal: Copy",
             TerminalPaste => "Terminal: Paste",
             NewTerminal => "New Terminal",
-            OpenAiTerminal => "Open AI Terminal (pi)",
             CloseTerminal => "Terminal: Close Tab",
             NextTerminal => "Terminal: Next Tab",
             PreviousTerminal => "Terminal: Previous Tab",

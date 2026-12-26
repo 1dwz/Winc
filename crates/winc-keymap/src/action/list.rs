@@ -355,7 +355,6 @@ pub const ACTIONS: &[Action] = {
         ShowDebugPanel,
         SendHttpRequest,
         NewTerminal,
-        OpenAiTerminal,
         ClearTerminal,
         TerminalCopy,
         TerminalPaste,

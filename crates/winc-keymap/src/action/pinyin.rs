@@ -503,7 +503,6 @@ impl Action {
             ToggleReadOnly => "qiehuanzhidu qhzd",
             ToggleReadOnlyAll => "qiehuanquanbuzhidu qhqbzd",
             InlineAi => "hangneibianji hnbj",
-            OpenAiTerminal => "zaineizhongduanzhongdakai znzdzdk",
         }
     }
 }

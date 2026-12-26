@@ -1,4 +1,4 @@
-## Inline AI edit and running an AI session (pi) in the built-in terminal.
+## Inline AI edit messages.
 
 ## Prompt bar of the inline AI edit
 
@@ -19,14 +19,11 @@ ai-inline-failed = Couldn’t generate the edit: { $error }
 ai-inline-bad-reply = The model’s reply could not be used: { $reason }
 ai-inline-empty-edits = The model proposed no edits
 ai-inline-empty-reply = The model returned no content
-ai-inline-busy = Another AI proposal is waiting for confirmation in Winc; handle it first
-ai-inline-not-open = The file to edit is not open in Winc
 ai-inline-no-change = The model’s edits do not change the text
 ai-inline-changed = The document changed while waiting; the AI edit was discarded
 ai-inline-review = AI suggestion: Enter to accept · Esc to reject
 ai-inline-applied = Applied the AI edit ({ $count } edits)
 ai-inline-rejected = Rejected the AI suggestion
-ai-inline-superseded = Replaced by a new AI request
 ai-inline-document-closed = The document to edit was closed
 
 ## Why an edit could not be located or applied
@@ -43,7 +40,3 @@ ai-inline-error-overlap = the proposed edits overlap
 ai-inline-diff-title = AI Edit: { $name }
 ai-inline-side-before = Current
 ai-inline-side-after = AI Suggestion
-
-## Running pi in the built-in terminal
-
-ai-terminal-title = AI (pi)

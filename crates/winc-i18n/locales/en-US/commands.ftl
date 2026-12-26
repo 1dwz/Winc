@@ -366,7 +366,6 @@ cmd-clear-terminal = Terminal: Clear
 cmd-terminal-copy = Terminal: Copy
 cmd-terminal-paste = Terminal: Paste
 cmd-new-terminal = New Terminal
-cmd-open-ai-terminal = Open AI (pi) in Terminal
 cmd-close-terminal = Terminal: Close Tab
 cmd-next-terminal = Terminal: Next Tab
 cmd-previous-terminal = Terminal: Previous Tab

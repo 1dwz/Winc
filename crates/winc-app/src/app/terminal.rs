@@ -843,11 +843,9 @@ impl App {
         self.new_terminal_tab_with(cwd, None);
     }
 
-    /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。标签带上窗口的会话环境
-    /// 变量（见 [`App::bridge_env`]），在里面启动的 pi 能读到 Winc 的上下文。
+    /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。
     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
-        let env = self.bridge_env();
-        self.new_terminal_tab_env(cwd, shell, env);
+        self.new_terminal_tab_env(cwd, shell, Vec::new());
     }
 
     /// 在 `cwd` 用 `shell` 新建一个终端标签，启动时带上额外的环境变量 `env`（`None` 的 shell 是
