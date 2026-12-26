@@ -451,7 +451,7 @@ fn detached_page_edits_survive_exit_and_pending_discard() {
     app.code_fake_start(other, "test");
     let live = file_page(&mut app, other, "live.py");
     app.page_dirty(other, "list", live, true, (None, None), None);
-    app.request_close(CloseRequest::CloseFolder);
+    app.request_close(CloseRequest::CloseFolder(None));
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.page_request_pending(live));
     app.activate_tab(app.editor.index_of(tab).unwrap());
@@ -771,7 +771,7 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
     app.open_path(&text_path);
     let text = app.editor.active().unwrap().id;
     app.run(winc_editor::Command::Insert("explicitly discarded ".into()));
-    app.request_close(CloseRequest::CloseFolder);
+    app.request_close(CloseRequest::CloseFolder(None));
     assert!(app.closing.prompt.is_some());
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.page_request_pending(a));
