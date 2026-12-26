@@ -1154,6 +1154,13 @@ pub fn create_at(
 /// `\`、`..\` 和盘符在 `join` 之后会指到 `base` 之外，按 `/` 检查名字发现不了。
 fn below(base: &Path, path: &Path) -> Option<usize> {
     let rest = path.strip_prefix(base).ok()?;
+    if let Some(at) = winc_backend::locate(path)
+        && at.path.contains(&b'\\')
+        && winc_backend::remote::host(&at.target)
+            .is_some_and(winc_backend::remote::Host::is_windows)
+    {
+        return None;
+    }
     let mut depth = 0;
     for part in rest.components() {
         if !matches!(part, std::path::Component::Normal(_)) {
