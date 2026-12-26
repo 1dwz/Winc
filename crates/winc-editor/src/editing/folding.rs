@@ -846,9 +846,6 @@ impl EditBuffer for Tracked<'_> {
             let last = self
                 .text
                 .line_of((start + removed).min(self.text.end_pos()));
-            let delta = inserted.matches('\n').count() as isize - (last - first) as isize;
-            self.parked
-                .edit(start, removed, inserted.chars().count(), (first, delta));
             (first, last)
         });
         self.text.replace(start, removed, inserted);
@@ -871,6 +868,8 @@ impl EditBuffer for Tracked<'_> {
                 .edit_wrap(&*self.text, lines, (&*self.whole, inlays));
         }
         if let Some((first, old_last)) = parked_lines {
+            self.parked
+                .edit(start, removed, inserted.chars().count(), (first, delta));
             let lines = (first, old_last, old_last.saturating_add_signed(delta));
             let inlays = Some(&*self.inlays);
             self.parked
