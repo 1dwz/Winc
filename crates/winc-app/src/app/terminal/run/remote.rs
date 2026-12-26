@@ -29,10 +29,16 @@ pub(super) fn host_kind(root: &Path) -> Option<ShellKind> {
 
 /// 返回在远端主机上的目录 `root` 中运行 `config` 的启动方式，`root` 在本机时返回 `None`。
 ///
-/// 工作目录按那台主机上的路径解析：相对路径相对于 `root`，以 `/` 开头的是那台主机上的绝对路径。
+/// 工作目录按那台主机上的路径解析：相对路径相对于 `root`，以 `/` 开头的和 Windows
+/// 主机上带盘符的是那台主机上的绝对路径。
 pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
-    let dir = winc_backend::resolve(root, config.cwd.as_deref().unwrap_or("."))?;
-    let at = winc_backend::locate(&dir)?;
+    let cwd = config.cwd.as_deref().unwrap_or(".");
+    let at = winc_backend::locate(root)?;
+    let windows = winc_backend::remote::host(&at.target).is_some_and(Host::is_windows);
+    let at = match winc_backend::host_path::from_windows_text(cwd).filter(|_| windows) {
+        Some(path) => Location { path, ..at },
+        None => winc_backend::locate(&winc_backend::resolve(root, cwd)?)?,
+    };
     let command = match host_kind(root)? {
         ShellKind::PowerShell => powershell(&at, config),
         ShellKind::Cmd => cmd(&at, config),
@@ -73,14 +79,14 @@ fn windows_dir(at: &Location) -> Option<String> {
 }
 
 /// 登录 shell 为 PowerShell 时的远端命令：先设置变量（见 [`host_env::powershell_env`]），再用
-/// `Set-Location` 进入目录，最后是命令行，由登录的 PowerShell 直接执行。
+/// `Set-Location` 进入目录，最后是命令行，由登录的 PowerShell 直接执行。无法进入目录时不执行。
 fn powershell(at: &Location, config: &RunConfig) -> String {
     let env = host_env::powershell_env(&at.target, &config.env, true);
     let line = command_line(config, ShellKind::PowerShell);
     match windows_dir(at) {
         Some(dir) => {
             let dir = quote(&dir, ShellKind::PowerShell);
-            format!("{env}Set-Location -LiteralPath {dir}; {line}")
+            format!("{env}Set-Location -ErrorAction Stop -LiteralPath {dir}; {line}")
         }
         None => format!("{env}{line}"),
     }

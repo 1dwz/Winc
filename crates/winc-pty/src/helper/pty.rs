@@ -45,10 +45,8 @@ pub struct Command<'a> {
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
     pub size: Size,
-    /// 启动前终端中已有预填内容（恢复的历史输出或横幅）：Unix 伪终端天然从当前光标继续输出，
-    /// 不使用该字段；保留与 Windows 实现一致的签名。
-    #[allow(dead_code)]
-    pub inherit_cursor: bool,
+    /// 运行命令时必须进入指定的工作目录。
+    pub require_cwd: bool,
 }
 
 fn cstring(bytes: &[u8]) -> io::Result<CString> {
@@ -205,6 +203,7 @@ impl Pty {
                     slave.as_raw_fd(),
                     error_write.as_raw_fd(),
                     &cwd,
+                    command.require_cwd,
                     &program,
                     &argv_ptrs,
                     &env_ptrs,
@@ -217,7 +216,7 @@ impl Pty {
         let mut errno = [0u8; 4];
         let read = read_full(error_read.as_raw_fd(), &mut errno);
         if read == 4 {
-            // exec 失败，子进程已经 _exit，回收掉。
+            // 切换目录或执行程序失败，子进程已经退出，回收掉。
             let mut status = 0;
             // SAFETY: `pid` 是上面 `fork` 成功返回的子进程，还没有被回收；`status` 指向本地变量。
             unsafe { libc::waitpid(pid, &mut status, 0) };
@@ -468,6 +467,7 @@ unsafe fn child(
     slave: RawFd,
     error: RawFd,
     cwd: &CString,
+    require_cwd: bool,
     program: &CString,
     argv: &[*const libc::c_char],
     env: &[*const libc::c_char],
@@ -501,9 +501,10 @@ unsafe fn child(
         if slave > 2 {
             libc::close(slave);
         }
-        // 目录不在了时留在辅助进程的目录里，shell 仍然可用。
-        libc::chdir(cwd.as_ptr());
-        libc::execve(program.as_ptr(), argv.as_ptr(), env.as_ptr());
+        // 交互式 shell 在目录消失后仍可使用，运行配置中的命令不能在其他目录中执行。
+        if libc::chdir(cwd.as_ptr()) == 0 || !require_cwd {
+            libc::execve(program.as_ptr(), argv.as_ptr(), env.as_ptr());
+        }
 
         let errno = *errno_location();
         let bytes = errno.to_ne_bytes();

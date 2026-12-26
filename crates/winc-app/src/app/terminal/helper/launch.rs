@@ -72,8 +72,8 @@ fn on_another_host(root: Option<&std::path::Path>, path: &std::path::Path) -> bo
         && !root.is_some_and(|root| path.starts_with(root))
 }
 
-/// 把终端中的路径 `path` 转换为编辑器使用的路径：打开的目录 `root` 在远端主机上时，`/` 开头的
-/// 路径是那台主机上的路径；位于 WSL 发行版中时属于同一发行版。其余路径原样返回。
+/// 把终端中的路径 `path` 转换为编辑器使用的路径。远端终端中以 `/` 开头的路径和 Windows
+/// 主机上的盘符绝对路径都属于该主机。相对路径由调用方按命令的工作目录解析。
 ///
 /// 已经是远端主机上的路径时原样返回：标签记下的目录、恢复的现场都是换算过的，Unix 上这种路径
 /// 同样以 `/` 开头，再换算一次会指向错误的位置。来自终端输出的路径经 [`reported_path`] 换算。
@@ -81,11 +81,21 @@ pub(in crate::app) fn terminal_path(root: &std::path::Path, path: PathBuf) -> Pa
     if winc_backend::is_remote(&path) {
         return path;
     }
-    let bytes = os_bytes(path.as_os_str());
-    match winc_backend::locate(root) {
-        Some(at) if bytes.first() == Some(&b'/') => winc_backend::virtual_path(&at.target, &bytes),
-        _ => path,
+    let Some(at) = winc_backend::locate(root) else {
+        return path;
+    };
+    if path.as_os_str().as_encoded_bytes().starts_with(b"/") {
+        return winc_backend::virtual_path(&at.target, &os_bytes(path.as_os_str()));
     }
+    if let Some(text) = path.to_str()
+        && text.as_bytes().get(1) == Some(&b':')
+        && winc_backend::remote::host(&at.target)
+            .is_some_and(winc_backend::remote::Host::is_windows)
+        && let Some(wire) = winc_backend::host_path::from_windows_text(text)
+    {
+        return winc_backend::virtual_path(&at.target, &wire);
+    }
+    path
 }
 
 /// shell 集成脚本放在哪里（配置目录下的 `shell`）；`terminal.shellIntegration` 关了时不注入。

@@ -660,6 +660,8 @@ impl Helper {
             program.clone()
         };
 
+        #[cfg(unix)]
+        let require_cwd = !banner.is_empty() && !cwd.is_empty();
         // 没给目录时从家目录开始。
         let cwd = if cwd.is_empty() {
             lookup(&env, pty::HOME).unwrap_or(b"/")
@@ -673,6 +675,9 @@ impl Helper {
             cwd,
             env: &env,
             size,
+            #[cfg(unix)]
+            require_cwd,
+            #[cfg(windows)]
             inherit_cursor: !replay.is_empty() || !banner.is_empty(),
         };
         match Pty::spawn(&command) {

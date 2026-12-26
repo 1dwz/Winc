@@ -197,8 +197,11 @@ impl App {
         // 不换算会在本机启动 shell。
         let dirs: Vec<PathBuf> = (session.tabs.iter())
             .map(|dir| match &root {
-                Some(root) => helper::terminal_path(root, dir.clone()),
-                None => dir.clone(),
+                // Windows 上带盘符的目录属于本机的终端。
+                Some(root) if !cfg!(windows) || !dir.is_absolute() => {
+                    helper::terminal_path(root, dir.clone())
+                }
+                _ => dir.clone(),
             })
             .collect();
         t.want = dirs.iter().map(|p| os_bytes(p.as_os_str())).collect();

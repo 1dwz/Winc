@@ -134,7 +134,8 @@ impl App {
         let (cwd, command) = match &tab.run {
             Some(entry) => {
                 let config = &entry.config;
-                let cwd = config.cwd.as_ref().map(|cwd| entry.folder.join(cwd));
+                let cwd =
+                    (config.cwd.as_ref()).map(|cwd| winc_editor::host::resolve(&entry.folder, cwd));
                 let cwd = cwd.unwrap_or_else(|| entry.folder.clone());
                 (Some(cwd), config.command.clone())
             }
