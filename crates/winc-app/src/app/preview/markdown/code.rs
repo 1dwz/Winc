@@ -38,8 +38,7 @@ impl App {
         }) {
             return false;
         }
-        let text = |l| crate::app::preview::line_text(rope, l);
-        let current = text(line);
+        let current = crate::app::preview::line_text(rope, line);
         let (before, after) =
             current.split_at((caret - rope.line_to_byte(line)).min(current.len()));
         let before = format!("{before}{}", mark.unwrap_or_default());
@@ -48,12 +47,8 @@ impl App {
         {
             return false;
         }
-        // 当前行不是开围栏时，不读取其后的全部各行。
-        if fence(&before, after, std::iter::empty()).is_none() {
-            return false;
-        }
-        let below: Vec<String> = (line + 1..rope.len_lines()).map(text).collect();
-        let Some((head, tail)) = fence(&before, after, below.iter().map(String::as_str)) else {
+        let below = rope.lines_at(line + 1).map(std::borrow::Cow::<str>::from);
+        let Some((head, tail)) = fence(&before, after, below) else {
             return false;
         };
         // 分两次插入：换行符按文档的行尾风格生成，光标停在两段文字之间。
