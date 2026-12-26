@@ -798,7 +798,12 @@ pub fn fence<'a>(
         return None;
     }
     let body = body.trim_end();
-    let strip = |line: &'a str| line.trim_start_matches([' ', '\t', '>']);
+    let quotes = depth(p.quote);
+    // 引用层数少于开围栏的行不在这段代码之内。
+    let strip = |line: &'a str| {
+        let (at, found) = super::cells::strip_quote_prefix(line, quotes);
+        (found == quotes).then(|| line[at..].trim_start_matches([' ', '\t']))
+    };
     let fence = if body == "$$" {
         let closed = below
             .take_while(|l| !l.trim().is_empty())
@@ -809,7 +814,7 @@ pub fn fence<'a>(
         let marker = &body[..n];
         let c = body.chars().next()?;
         let closed = below
-            .map(strip)
+            .map_while(strip)
             .find(|l| l.starts_with(marker))
             .is_some_and(|l| l.trim_end().chars().all(|x| x == c));
         (!closed).then(|| marker.to_owned())?
