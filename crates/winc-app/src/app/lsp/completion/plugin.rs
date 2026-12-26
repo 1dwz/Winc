@@ -16,7 +16,7 @@ use crate::app::plugins::code::completion::{
 #[derive(Clone)]
 pub(super) enum Source {
     /// 语言服务器及其位置编码。
-    Server(ServerKey, PositionEncoding),
+    Server(Rc<ServerKey>, PositionEncoding),
     /// 代码插件，值为插件标识。
     Plugin(Arc<str>),
 }
@@ -606,6 +606,9 @@ impl App {
         if offers.is_empty() {
             return;
         }
+        // 并入候选会改变下标，旧序号的说明应答不再适用。
+        completion.serial += 1;
+        list.serial = completion.serial;
         let mut slots = take_slots(list);
         slots.retain(|slot| match &slot.source {
             Source::Plugin(name) => !offers.iter().any(|offer| offer.plugin == *name),
