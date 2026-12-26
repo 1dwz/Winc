@@ -353,11 +353,14 @@ impl App {
         self.waiting_changes_tick(now)
     }
 
-    /// 间隔已过时处理文件树和文件表暂存的变化，返回下一次需要检查的时刻。
+    /// 间隔已过时处理文件树、文件表和插件暂存的变化，返回下一次需要检查的时刻。
     fn waiting_changes_tick(&mut self, now: Instant) -> Option<Instant> {
         let eager = self.file_index_shown();
         let index = self.overlays.picker.index.apply_queued(now, eager);
-        [self.scan_waiting(now), index].into_iter().flatten().min()
+        [self.scan_waiting(now), index, self.plugin_root_tick(now)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// 文件表的内容是否正在显示。
