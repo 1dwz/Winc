@@ -622,7 +622,7 @@ impl Vim {
             && host.mark(name).is_none()
         {
             let line = movement.motion == Motion::MarkLine;
-            if !host.app(AppCommand::GlobalMark { name, line }) {
+            if !self.hand_over(host, AppCommand::GlobalMark { name, line }) {
                 self.error(host, Message::NoMark(name));
             }
             return;
@@ -962,6 +962,9 @@ impl Vim {
                 self.join_lines(shared, host, command, action == Action::JoinLines);
             }
             Action::Undo | Action::Redo => {
+                if self.blocked(host) {
+                    return;
+                }
                 let times = command.count.unwrap_or(1);
                 // 重做之后光标回到修改之前所在的行与列，而不是修改之后的位置；该行已不存在时
                 // 放在最后一行的行首。

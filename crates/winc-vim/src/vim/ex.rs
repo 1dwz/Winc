@@ -330,6 +330,9 @@ impl Vim {
                     Action::Redo
                 };
                 self.act(shared, host, with_register(None), action, None);
+                if self.failed {
+                    return Err(Failed);
+                }
             }
             _ => self.ex_app(host, line, given, args)?,
         }
