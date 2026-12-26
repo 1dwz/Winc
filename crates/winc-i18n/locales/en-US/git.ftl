@@ -588,6 +588,7 @@ git-partial-link = “{ $name }” is a symbolic link, so its changes can only b
 git-discard-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially discarded
 git-rollback-nothing-unstaged = No unstaged changes to roll back
 git-rollback-occupied = Rolling back would overwrite “{ $name }”. Move it somewhere else first.
+git-restore-occupied = “{ $name }” is where a folder has to be restored. Move it somewhere else first.
 git-stage-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially staged
 git-stage-failed = Couldn’t update the staging area: { $error }
 git-stage-nothing = The current file has no unstaged changes
