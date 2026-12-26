@@ -414,7 +414,7 @@ impl Helper {
         let kills = self.closing.iter().filter_map(|c| c.kill_at);
         let stops = (self.tabs.values()).filter_map(|t| t.stopping.map(|(_, at)| at));
         let jobs = (self.closing.iter())
-            .filter(|c| c.reaped && c.job.is_some())
+            .filter(|c| c.reaped)
             .map(|_| now + JOB_POLL);
         let processes = (self.tabs.values())
             .filter(|t| t.process_due)
@@ -775,11 +775,11 @@ impl Helper {
             tab.input.clear();
             pty.hang_up_group();
             if let Some(pty) = tab.pty.take()
-                && let Some((Some(job), at)) = tab.stopping.take()
+                && let Some((job, at)) = tab.stopping.take()
             {
                 self.closing.push(Closing {
                     pty,
-                    job: Some(job),
+                    job,
                     reaped: true,
                     kill_at: Some(at),
                 });
@@ -800,14 +800,16 @@ impl Helper {
         }
     }
 
-    /// 释放 shell 和前台作业都已退出的关掉的终端。
+    /// 释放 shell 和前台作业都已退出的关掉的终端，shell 的进程组中还有进程时等到宽限期结束。
     ///
     /// 每一轮都看：只等 shell 时，忽略 SIGHUP 的作业还没等到 SIGKILL 就会漏掉；作业退出时没有
     /// SIGCHLD，不能只在 [`Helper::reap`] 里看。关闭的终端只有几个，`waitpid` 不阻塞。
     fn settle_closing(&mut self) {
         self.closing.retain_mut(|closing| {
             closing.reaped = closing.reaped || closing.pty.try_wait().is_some();
-            !closing.reaped || closing.job.is_some_and(pty::job_alive)
+            !closing.reaped
+                || closing.job.is_some_and(pty::job_alive)
+                || (closing.kill_at.is_some() && pty::job_alive(closing.pty.session()))
         });
     }
 
