@@ -25,7 +25,9 @@ pub use change::{
 pub use dir::{Entry, ReadDir, read_dir};
 pub use open::{Handle, Opened, open};
 pub(crate) use save::save_local;
-pub use save::{BeforeReplace, SaveError, SaveOptions, StagedSave, save, save_resolved};
+pub use save::{
+    BeforeReplace, SaveError, SaveOptions, StagedSave, link_target, save, save_resolved,
+};
 
 /// 远端文件一次读取最多返回的字节数（1 MiB）；分块读取远端文件时每块取这一长度，往返次数最少。
 pub const MAX_READ: u32 = remote::MAX_READ;

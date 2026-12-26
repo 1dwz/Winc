@@ -230,8 +230,7 @@ impl Backups {
             ("tab".to_owned(), number(tab)),
         ];
         if let Some(path) = &doc.path {
-            let path = path.to_string_lossy().into_owned();
-            fields.push(("path".to_owned(), Json::String(path)));
+            fields.push(("path".to_owned(), winc_config::files::tab_path_json(path)));
         }
         // 纪元之前的修改时间不记录：读取时只接受非负的秒数。
         if let Some(stamp) = doc.disk_mtime().filter(|stamp| stamp.secs >= 0) {
@@ -567,9 +566,7 @@ fn read_header(file: &Path) -> Option<Backup> {
         file: file.to_path_buf(),
         path: header
             .get("path")
-            .and_then(Json::as_str)
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from),
+            .and_then(winc_config::files::read_tab_path),
         body: first.len() as u64,
         mtime,
         selection: Selection::new(count("anchor")?, count("head")?),

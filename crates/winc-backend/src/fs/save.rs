@@ -418,9 +418,9 @@ fn write_local(
 /// 沿符号链接最多经过的层数（层）：与 Linux 解析路径时的上限（40）相同，超过时视为循环。
 const MAX_LINKS: usize = 40;
 
-/// `path` 是符号链接时，返回沿链接走到的第一个不是符号链接的路径（可以尚不存在）；`path`
-/// 不是符号链接、读不到链接或链接成环时返回 `None`。
-fn link_target(path: &Path) -> Option<std::path::PathBuf> {
+/// 沿本机符号链接 `path` 找到第一个不是符号链接的路径，目标可以尚不存在。
+/// `path` 不是符号链接、读不到链接或链接成环时返回 `None`。
+pub fn link_target(path: &Path) -> Option<std::path::PathBuf> {
     let is_link = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     if !is_link(path) {
         return None;

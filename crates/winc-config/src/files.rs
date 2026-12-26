@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::Json;
 use winc_backend::local::restore_permissions;
 pub use winc_backend::local::{create_temporary, replace_file, sync_dir, sync_file};
 
@@ -134,6 +135,44 @@ pub fn user_config_root() -> Option<PathBuf> {
     user_config_dir().and_then(|dir| dir.parent().map(Path::to_path_buf))
 }
 
+/// 记录标签和备份的路径。无法表示为字符串的路径保留本机的字节或宽字符。
+pub fn tab_path_json(path: &Path) -> Json {
+    if let Some(text) = path.to_str() {
+        return Json::String(text.to_owned());
+    }
+    #[cfg(unix)]
+    let units = path.as_os_str().as_encoded_bytes().iter().copied();
+    #[cfg(windows)]
+    let units = std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str());
+    let raw = units.map(|n| Json::Number(f64::from(n))).collect();
+    Json::object([(std::env::consts::FAMILY, Json::Array(raw))])
+}
+
+/// 读回 [`tab_path_json`] 记录的非空路径，仅在相同的系统系列上还原原始编码。
+pub fn read_tab_path(value: &Json) -> Option<PathBuf> {
+    if let Some(text) = value.as_str() {
+        return (!text.is_empty()).then(|| PathBuf::from(text));
+    }
+    #[cfg(unix)]
+    type Unit = u8;
+    #[cfg(windows)]
+    type Unit = u16;
+    let raw = value.get(std::env::consts::FAMILY)?.as_array()?;
+    let unit = |v: &Json| {
+        let n = v.as_number()?;
+        (n > 0.0 && n <= f64::from(Unit::MAX) && n.fract() == 0.0).then_some(n as Unit)
+    };
+    let units = raw.iter().map(unit).collect::<Option<Vec<_>>>()?;
+    if units.is_empty() {
+        return None;
+    }
+    #[cfg(unix)]
+    let name: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(units);
+    #[cfg(windows)]
+    let name: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&units);
+    Some(PathBuf::from(name))
+}
+
 /// 规范化路径：解开符号链接、`.` 和 `..`，规则同 [`std::fs::canonicalize`]。
 ///
 /// Windows 上 [`std::fs::canonicalize`] 返回带 `\\?\` 前缀的路径：该前缀显示出来不直观，其他程序
@@ -215,7 +254,12 @@ pub(crate) fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> std::io:
 fn write_atomic_as(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
 
-    let path = canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // 链接指向的文件尚不存在时写到它指向的位置，那里的目录也不存在时替换链接本身。
+    let path = canonicalize(path).unwrap_or_else(|_| {
+        winc_backend::fs::link_target(path)
+            .filter(|target| target.parent().is_some_and(Path::is_dir))
+            .unwrap_or_else(|| path.to_path_buf())
+    });
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = path

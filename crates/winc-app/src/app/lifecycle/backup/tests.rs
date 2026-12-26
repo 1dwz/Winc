@@ -108,6 +108,30 @@ fn restoring_a_dirty_file_keeps_both_drafts_on_the_next_quit() {
     fs::remove_all(root).unwrap();
 }
 
+#[test]
+fn session_and_backup_keep_the_exact_non_unicode_save_target() {
+    #[cfg(unix)]
+    let name: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
+    #[cfg(windows)]
+    let name: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xd800]);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(name);
+    let mut doc = Document::missing(DocumentId(1), path.clone(), None);
+    doc.restore_draft("draft", doc.selection, false).unwrap();
+    let backups = Backups::new(root.path(), None);
+    backups.snapshot(&doc, "", 0).unwrap().write().unwrap();
+    assert_eq!(backups.read_all()[0].path.as_deref(), Some(path.as_path()));
+
+    let mut state = winc_config::State::default();
+    state.set_session(Session {
+        folder: root.path().to_owned(),
+        tabs: vec![Tab::File(path.clone())],
+        ..Session::default()
+    });
+    let loaded = winc_config::State::parse(&state.to_json());
+    assert_eq!(loaded.sessions[0].tabs, [Tab::File(path)]);
+}
+
 fn editor_group(pane: usize, tab: usize, active: bool) -> winc_config::TerminalGroup {
     winc_config::TerminalGroup {
         other_dock: false,
