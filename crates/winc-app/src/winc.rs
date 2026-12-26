@@ -662,14 +662,14 @@ impl Winc {
             app.config_notice(source.user_config_problems());
             app.inherit_config(source);
         }
+        app.link.key = Some(key);
+        app.link.shared = Rc::clone(&self.shared);
+        self.shared.lsp_policy(&app.state);
         if app.plugins_wanted()
             && let Some(catalog) = &self.plugin_catalog
         {
             app.receive_plugins(Some(Arc::clone(catalog)));
         }
-        app.link.key = Some(key);
-        app.link.shared = Rc::clone(&self.shared);
-        self.shared.lsp_policy(&app.state);
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);

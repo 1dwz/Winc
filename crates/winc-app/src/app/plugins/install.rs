@@ -1279,15 +1279,30 @@ impl App {
                 if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
+                let official_tools = !replaced_locally
+                    && official::is_official(&id)
+                    && source.as_ref().is_some_and(official::is_ours);
+                if moved && official_tools && self.config.plugins_active.remove(&id).is_some() {
+                    self.save_config();
+                    self.refresh_plugins();
+                }
+                let active_full = self.config.plugins_active.get(&id) == Some(&true);
                 let carry_id = id.clone();
                 let carry_version = version.clone();
                 let carry_permissions = permissions.clone();
                 self.update_state(move |state| {
-                    if moved || replaced_locally {
+                    if moved && official_tools {
+                        // 从官方市场安装的官方语言插件立即可提供工具，首次完整开启时仍须确认。
+                        state.approve_plugin(&carry_id, &carry_version, &carry_permissions);
+                    } else if moved || replaced_locally {
                         state.forget_plugin_approval(&carry_id);
-                    } else {
-                        // 同源更新沿用原有批准，已开启的插件不因此关闭；新声明的权限记为等待允许。
-                        state.carry_plugin_approval(&carry_id, &carry_version, &carry_permissions);
+                    } else if state
+                        .carry_plugin_approval(&carry_id, &carry_version, &carry_permissions)
+                        .is_none()
+                        && official_tools
+                        && !active_full
+                    {
+                        state.approve_plugin(&carry_id, &carry_version, &carry_permissions);
                     }
                     match source {
                         Some(source) => {

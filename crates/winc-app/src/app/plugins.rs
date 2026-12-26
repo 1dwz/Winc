@@ -341,7 +341,10 @@ fn manifest_text(path: &Path) -> Result<String, String> {
 fn read_manifest(folder: &Path) -> Result<Plugin, String> {
     let text = manifest_text(&folder.join("plugin.json"))?;
     let plugin = Plugin::parse(&text, winc_version::VERSION)?;
-    if !plugin.compatible && official::is_official(&plugin.id) {
+    if !plugin.compatible
+        && official::is_official(&plugin.id)
+        && winc_config::compare_versions(winc_version::VERSION, official::WINC).is_lt()
+    {
         return Plugin::parse(&text, official::WINC);
     }
     Ok(plugin)
@@ -694,6 +697,38 @@ impl App {
         }
     }
 
+    /// 取消插件值的输入状态、关闭按插件下标定位的右键菜单，并清理重置链接命中区。
+    pub(super) fn clear_plugin_ui_interaction(&mut self, cancel_editing: bool) {
+        self.hits
+            .reset_links
+            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
+        self.pointer.settings_plugin_pressed = None;
+        if cancel_editing
+            && self
+                .settings
+                .editing
+                .as_ref()
+                .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
+        {
+            self.settings_cancel_field();
+        }
+        if self.overlays.context_menu.as_ref().is_some_and(|menu| {
+            matches!(
+                menu.target,
+                MenuTarget::Plugin(_)
+                    | MenuTarget::CommunityPlugin(_)
+                    | MenuTarget::PluginChoice(_)
+                    | MenuTarget::Snippet(_)
+                    | MenuTarget::Language(_)
+                    | MenuTarget::AddLanguage(_)
+                    | MenuTarget::SkipOnSave
+            )
+        }) {
+            self.overlays.context_menu = None;
+            self.overlays.menu_button = None;
+        }
+    }
+
     /// 更新安装清单，再应用本窗口的项目设置和已批准的权限。
     pub(crate) fn receive_plugins(&mut self, catalog: Option<Arc<PluginCatalog>>) {
         let locale = crate::current_locale();
@@ -704,37 +739,10 @@ impl App {
                 Arc::new(catalog.relocalize(locale))
             }
         });
-        self.hits
-            .reset_links
-            .retain(|(setting, _)| !matches!(setting, Setting::PluginValue(..)));
-        self.pointer.settings_plugin_pressed = None;
         if self.plugins_used(catalog.as_deref()) {
             let page_kept = self.plugin_page_kept(catalog.as_deref());
-            if !page_kept
-                && self
-                    .settings
-                    .editing
-                    .as_ref()
-                    .is_some_and(|(setting, _)| matches!(setting, Setting::PluginValue(..)))
-            {
-                self.settings_cancel_field();
-            }
+            self.clear_plugin_ui_interaction(!page_kept);
             let new = self.plugins.is_none();
-            if self.overlays.context_menu.as_ref().is_some_and(|menu| {
-                matches!(
-                    menu.target,
-                    MenuTarget::Plugin(_)
-                        | MenuTarget::CommunityPlugin(_)
-                        | MenuTarget::PluginChoice(_)
-                        | MenuTarget::Snippet(_)
-                        | MenuTarget::Language(_)
-                        | MenuTarget::AddLanguage(_)
-                        | MenuTarget::SkipOnSave
-                )
-            }) {
-                self.overlays.context_menu = None;
-                self.overlays.menu_button = None;
-            }
             self.plugins.get_or_insert_with(Box::default).catalog = catalog;
             if let Some(index) = self.settings.listed.plugin_page
                 && !self.settings_searching()
@@ -748,6 +756,7 @@ impl App {
                 self.load_project_plugins();
             }
         } else {
+            self.clear_plugin_ui_interaction(true);
             self.close_plugin_module();
             if let Some(mut plugins) = self.plugins.take() {
                 self.remove_plugin_problems(plugins.problems);
@@ -980,6 +989,9 @@ impl App {
 
     /// 项目请求开启用户已关闭的插件、且用户没有对此做过决定时提示一次。
     fn ask_about_project_plugins(&mut self) {
+        if !self.plugins_enabled() {
+            return;
+        }
         let Some(plugins) = &mut self.plugins else {
             return;
         };

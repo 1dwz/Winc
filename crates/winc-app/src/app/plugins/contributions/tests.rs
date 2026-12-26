@@ -67,12 +67,12 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     for id in ["alpha", "beta"] {
         state.approve_plugin(id, "1.0.0", &[Permission::Process]);
     }
-    let (active, notes, _) = Contributions::collect(
-        &plugins,
-        &Config::default(),
-        &state,
-        Some(Platform::Windows),
-    );
+    let config = Config {
+        plugins_enabled: Some(true),
+        ..Default::default()
+    };
+    let (active, notes, _) =
+        Contributions::collect(&plugins, &config, &state, Some(Platform::Windows));
     let format = |platform| active.tool(Task::Format, "rust", Some(platform));
     assert_eq!(
         format(Platform::Macos).map(|(cmd, _)| cmd.as_str()),
@@ -160,8 +160,12 @@ fn a_plugin_server_replaces_the_official_one_without_a_conflict() {
         registry: None,
     };
     state.record_plugin_source("winc.python", source);
+    let config = Config {
+        plugins_enabled: Some(true),
+        ..Default::default()
+    };
     let platform = Some(Platform::LOCAL);
-    let (active, notes, _) = Contributions::collect(&plugins, &Config::default(), &state, platform);
+    let (active, notes, _) = Contributions::collect(&plugins, &config, &state, platform);
     let (commands, _) = tool_on(&active.lsp, "python", platform).unwrap();
     let command = |line: &str| winc_config::LspCommand::from(line.to_owned());
     assert_eq!(commands, &[command("first"), command("second")]);

@@ -300,6 +300,7 @@ impl Winc {
                     }
                     seq = self.refresh_plugin_watch();
                 } else if let Some(app) = self.recipient(to) {
+                    app.ensure_official_approval(id);
                     app.language_plugin_ready(id);
                 }
                 self.shared.official.finish(id, seq);
@@ -346,7 +347,8 @@ impl Winc {
         self.plugin_catalog = Some(Arc::clone(&catalog));
         for slot in &mut self.windows {
             slot.app.receive_plugins(Some(Arc::clone(&catalog)));
-            slot.app.official_plugins_settled();
+            slot.app.official_lsp_settled();
+            slot.app.request_redraw();
         }
     }
 }

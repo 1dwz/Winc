@@ -187,6 +187,9 @@ impl App {
                 .retain(|_, prompt| prompt.strong_count() != 0);
             plugins.permission_prompts.remove(folder);
         }
+        if !self.plugins_enabled() {
+            return;
+        }
         let Some(plugins) = self.plugins.as_ref() else {
             return;
         };
@@ -245,6 +248,9 @@ impl App {
     /// 只接受当前一轮的提示，且只批准在写状态时仍等待允许的权限。
     pub(in crate::app) fn grant_plugin_permissions(&mut self, prompt: Arc<PermissionPrompt>) {
         let approval = &prompt.approval;
+        if !self.plugins_enabled() {
+            return;
+        }
         let Some(plugins) = self.plugins.as_ref() else {
             return;
         };

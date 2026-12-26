@@ -24,12 +24,15 @@ impl App {
             .flat_map(|catalog| &catalog.plugins)
             .enumerate()
             .map(|(index, installed)| {
-                let serves = self.plugin_on(index) || self.plugin_tools_only(index);
+                let full = self.plugin_on(index);
+                let tools_only = !full && self.plugin_tools_only(index);
                 installed
                     .manifest
                     .as_ref()
                     .ok()
                     .map_or_else(Vec::new, |plugin| {
+                        let serves_lsp = !plugin.language_servers.is_empty()
+                            && (full || (tools_only && self.config.lsp_enabled != Some(false)));
                         plugin
                             .settings
                             .iter()
@@ -41,7 +44,7 @@ impl App {
                                     plugin::SettingType::Flags => setting.options.len(),
                                     _ => 0,
                                 },
-                                lsp: serves && setting.lsp_page,
+                                lsp: serves_lsp && setting.lsp_page,
                             })
                             .collect()
                     })
@@ -97,10 +100,18 @@ impl App {
         self.settings.listed.refresh_plugin_filter();
         self.refresh_plugin_keys();
         self.sync_plugin_page();
+        if self.settings.open
+            && (self.settings.selected.page() == winc_layout::SettingsPage::LanguageServices
+                || self.settings_searching())
+        {
+            self.look_up_listed_plugin_secrets();
+        }
     }
 
     pub(in crate::app) fn plugin_on(&self, index: usize) -> bool {
-        (self.plugins.as_ref()).and_then(|plugins| plugins.on.get(index)) == Some(&PluginStatus::On)
+        self.plugins_enabled()
+            && (self.plugins.as_ref()).and_then(|plugins| plugins.on.get(index))
+                == Some(&PluginStatus::On)
     }
 
     /// 重新列出各插件设置页中「快捷键」一组的行。

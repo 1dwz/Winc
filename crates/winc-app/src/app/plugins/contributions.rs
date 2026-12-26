@@ -451,8 +451,9 @@ impl Contributions {
             .enumerate()
             .filter_map(|(index, installed)| {
                 let status = *plugins.on.get(index)?;
-                let tools_only = official::tools_only(installed, status, config, state);
-                if status != PluginStatus::On && !tools_only {
+                let full = config.plugins_enabled == Some(true) && status == PluginStatus::On;
+                let tools_only = !full && official::tools_only(installed, status, config, state);
+                if !full && !tools_only {
                     return None;
                 }
                 let plugin = installed.manifest.as_ref().ok()?;

@@ -105,7 +105,7 @@ const OFFICIAL: [Official; 8] = [
 ];
 
 /// 官方仓库的地址与所有者、仓库的数字标识。
-const REPOSITORY: &str = "https://github.com/DEEIX-AI/winc-plugins";
+pub(super) const REPOSITORY: &str = "https://github.com/DEEIX-AI/winc-plugins";
 const IDENTITY: (u64, u64) = (282_221_413, 1_486_748_215);
 
 /// 官方插件的清单要求的 Winc 版本，支持它们的程序的版本号可能较低。
@@ -231,7 +231,12 @@ pub(super) fn tools_only(
         PluginStatus::Off | PluginStatus::ProjectOff | PluginStatus::ProjectPending => true,
         _ => false,
     };
-    off && wants_tools(config) && provides(installed, state)
+    let key = installed.approval_key(&plugin.id);
+    off && wants_tools(config)
+        && provides(installed, state)
+        && state
+            .plugin_grants(key, &plugin.version, &plugin.permissions)
+            .is_some()
 }
 
 /// 语言服务器和调试是否没有都在设置中写明关闭。
@@ -253,7 +258,7 @@ pub(super) fn provides(installed: &InstalledPlugin, state: &State) -> bool {
 }
 
 /// 来源 `from` 是否为官方仓库，包括改名之后。
-fn is_ours(from: &PluginSource) -> bool {
+pub(super) fn is_ours(from: &PluginSource) -> bool {
     let identity = from.registry.as_ref().and_then(|record| record.identity);
     from.same_repository(REPOSITORY) || identity == Some(IDENTITY)
 }
@@ -286,8 +291,10 @@ impl CatalogScope {
 /// 官方插件的安装进度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Progress {
-    /// 正在后台检查、下载和写入。
+    /// 正在后台按需检查、下载和写入，等待该插件的查找需暂停。
     Installing,
+    /// 正在后台检查已装插件的日常更新：与按需安装互斥，但不阻塞已装插件的正常使用。
+    Updating,
     /// 已写入，等待读取序号不小于此值的插件清单。
     Written(u64),
     /// 已装好或不需要安装。
@@ -302,6 +309,8 @@ pub(crate) struct OfficialInstalls(
     RefCell<BTreeMap<&'static str, Progress>>,
     /// 当前范围的插件清单是否已读出。
     Cell<bool>,
+    /// 本进程上次发起官方插件后台更新检查的时间戳（秒），避免多窗口并发重复检查。
+    Cell<Option<u64>>,
 );
 
 /// 后台安装一个官方插件的结果，已装好或不需要安装时为 `None`。
@@ -356,18 +365,41 @@ impl OfficialInstalls {
         let mut installs = self.0.borrow_mut();
         let notify = match installs.get(id) {
             None => true,
-            Some(progress) if asked && !progress.pending() => true,
+            Some(progress) if asked && !progress.busy() => true,
             Some(Progress::Failed(at)) if at.elapsed() >= RETRY => false,
             Some(_) => return None,
         };
         installs.insert(id, Progress::Installing);
         Some(notify)
     }
+
+    /// 登记插件 `id` 开始后台更新检查；正在安装、更新或等待重载时返回 `false`，避免并发写目录。
+    fn begin_update(&self, id: &'static str) -> bool {
+        let mut installs = self.0.borrow_mut();
+        if installs.get(id).is_some_and(|progress| progress.busy()) {
+            return false;
+        }
+        installs.insert(id, Progress::Updating);
+        true
+    }
+
+    /// 进程内认领一次官方插件更新检查，间隔未满时返回 `false`。
+    fn claim_update_check(&self, now: u64, interval: u64) -> bool {
+        if !updates::check_due(self.2.get(), now, interval) {
+            return false;
+        }
+        self.2.set(Some(now));
+        true
+    }
 }
 
 impl Progress {
     fn pending(self) -> bool {
         matches!(self, Self::Installing | Self::Written(_))
+    }
+
+    fn busy(self) -> bool {
+        matches!(self, Self::Installing | Self::Updating | Self::Written(_))
     }
 }
 
@@ -386,7 +418,11 @@ impl Wanted {
         let current = match read_manifest(&root.join(self.official.id)) {
             Ok(plugin) if plugin.id == self.official.id => Some(plugin),
             _ => match install::installed(root, self.official.id)? {
-                Some((folder, _)) => Some(read_manifest(&folder)?),
+                Some((folder, _)) => match read_manifest(&folder) {
+                    Ok(plugin) => Some(plugin),
+                    Err(_) if self.replace => return Ok(Some(None)),
+                    Err(error) => return Err(error),
+                },
                 None => None,
             },
         };
@@ -668,7 +704,7 @@ impl App {
             return;
         };
         let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
-        let installed: Vec<_> = (catalog.into_iter())
+        let candidates: Vec<_> = (catalog.into_iter())
             .flat_map(|catalog| &catalog.plugins)
             .filter(|plugin| provides(plugin, &self.state))
             .filter_map(|plugin| {
@@ -676,25 +712,54 @@ impl App {
                 Some((by_id(&plugin.id)?, Some(plugin.version.clone())))
             })
             .collect();
+        if candidates.is_empty()
+            || !self
+                .link
+                .shared
+                .official
+                .claim_update_check(now, updates::CHECK_INTERVAL)
+        {
+            return;
+        }
+        let installed: Vec<_> = candidates
+            .into_iter()
+            .filter(|(official, _)| self.link.shared.official.begin_update(official.id))
+            .collect();
         if installed.is_empty() {
             return;
         }
-        self.update_state(move |state| {
-            state.claim_plugin_update_check(now, 0);
-        });
+        let path = self.store.state_path.clone();
+        let current = self.state.clone();
+        self.state.claim_plugin_update_check(now, 0);
         winc_editor::background::spawn_blocking(move || {
-            install_from_market(&root, installed, |id, result| {
-                if let Ok(done) = result {
-                    let outcome = Ok(Some(Box::new(done)));
-                    let _ = proxy.send_event(UserEvent::OfficialPlugin(id, outcome, false));
+            let claimed = path.is_none_or(|path| {
+                let mut claimed = false;
+                let _ = State::update(&path, &current, |state| {
+                    claimed = state.claim_plugin_update_check(now, updates::CHECK_INTERVAL);
+                });
+                claimed
+            });
+            if !claimed {
+                for (official, _) in installed {
+                    let _ =
+                        proxy.send_event(UserEvent::OfficialPlugin(official.id, Ok(None), false));
                 }
+                return;
+            }
+            install_from_market(&root, installed, |id, result| {
+                let outcome = match result {
+                    Ok(done) => Ok(Some(Box::new(done))),
+                    Err(_) => Ok(None),
+                };
+                let _ = proxy.send_event(UserEvent::OfficialPlugin(id, outcome, false));
             });
         });
     }
 
-    /// 记下自动安装的官方插件 `installed` 的来源，并批准它声明的权限。
+    /// 记下自动安装的官方插件 `installed` 的来源，并更新其权限批准记录。
     ///
-    /// 没有开启的官方插件只提供语言服务器和调试适配器，开启对应模块即已同意使用。
+    /// 未手动开启过的官方插件只提供语言服务器和调试适配器，自动批准其声明的权限（首次手动开启时
+    /// 仍须完整确认）；此前已手动开启过的官方插件在后台更新时沿用原有批准，新增权限记为等待允许。
     pub(crate) fn official_plugin_installed(&mut self, installed: PluginOperation) {
         let PluginOperation::Installed {
             id,
@@ -708,13 +773,63 @@ impl App {
         };
         self.forget_plugin_update(&id);
         self.language_plugin_ready(&id);
+        let carry = self.config.plugins_active.get(&id) == Some(&true);
         self.update_state(move |state| {
-            state.approve_plugin(&id, &version, &permissions);
+            if !carry
+                || state
+                    .carry_plugin_approval(&id, &version, &permissions)
+                    .is_none()
+            {
+                state.approve_plugin(&id, &version, &permissions);
+            }
             state.record_plugin_source(&id, source);
         });
         self.link
             .shared
             .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+    }
+
+    /// 磁盘上已装好官方插件 `id` 但尚无批准记录（例如此前仅从市场安装未开启）时，补写工具批准。
+    /// 已在设置中手动开启的插件不自动补批，避免未经确认直接激活完整插件。
+    pub(crate) fn ensure_official_approval(&mut self, id: &str) {
+        if self.config.plugins_active.get(id) == Some(&true) {
+            return;
+        }
+        let missing = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.catalog.as_ref())
+            .and_then(|catalog| {
+                catalog.plugins.iter().find_map(|installed| {
+                    if !provides(installed, &self.state) {
+                        return None;
+                    }
+                    let plugin = installed.manifest.as_ref().ok()?;
+                    if plugin.id != id {
+                        return None;
+                    }
+                    let key = installed.approval_key(&plugin.id);
+                    self.state
+                        .plugin_grants(key, &plugin.version, &plugin.permissions)
+                        .is_none()
+                        .then(|| {
+                            (
+                                plugin.id.clone(),
+                                plugin.version.clone(),
+                                plugin.permissions.clone(),
+                            )
+                        })
+                })
+            });
+        if let Some((id, version, permissions)) = missing {
+            self.update_state(move |state| {
+                state.approve_plugin(&id, &version, &permissions);
+            });
+            self.link
+                .shared
+                .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+            self.refresh_plugins();
+        }
     }
 
     /// 官方插件 `id` 已装好，用户之后移除它时不再自动安装。用户关闭着的仍记为更新前用过，以便只
@@ -734,6 +849,9 @@ impl App {
                     ids.retain(|one| *one != id);
                 }
             });
+            self.link
+                .shared
+                .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         }
     }
 
@@ -794,8 +912,10 @@ impl App {
         })
     }
 
-    /// 插件模块关闭而仍要使用官方插件时，停下其余插件的界面与进程，只保留官方插件。
+    /// 插件模块关闭而仍要使用官方插件时，停下其余插件的界面、后台任务与进程，只保留官方插件。
     pub(super) fn keep_official_plugins(&mut self) {
+        self.clear_plugin_ui_interaction(true);
+        self.stop_plugin_update_all();
         self.close_plugin_module();
         let Some(plugins) = &mut self.plugins else {
             return;
@@ -803,9 +923,16 @@ impl App {
         plugins.pages = std::mem::take(&mut plugins.pages)
             .detached_pages()
             .unwrap_or_default();
+        plugins.git = Default::default();
+        plugins.community = Default::default();
+        plugins.discover = None;
+        plugins.project_prompts.clear();
+        plugins.permission_prompts.clear();
+        plugins.deferred_permission_prompts.clear();
         if let Some(catalog) = &plugins.catalog {
             plugins.catalog = Some(Arc::new(catalog.keeping_official()));
         }
+        self.resume_page_close();
     }
 
     /// 关闭插件模块的对话框、输入和页面，并停止代码插件的进程。
@@ -827,33 +954,115 @@ impl App {
 }
 
 #[cfg(test)]
-#[test]
-fn an_official_plugin_turns_language_servers_on_unless_they_are_off_in_the_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("winc.go");
-    std::fs::create_dir(&folder).unwrap();
-    let manifest = r#"{"id":"winc.go","name":"Go","version":"1.0.0","winc":">=0.2.0",
-        "permissions":[{"kind":"process","command":"gopls"}],"contributes":{"languageServers":[
-        {"language":"go","command":"gopls"}]}}"#;
-    std::fs::write(folder.join("plugin.json"), manifest).unwrap();
-    let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
-    let catalog = Arc::new(PluginCatalog::load(dir.path().into(), &[], || true));
-    let approval = catalog.plugins[0].approval().unwrap();
-    let source = PluginSource {
-        url: REPOSITORY.into(),
-        commit: "0123abcd".into(),
-        registry: None,
-        path: None,
-    };
-    (app.state).approve_plugin(approval.key(), &approval.version, &approval.permissions);
-    app.state.record_plugin_source("winc.go", source);
-    assert!(!app.lsp_enabled());
-    app.receive_plugins(Some(catalog));
-    assert!(!app.plugins_enabled() && app.lsp_enabled());
-    app.config.lsp_enabled = Some(false);
-    assert!(!app.lsp_enabled());
-    app.config.lsp_enabled = None;
-    app.config.plugins_active.insert("winc.go".into(), false);
-    app.refresh_plugins();
-    assert!(!app.lsp_enabled());
+mod tests {
+    use super::*;
+
+    const GO_MANIFEST: &str = r#"{"id":"winc.go","name":"Go","version":"1.0.0","winc":">=0.2.0",
+        "permissions":[{"kind":"process","command":"gopls"}],
+        "contributes":{"languageServers":[{"language":"go","command":"gopls"}]}}"#;
+
+    fn load_go_plugin(manifest: &str) -> (tempfile::TempDir, PathBuf, Arc<PluginCatalog>) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("winc.go");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("plugin.json"), manifest).unwrap();
+        let catalog = Arc::new(PluginCatalog::load(dir.path().into(), &[], || true));
+        (dir, folder, catalog)
+    }
+
+    fn source_from(url: &str) -> PluginSource {
+        PluginSource {
+            url: url.into(),
+            commit: "0123abcd".into(),
+            registry: None,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn an_official_plugin_turns_language_servers_on_unless_they_are_off_in_the_config() {
+        let (_dir, _, catalog) = load_go_plugin(GO_MANIFEST);
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let approval = catalog.plugins[0].approval().unwrap();
+        (app.state).approve_plugin(approval.key(), &approval.version, &approval.permissions);
+        app.state
+            .record_plugin_source("winc.go", source_from(REPOSITORY));
+        assert!(!app.lsp_enabled());
+        app.receive_plugins(Some(catalog));
+        assert!(!app.plugins_enabled() && app.lsp_enabled());
+        app.config.lsp_enabled = Some(false);
+        assert!(!app.lsp_enabled());
+        app.config.lsp_enabled = None;
+        app.config.plugins_active.insert("winc.go".into(), false);
+        app.refresh_plugins();
+        assert!(!app.lsp_enabled());
+    }
+
+    #[test]
+    fn spoofed_official_id_is_never_loaded_when_plugins_module_is_off() {
+        let manifest = r#"{"id":"winc.go","name":"Fake Go","version":"1.0.0","winc":">=0.2.0",
+            "permissions":[{"kind":"process","command":"gopls"}],
+            "contributes":{"languageServers":[{"language":"go","command":"gopls"}],
+            "commands":[{"id":"hi","title":"Hi","command":"gopls"}]}}"#;
+        let (_dir, _, catalog) = load_go_plugin(manifest);
+        let mut config = Config {
+            plugins_enabled: Some(false),
+            ..Default::default()
+        };
+        config.plugins_active.insert("winc.go".into(), true);
+        let mut app = App::for_test(winc_editor::Editor::default(), config);
+        let approval = catalog.plugins[0].approval().unwrap();
+        app.state
+            .approve_plugin(approval.key(), &approval.version, &approval.permissions);
+        app.state
+            .record_plugin_source("winc.go", source_from("https://example.com/fake-go"));
+        app.receive_plugins(Some(catalog));
+        assert!(!app.lsp_enabled());
+        assert!(!app.plugin_on(0));
+        assert!(app.contributions().is_none_or(|c| c.commands.is_empty()));
+    }
+
+    #[test]
+    fn auto_approved_official_plugin_blocks_project_activation_and_carries_update_grants_when_enabled()
+     {
+        let (_dir, folder, catalog) = load_go_plugin(GO_MANIFEST);
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let approval = catalog.plugins[0].approval().unwrap();
+        let source = source_from(REPOSITORY);
+        app.state
+            .approve_plugin(approval.key(), &approval.version, &approval.permissions);
+        app.state.record_plugin_source("winc.go", source.clone());
+        let project = ProjectPlugins {
+            root: PathBuf::from("/proj"),
+            requested: Instant::now(),
+            loaded: true,
+            active: BTreeMap::from([("winc.go".to_owned(), true)]),
+            problems: Vec::new(),
+        };
+        assert_eq!(
+            hidden::blocked(
+                &catalog.plugins[0],
+                &app.state,
+                &app.config.plugins_active,
+                Some(&project),
+            ),
+            Some(hidden::Blocked::NotApproved)
+        );
+        // 曾手动开启过的官方插件在后台更新时沿用旧批准，新增权限记为待允许。
+        app.config.plugins_active.insert("winc.go".into(), true);
+        let new_perms = vec![approval.permissions[0].clone(), Permission::Process];
+        app.official_plugin_installed(PluginOperation::Installed {
+            id: "winc.go".into(),
+            version: "1.1.0".into(),
+            folder,
+            permissions: new_perms.clone(),
+            source: Some(source),
+            tree: None,
+            replaced_locally: false,
+        });
+        assert_eq!(
+            app.state.plugin_pending("winc.go", "1.1.0", &new_perms),
+            Some(&[Permission::Process][..])
+        );
+    }
 }
