@@ -247,6 +247,7 @@ git-worktree-trash-failed = 无法移除工作树「{ $name }」：{ $error }
 git-worktree-remove-record-failed = 目录已移到{ common-trash }，但无法删除 Git 中的工作树记录（{ $error }），请稍后使用「清理失效的工作树」
 git-worktree-branch-deleted = 已删除分支「{ $branch }」
 git-worktree-branch-delete-failed = 目录已移到{ common-trash }，但无法删除分支「{ $branch }」：{ $error }
+git-worktree-branch-delete-failed-remote = 远端主机上的目录已删除，但无法删除分支「{ $branch }」：{ $error }
 git-op-checkout-new-worktree = 在新工作树中签出「{ $name }」
 git-op-checkout-commit-new-worktree = 在新工作树中签出 { $commit }
 git-op-prune-worktrees = 清理失效的工作树

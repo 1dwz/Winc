@@ -274,6 +274,7 @@ git-worktree-trash-failed = Couldn’t remove worktree “{ $name }”: { $error
 git-worktree-remove-record-failed = The folder was moved to the { common-trash }, but the worktree record couldn’t be removed from Git ({ $error }). Use “Prune Stale Worktrees” later
 git-worktree-branch-deleted = Deleted branch “{ $branch }”
 git-worktree-branch-delete-failed = The folder was moved to the { common-trash }, but branch “{ $branch }” couldn’t be deleted: { $error }
+git-worktree-branch-delete-failed-remote = The folder on the remote host was deleted, but branch “{ $branch }” couldn’t be deleted: { $error }
 git-op-checkout-new-worktree = checking out “{ $name }” in a new worktree
 git-op-checkout-commit-new-worktree = checking out { $commit } in a new worktree
 git-op-prune-worktrees = pruning stale worktrees
