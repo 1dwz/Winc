@@ -445,6 +445,25 @@ impl ProjectSearch {
         }
     }
 
+    /// 一次遍历移除多个文件，路径每出现一次就移除该路径的第一条剩余结果。
+    pub fn remove_files(&mut self, paths: &[PathBuf]) {
+        let mut counts = HashMap::with_capacity(paths.len());
+        for path in paths {
+            *counts.entry(path.as_path()).or_insert(0usize) += 1;
+        }
+        self.results.retain(|file| {
+            if let Some(count) = counts.get_mut(file.path.as_path())
+                && *count > 0
+            {
+                *count -= 1;
+                self.total -= file.matches.len();
+                self.version += 1;
+                return false;
+            }
+            true
+        });
+    }
+
     /// 文件或目录 `paths` 是否涉及结果中的文件。整体搜索进行中时尚不能确定，返回 `true`。
     pub fn lists_under(&self, paths: &[PathBuf]) -> bool {
         let paths: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();

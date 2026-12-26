@@ -347,6 +347,11 @@ impl App {
         single: Option<usize>,
     ) {
         let g = &mut self.panels.global;
+        let writing: HashSet<_> = g
+            .row_replacing
+            .iter()
+            .flat_map(|(job, _)| &job.paths)
+            .collect();
         let mut busy = false;
         files.retain(|(path, _)| {
             // 已经关闭的未命名文档：没有可以替换的内容，移出结果。
@@ -354,21 +359,20 @@ impl App {
                 g.engine.remove_file(path);
                 return false;
             }
-            if g.row_replacing
-                .iter()
-                .any(|(busy, _)| busy.paths.contains(path))
-            {
+            if writing.contains(path) {
                 busy = true;
                 return false;
             }
-            match single {
-                None => g.engine.remove_file(path),
-                Some(m) => g.engine.remove_match(path, m),
+            if let Some(m) = single {
+                g.engine.remove_match(path, m);
             }
             true
         });
         if !files.is_empty() {
-            let paths = files.iter().map(|(path, _)| path.clone()).collect();
+            let paths: Vec<_> = files.iter().map(|(path, _)| path.clone()).collect();
+            if single.is_none() {
+                g.engine.remove_files(&paths);
+            }
             let replaced = Arc::new(ReplacedFiles::new(paths));
             let running = g.row_replacing.iter().map(|(files, _)| files);
             let earlier: Vec<_> = running.chain(&g.row_replaced).cloned().collect();
@@ -466,16 +470,15 @@ impl App {
     fn refresh_outdated_results(&mut self, mut paths: Vec<PathBuf>) -> bool {
         let g = &self.panels.global;
         let selected = g.selected_row();
-        paths.retain(|path| g.engine.results.iter().any(|file| file.path == *path));
+        let listed: HashSet<_> = g.engine.results.iter().map(|file| &file.path).collect();
+        paths.retain(|path| listed.contains(path));
         if paths.is_empty() {
             return true;
         }
         if !self.refresh_results(&paths) {
             return false;
         }
-        for path in &paths {
-            self.panels.global.engine.remove_file(path);
-        }
+        self.panels.global.engine.remove_files(&paths);
         self.engine_results_changed(selected);
         true
     }

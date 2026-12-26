@@ -810,13 +810,16 @@ impl App {
             return;
         };
         let g = &mut self.panels.global;
-        let paths: Vec<PathBuf> = (g.row_files(row).into_iter())
-            .map(|f| g.engine.results[f].path.clone())
-            .collect();
-        for path in paths {
-            match row {
-                ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
-                ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
+        match row {
+            ResultRow::Match(f, m) => {
+                let path = g.engine.results[f].path.clone();
+                g.engine.remove_match(&path, m);
+            }
+            ResultRow::Dir(_) | ResultRow::File(_) => {
+                let paths: Vec<_> = (g.row_files(row).into_iter())
+                    .map(|f| g.engine.results[f].path.clone())
+                    .collect();
+                g.engine.remove_files(&paths);
             }
         }
 
