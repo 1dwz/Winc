@@ -4,7 +4,6 @@
 //! 结果取自副本，否则取自标准输出；与原内容无关的标准输出是工具打印的处理情况（[`keeps_words`]）。
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use super::*;
 
@@ -77,39 +76,5 @@ impl Snapshot {
     pub fn rewritten(&self) -> Result<Option<Vec<u8>>, FormatError> {
         let after = self.file.read().map_err(|e| temp_file_failed(&e))?;
         Ok((after != self.before.as_bytes()).then_some(after))
-    }
-}
-
-/// 返回标准输出 `output` 是否可能是 `input` 格式化后的内容：`input` 中过半的词（ASCII 字母、数字
-/// 和下划线组成的串，其他文字逐字计，不分大小写）仍在其中。`input` 中没有词时 `output` 中也不能有。
-///
-/// 格式化调整空白、标点和关键字的大小写，保留几乎全部的词；工具打印的处理情况则不含这些词。
-pub(super) fn keeps_words(input: &str, output: &str) -> bool {
-    fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-        let ascii = text
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|word| !word.is_empty())
-            .map(str::to_ascii_lowercase);
-        // 中日韩文字之间没有空格，逐字计数不受中英文之间增删空格影响。
-        let other = (text.chars())
-            .filter(|c| !c.is_ascii() && c.is_alphanumeric())
-            .map(|c| c.to_lowercase().collect());
-        ascii.chain(other)
-    }
-    let mut left: HashMap<String, usize> = HashMap::new();
-    for word in words(output) {
-        *left.entry(word).or_default() += 1;
-    }
-    let (mut total, mut kept) = (0usize, 0usize);
-    for word in words(input) {
-        total += 1;
-        if let Some(count) = left.get_mut(&word).filter(|count| **count > 0) {
-            *count -= 1;
-            kept += 1;
-        }
-    }
-    match total {
-        0 => left.is_empty(),
-        _ => kept * 2 > total,
     }
 }

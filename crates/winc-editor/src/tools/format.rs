@@ -48,6 +48,7 @@ use std::time::Duration;
 use ropey::Rope;
 use winc_config::Json;
 use winc_core::diff;
+use winc_core::text::keeps_words;
 use winc_core::{Change, EditKind, LineEnding, Lines, Selection, Transaction, indent};
 use winc_i18n::t;
 use winc_syntax::Language;
@@ -58,7 +59,7 @@ use crate::tools::shell::process::{self, MAX_OUTPUT, RunError};
 use crate::tools::shell::{Shell, is_executable};
 use crate::{Document, display_name};
 use fragment::Fragment;
-use passed::{Snapshot, is_passed_file, keeps_words, passes_file};
+use passed::{Snapshot, is_passed_file, passes_file};
 use tools::Detected;
 
 /// `ESLint` 的这个参数使它输出 JSON 报告而不是修好的全文。

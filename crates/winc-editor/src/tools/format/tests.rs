@@ -336,28 +336,6 @@ fn file_after_a_switch_is_still_read_from_disk() {
 }
 
 #[test]
-fn a_report_is_not_mistaken_for_the_formatted_text() {
-    for (input, output, kept) in [
-        ("select a from t", "SELECT a\nFROM t\n", true),
-        (
-            "void main() {}\n",
-            "Formatted 1 file (0 changed) in 0.01 seconds.\n",
-            false,
-        ),
-        ("a = 1\n", "Formatted 1 file\n", false),
-        ("{}\n", "{}\n", true),
-        ("{}\n", "done\n", false),
-        ("中文abc说明\n", "中文 abc 说明\n", true),
-    ] {
-        assert_eq!(
-            super::keeps_words(input, output),
-            kept,
-            "{input:?} {output:?}"
-        );
-    }
-}
-
-#[test]
 fn results_apply_as_one_undo_step_and_follow_the_text() {
     use crate::{Command, DocumentId};
 
