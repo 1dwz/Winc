@@ -9,8 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use super::helper::{bytes_path, reported_path};
+use super::tab::logical_text;
 use winc_pty::protocol::Line;
-use winc_pty::width::cells as char_cells;
+use winc_pty::width::{cells as char_cells, char_width};
 
 /// 一行里认出来的一处位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +42,7 @@ impl Location {
     pub(super) fn resolve(&self, root: Option<&Path>, cwd: Option<&Path>) -> Option<PathBuf> {
         let path = reported_path(root, PathBuf::from(&self.path))?;
         Some(match cwd {
-            Some(dir) if !path.is_absolute() => winc_backend::join(dir, &self.path),
+            Some(dir) if !path.is_absolute() => winc_backend::join(dir, path.to_str()?),
             _ => path,
         })
     }
@@ -49,7 +50,9 @@ impl Location {
 
 /// 路径里可以有的字符（不含空格：带空格的路径无法识别，宁可漏掉也不乱认）。
 fn path_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~' | '+' | '@' | '\\')
+    c.is_alphanumeric()
+        || matches!(c, '/' | '.' | '_' | '-' | '~' | '+' | '@' | '\\')
+        || !c.is_ascii() && char_width(c) == 0
 }
 
 /// 一行里的字和各自的起始格。
@@ -57,10 +60,7 @@ fn cells(line: &Line) -> (Vec<char>, Vec<usize>, usize) {
     let mut text = Vec::with_capacity(line.text.len());
     let mut cols = Vec::with_capacity(line.text.len());
     let mut col = 0;
-    for (c, w) in char_cells(&line.text) {
-        if w == 0 {
-            continue;
-        }
+    for (c, w) in char_cells(logical_text(line)) {
         text.push(c);
         cols.push(col);
         col += w;
@@ -142,10 +142,11 @@ fn flatten_rows(rows: &[&Line]) -> (Vec<char>, Vec<(usize, usize, usize)>) {
     let mut text = Vec::new();
     let mut places = Vec::new();
     for (index, line) in rows.iter().enumerate() {
-        let (chars, cols, cell_end) = cells(line);
-        for (i, c) in chars.into_iter().enumerate() {
+        let mut col = 0;
+        for (c, width) in char_cells(logical_text(line)) {
             text.push(c);
-            places.push((index, cols[i], cols.get(i + 1).copied().unwrap_or(cell_end)));
+            places.push((index, col, col + width));
+            col += width;
         }
     }
     (text, places)

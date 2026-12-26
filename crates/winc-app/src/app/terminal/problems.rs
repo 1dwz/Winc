@@ -28,6 +28,7 @@ use winc_pty::protocol::{Block, Line};
 use winc_pty::width::cells as char_cells;
 
 use super::locate::{block_cwd, locations};
+use super::tab::logical_text;
 use super::{App, Request};
 
 /// 一条命令最多变成诊断的位置数（处）。
@@ -366,9 +367,9 @@ fn joined(rows: &[&Line]) -> Vec<Line> {
     let mut continued = false;
     for row in rows {
         match lines.last_mut().filter(|_| continued) {
-            Some(line) => line.text.push_str(&row.text),
+            Some(line) => line.text.push_str(logical_text(row)),
             None => lines.push(Line {
-                text: row.text.clone(),
+                text: logical_text(row).to_owned(),
                 ..Line::default()
             }),
         }

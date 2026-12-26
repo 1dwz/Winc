@@ -114,12 +114,14 @@ impl App {
         let Some(tab) = t.by_id(id) else {
             return;
         };
-        // 在运行的一般只有最后那一条。比的是最新知道的块，先到、还没换上的也算。
+        // 短命令的开始和结束可以同时到达。只处理上次已结束的块之后的命令。
         let known = tab.early_blocks.as_ref().unwrap_or(&tab.blocks);
-        let running: Vec<u32> = known.iter().filter(|b| b.running()).map(|b| b.id).collect();
+        let last = known.iter().rev().find(|b| b.end.is_some());
         let finished: Vec<Block> = blocks
             .iter()
-            .filter(|b| b.end.is_some() && running.contains(&b.id))
+            .rev()
+            .take_while(|b| last.is_none_or(|prev| b.id > prev.id))
+            .filter(|b| b.output.is_some() && b.end.is_some())
             .cloned()
             .collect();
         if early {
@@ -133,7 +135,7 @@ impl App {
             // 又有命令结束了：「最后一条失败的命令」可能换了。
             t.errors = None;
         }
-        for block in finished {
+        for block in finished.into_iter().rev() {
             self.terminal_command_finished(index, &block);
             self.run_block_finished(id, &block);
         }
@@ -498,7 +500,10 @@ impl App {
             t.errors = None;
             return;
         };
-        let cwd = block_cwd(root.as_deref(), &block.cwd);
+        let cwd = match &tab.run {
+            Some(entry) => Some(entry.working_directory()),
+            None => block_cwd(root.as_deref(), &block.cwd),
+        };
         let (output, end) = (
             block.output.unwrap_or_default(),
             block.end.unwrap_or_default(),
