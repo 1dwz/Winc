@@ -22,7 +22,9 @@ impl App {
         self.settings.listed.plugin_values = catalog
             .into_iter()
             .flat_map(|catalog| &catalog.plugins)
-            .map(|installed| {
+            .enumerate()
+            .map(|(index, installed)| {
+                let serves = self.plugin_on(index) || self.plugin_tools_only(index);
                 installed
                     .manifest
                     .as_ref()
@@ -39,6 +41,7 @@ impl App {
                                     plugin::SettingType::Flags => setting.options.len(),
                                     _ => 0,
                                 },
+                                lsp: serves && setting.lsp_page,
                             })
                             .collect()
                     })
@@ -173,7 +176,7 @@ impl App {
         &self,
         setting: Setting,
     ) -> Option<(&InstalledPlugin, &str, &plugin::Setting)> {
-        let Setting::PluginValue(plugin, index, kind) = setting else {
+        let Setting::PluginValue(plugin, index, kind, _) = setting else {
             return None;
         };
         let installed = self.plugin_at(plugin)?;

@@ -3944,6 +3944,12 @@
         "discover": {
           "description": "Where the menu looks for more values when it opens on the settings page or in a dialog. For choice.",
           "$ref": "#/$defs/discover"
+        },
+        "page": {
+          "description": "Settings page that also lists the setting while the plugin provides a language server. The plugin's own page always lists it.",
+          "enum": [
+            "languageServers"
+          ]
         }
       },
       "oneOf": [

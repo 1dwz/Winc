@@ -1,6 +1,6 @@
 //! 已启用插件提供的调试适配器。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use winc_config::plugin::{Platform, Platforms};
@@ -75,6 +75,15 @@ impl Debuggers {
     /// 是否没有插件提供调试适配器。
     pub(super) fn is_empty(&self) -> bool {
         self.official.is_empty() && self.others.is_empty()
+    }
+
+    /// 返回各适配器的类型，不论用于哪种系统，不重复，按名称排列。
+    pub(super) fn types(&self) -> BTreeSet<&str> {
+        let official = self.official.iter();
+        let official = official.map(|(_, adapter, _)| adapter.declared.name.as_str());
+        (self.others.keys().map(String::as_str))
+            .chain(official)
+            .collect()
     }
 
     /// 返回在系统 `platform` 上可用的适配器，同类型的只取优先的一个。

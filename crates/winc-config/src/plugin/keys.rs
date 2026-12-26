@@ -312,7 +312,11 @@ pub const SETTING_FIELDS: &[&str] = &[
     "flag",
     "offFlag",
     "discover",
+    "page",
 ];
+
+/// 设置的 `page` 可取的值。
+pub const SETTING_PAGES: &[&str] = &["languageServers"];
 
 /// 选项的 `discover` 对象的键，出现其他键时条目无效。
 pub const DISCOVER_FIELDS: &[&str] = &["files", "path", "command", "browse", "auto"];

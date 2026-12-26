@@ -337,8 +337,6 @@ pub enum Setting {
     LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
-    /// 语言服务器一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 某种语言（语言 id）的修复命令。
     FixCommand(&'static str),
     /// 格式化工具一组下面的「添加语言…」。
@@ -520,8 +518,8 @@ pub enum Setting {
     PluginShown(usize, usize),
     /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
     PluginFilePage(usize, usize),
-    /// 插件设置所在的插件、设置序号与类型。
-    PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件设置所在的插件、设置序号、类型与这一行所在的页：插件页或语言服务器页。
+    PluginValue(usize, usize, winc_config::plugin::SettingType, SettingsPage),
     /// 插件记住的运行时输入为空时的提示行。
     PluginRememberedEmpty(usize),
     /// 插件记住的一条运行时输入（插件序号与列表序号）。
@@ -646,6 +644,10 @@ pub struct SettingsView<'a> {
     pub remote: f32,
     /// 是否显示插件页。
     pub plugins: bool,
+    /// 是否显示语言服务器页。
+    pub lsp: bool,
+    /// 是否显示调试页，显示比例同 [`Self::terminal`]。
+    pub debug: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
     /// 分类列表的滚动量（像素）。
@@ -769,6 +771,8 @@ impl SettingsLayout {
             git,
             remote,
             plugins,
+            lsp,
+            debug,
             editing,
             nav_scroll,
             scroll,
@@ -796,7 +800,9 @@ impl SettingsLayout {
             max_scroll: nav_max_scroll,
             pages,
         } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
-            SettingsPage::Terminal | SettingsPage::Debug => terminal,
+            SettingsPage::Terminal => terminal,
+            SettingsPage::Debug => terminal * f32::from(u8::from(debug)),
+            SettingsPage::LanguageServices => f32::from(u8::from(lsp)),
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
@@ -878,6 +884,8 @@ impl SettingsLayout {
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
                 plugins,
+                lsp,
+                debug,
             };
             search_sections(query, listed, modules)
         } else {

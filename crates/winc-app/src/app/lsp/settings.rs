@@ -1,5 +1,5 @@
-//! 设置的语言服务器页：按语言列出所用的服务器，在后台检查命令能否运行，以及选择、填写和加减语言
-//! 与同时运行的服务器。
+//! 设置的语言服务器页：按语言列出所用的服务器，在后台检查命令能否运行，以及选择、填写和加减同时
+//! 运行的服务器。
 //!
 //! 每个服务器一行，同一语言的主服务器在前。各行沿用格式化页的 [`FormatRow`] 与绘制。检查与
 //! 启动服务器使用同一次解析（[`Shell::check_lsp`](winc_editor::shell::Shell::check_lsp)），
@@ -13,11 +13,10 @@ use winc_config::plugin::{Server, Servers};
 use winc_config::{Json, LspCommand, LspServer};
 use winc_core::Lines;
 use winc_editor::shell::{LspCheck, VersionCheck};
-use winc_syntax::Language;
 
 use crate::app::Focus;
-use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
-use crate::app::plugins::{Bins, has_official_server, matches_platform};
+use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
+use crate::app::plugins::{Bins, matches_platform};
 use crate::app::settings::FormatRow;
 use winc_layout::{Setting, SettingsPage};
 
@@ -128,8 +127,8 @@ impl App {
 
     /// 重新计算语言服务器页的列表和各行；检查已开始时把缺少的命令交给后台。
     ///
-    /// 列出配置了命令的语言、已安装的插件提供服务器的语言，以及已经列出的语言（含在设置中加入的），
-    /// 按名称排列。每种语言按配置的命令各占一行，未配置时一行。
+    /// 列出配置了命令的语言、已安装的插件提供服务器的语言，以及已经列出的语言，按名称排列。
+    ///每种语言按配置的命令各占一行，未配置时一行。
     /// 在设置中添加、尚未选定的服务器另占末尾一行。不访问磁盘。
     pub(in crate::app) fn refresh_lsp_rows(&mut self) {
         let servers = self.lsp_servers();
@@ -493,16 +492,6 @@ impl App {
         menu
     }
 
-    /// 返回语言服务器页「添加语言…」的菜单：尚未列出的语言，有服务器的排在前面，包括官方插件尚未
-    /// 安装的。
-    pub(in crate::app) fn lsp_language_menu(&self) -> Vec<MenuEntry> {
-        let servers = self.lsp_servers();
-        let listed: Vec<&'static str> = self.settings.listed.lsp.iter().map(|r| r.0).collect();
-        add_language_menu(self.editor.languages(), &listed, |id| {
-            servers.for_language(id).next().is_some() || has_official_server(id)
-        })
-    }
-
     /// 是否给语言 `id` 第 `slot` 个服务器的菜单中的 `command` 打勾：所用的服务器，或自定义
     /// 命令。
     pub(in crate::app) fn lsp_menu_checked(
@@ -754,34 +743,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理「添加语言…」菜单中选中的 `language`：加一行，并弹出这一行的服务器菜单。没有
-    /// 服务器的语言只能填写命令，直接进入输入框。官方插件支持的语言同时安装它的插件。
-    pub(in crate::app) fn settings_add_lsp_language(&mut self, language: &'static Language) {
-        self.lsp.checks.removed.remove(language.id);
-        self.allow_tools(true, false);
-        self.add_official_language(language.id);
-        if !self
-            .settings
-            .listed
-            .lsp
-            .iter()
-            .any(|&(id, _)| id == language.id)
-        {
-            self.settings.listed.lsp.push((language.id, 0));
-            self.refresh_lsp_rows();
-        }
-        let setting = Setting::LspCommand(language.id, 0);
-        self.settings.selected = setting;
-        self.settings_scroll_into_view();
-        let servers = self.lsp_servers();
-        if servers.for_language(language.id).next().is_some() {
-            self.settings_open_menu(setting);
-        } else if !self.official_pending_language(language.id) {
-            self.settings_start_editing(setting);
-        }
-        self.request_redraw();
-    }
-
     /// 为语言 `id` 添加一个同时运行的服务器：在末尾加一行并弹出它的菜单。
     fn settings_add_lsp_server(&mut self, id: &'static str) {
         let slot = self.lsp_commands_for(id).map_or(1, Vec::len);
@@ -835,7 +796,7 @@ impl App {
     /// 把语言 `id` 从列表中移除（服务器菜单中的「移除」）。只有未配置命令、插件声明的服务器也未找到
     /// 的语言可以移除。
     ///
-    /// 选中项移到原位置上的下一行（已是最后一行时为上一行），没有语言了就选中「添加语言…」。
+    /// 选中项移到原位置上的下一行（已是最后一行时为上一行），没有语言了就选中这一页的第一项。
     fn settings_remove_lsp_language(&mut self, id: &'static str) {
         let listed = &mut self.settings.listed.lsp;
         let Some(index) = listed.iter().position(|&(l, _)| l == id) else {
@@ -844,7 +805,7 @@ impl App {
         listed.retain(|&(l, _)| l != id);
         self.lsp.checks.removed.insert(id);
         self.settings.selected = (listed.get(index).or(listed.last()))
-            .map_or(Setting::AddLspLanguage, |&(next, slot)| {
+            .map_or(Setting::LspAutoStart, |&(next, slot)| {
                 Setting::LspCommand(next, slot)
             });
         self.settings_forget_row(Setting::LspCommand(id, 0));

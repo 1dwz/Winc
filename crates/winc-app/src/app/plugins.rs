@@ -116,10 +116,8 @@ pub(crate) use interface::{
     ICON_EDGE, IconResult, LargeSelection, MORE_BUTTON, RootEntries, VisibleButton,
 };
 pub(in crate::app) use interface::{PickedItem, PluginTarget};
-pub(crate) use official::{
-    CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger, official_debugger_types,
-};
-pub(in crate::app) use official::{has_official_server, official_debugger, official_debuggers};
+pub(crate) use official::{CatalogScope, OfficialInstalls, OfficialOutcome, native_debugger};
+pub(in crate::app) use official::{official_debugger, official_debuggers};
 pub use sources::PluginFound;
 pub use updates::PluginUpdateReport;
 pub use user_snippets::SnippetFiles;
@@ -731,7 +729,6 @@ impl App {
                         | MenuTarget::Snippet(_)
                         | MenuTarget::Language(_)
                         | MenuTarget::AddLanguage(_)
-                        | MenuTarget::AddLspLanguage
                         | MenuTarget::SkipOnSave
                 )
             }) {
@@ -921,30 +918,7 @@ impl App {
             self.sync_plugin_page();
         }
         self.refresh_config_languages();
-        let selected = self.settings.selected;
-        let missing = match selected {
-            Setting::Plugin(index) => index >= self.settings.listed.plugins,
-            Setting::PluginValue(..) => self.settings.listed.plugin_value(selected).is_none(),
-            Setting::PluginRememberedEmpty(index)
-            | Setting::PluginRememberedValue(index, _)
-            | Setting::PluginEditInputs(index)
-            | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
-            Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
-            Setting::PluginCategory => !self.settings.listed.has_plugin_categories(),
-            Setting::PluginRun(index, run) => self.settings.listed.plugin_run(index, run).is_none(),
-            setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
-            _ => false,
-        };
-        if missing {
-            self.settings.selected = if self.plugins_enabled() {
-                Setting::PluginSearch
-            } else {
-                if self.focus == Focus::PluginSearch {
-                    self.set_focus(Focus::Settings);
-                }
-                Setting::PluginsModule
-            };
-        }
+        self.settle_settings_selection();
         if self.settings.open {
             self.settings.cache = None;
             self.settings.scroll_base = None;
@@ -956,6 +930,7 @@ impl App {
                         | SettingsPart::Switch(Setting::Plugin(_) | Setting::PluginHeader(_))
                 )
             });
+            self.leave_unlisted_settings_page();
             self.request_redraw();
         }
         self.code_settled();

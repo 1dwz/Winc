@@ -62,6 +62,10 @@ pub struct Modules {
     pub remote: bool,
     /// 插件模块是否开启。
     pub plugins: bool,
+    /// 是否有插件提供语言服务器。
+    pub lsp: bool,
+    /// 是否有插件提供调试适配器。
+    pub debug: bool,
 }
 
 impl SettingsPage {
@@ -84,12 +88,15 @@ impl SettingsPage {
         SettingsPage::About,
     ];
 
-    /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；模块关闭时不列出它的那一页。
+    /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]，不含已关闭的模块的页。没有插件提供语言服务器
+    /// 或调试适配器时不列出对应的页。
     pub fn listed(modules: Modules) -> impl Iterator<Item = SettingsPage> {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Git => modules.git,
+            SettingsPage::Terminal => modules.terminal,
             // 调试在终端中运行程序。
-            SettingsPage::Terminal | SettingsPage::Debug => modules.terminal,
+            SettingsPage::Debug => modules.terminal && modules.debug,
+            SettingsPage::LanguageServices => modules.lsp,
             SettingsPage::Remote => modules.remote,
             SettingsPage::Plugins => modules.plugins,
             _ => true,
@@ -633,16 +640,18 @@ impl SettingsPage {
                     Some(host) => kept(&t!("settings-section-lsp-servers-host", host = host)),
                     None => t!("settings-section-lsp-servers"),
                 };
-                vec![
+                let mut sections = vec![
                     plain(vec![
                         S::LspAutoStart,
                         S::LspInlayHints,
                         S::LspProblems,
                         S::LspInitializeTimeout,
                     ]),
-                    // 与格式化页相同：没有列出的语言时只有「添加语言…」。
-                    group(servers_title, servers.chain([S::AddLspLanguage]).collect()),
-                ]
+                    group(servers_title, servers.collect()),
+                ];
+                sections.retain(|section| !section.items.is_empty());
+                sections.extend(listed.plugin_lsp_sections());
+                sections
             }
             SettingsPage::Keys => Vec::new(),
             SettingsPage::About => vec![
@@ -795,8 +804,8 @@ impl Setting {
             | S::LspInlayHints
             | S::LspProblems
             | S::LspInitializeTimeout
-            | S::LspCommand(..)
-            | S::AddLspLanguage => SettingsPage::LanguageServices,
+            | S::LspCommand(..) => SettingsPage::LanguageServices,
+            S::PluginValue(_, _, _, page) => page,
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
@@ -877,7 +886,6 @@ impl Setting {
             | S::PluginLog(_)
             | S::PluginShown(..)
             | S::PluginFilePage(..)
-            | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)
             | S::PluginEditInputs(_)
@@ -933,7 +941,15 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
                 let whole = whole || section.title.is_some_and(named);
                 (section.items.into_iter())
                     .filter(|s| s.control() != SettingControl::Action)
-                    .filter(move |s| whole || s.matches(query) || listed.names_server(*s, query))
+                    // 插件模块开启时，插件的设置在插件页的结果中列出。
+                    .filter(move |s| !(modules.plugins && matches!(s, Setting::PluginValue(..))))
+                    .filter(move |s| {
+                        let value = listed.plugin_value(*s);
+                        whole
+                            || s.matches(query)
+                            || listed.names_server(*s, query)
+                            || value.is_some_and(|v| named(&v.title) || named(&v.description))
+                    })
             });
             items.collect()
         };

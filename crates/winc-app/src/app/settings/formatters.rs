@@ -794,7 +794,6 @@ impl App {
                 let (_, y) = menu_below(row.control);
                 return self.open_context_menu(target, (row.control.right(), y));
             }
-            Setting::AddLspLanguage => (MenuTarget::AddLspLanguage, row.row.inset(4.0, 4.0)),
             // 命令的菜单与其他选项的菜单相同：右边与控件对齐，向左展开，不超出设置卡片。
             Setting::LspCommand(..) | Setting::FormatCommand(_) | Setting::FixCommand(_) => {
                 let target = match setting {

@@ -797,6 +797,11 @@ impl Contributions {
         !self.servers.is_empty() || !self.lsp.is_empty()
     }
 
+    /// 返回插件提供的调试适配器的类型，不论用于哪种系统。
+    pub(in crate::app) fn debugger_types(&self) -> std::collections::BTreeSet<&str> {
+        self.debug.types()
+    }
+
     /// 插件是否提供调试适配器，不论用于哪种系统。
     pub(in crate::app) fn has_debuggers(&self) -> bool {
         !self.debug.is_empty()
@@ -1131,6 +1136,7 @@ impl App {
         if self.settings.open {
             self.refresh_format_rows(true);
             self.refresh_lsp_rows();
+            self.refresh_debug_rows();
             self.settings.cache = None;
             self.settings.scroll_base = None;
         }

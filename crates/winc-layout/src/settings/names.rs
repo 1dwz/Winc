@@ -209,7 +209,6 @@ impl Setting {
             S::FormatCommand(_)
             | S::FixCommand(_)
             | S::AddLanguage
-            | S::AddLspLanguage
             | S::LspCommand(..)
             | S::DebugAdapter(_) => return None,
             // 各请求头合在 `ai.headers` 一项中，清空值即移除这一项。
@@ -409,9 +408,7 @@ impl Setting {
             Setting::VimKey(c) => ctrl_label(c),
             Setting::AiHeader(name) => name,
             Setting::AddAiHeader => t!("settings-ai-add-header"),
-            Setting::AddLanguage | Setting::AddFixLanguage | Setting::AddLspLanguage => {
-                t!("settings-add-language")
-            }
+            Setting::AddLanguage | Setting::AddFixLanguage => t!("settings-add-language"),
             Setting::ImportTheme => t!("theme-import"),
             Setting::ThemePreview => t!("theme-import-preview"),
             Setting::SaveTheme => t!("theme-import-save"),

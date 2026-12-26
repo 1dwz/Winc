@@ -798,7 +798,7 @@ fn draw_reset(
     }
     let p = &*app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Reset(setting));
-    let focused = matches!(setting, Setting::PluginValue(plugin, index, kind)
+    let focused = matches!(setting, Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins)
         if app.settings.keyboard && app.focus == Focus::Settings
             && app.settings.selected == Setting::PluginReset(plugin, index, kind));
     let color = if hovered || focused {

@@ -187,21 +187,9 @@ fn used_before(config: &Config, state: &State, recent: impl Fn(&str) -> bool) ->
     .collect()
 }
 
-/// 返回官方插件的调试适配器的类型，不重复。
-pub(crate) fn official_debugger_types() -> Vec<&'static str> {
-    let mut names: Vec<_> = official_debuggers().map(|debugger| debugger.name).collect();
-    names.dedup();
-    names
-}
-
 /// 返回官方插件中调试编译好的程序的适配器的类型，没有时为空。
 pub(crate) fn native_debugger() -> &'static str {
     (official_debuggers().find(|debugger| debugger.native)).map_or("", |debugger| debugger.name)
-}
-
-/// 官方插件是否提供语言 `language` 的语言服务器，不论是否已安装。
-pub(in crate::app) fn has_official_server(language: &str) -> bool {
-    (OFFICIAL.iter()).any(|official| official.languages.contains(&language))
 }
 
 fn by_id(id: &str) -> Option<&'static Official> {
@@ -733,15 +721,6 @@ impl App {
     pub(crate) fn official_plugin_failed(&mut self, id: &str, reason: &str) {
         let message = t!("official-plugin-failed", name = id, reason = reason);
         self.notify(NoticeKind::Error, message);
-    }
-
-    /// 用户在设置中添加语言 `language` 时，安装它的官方插件。
-    pub(in crate::app) fn add_official_language(&mut self, language: &str) {
-        let serves = |official: &Official| official.languages.contains(&language);
-        if let Some(official) = OFFICIAL.iter().find(|official| serves(official)) {
-            self.reopen_official(official.id);
-            self.need_official(true, serves);
-        }
     }
 
     /// 用户选用语言服务器（`lsp`）或调试适配器（`debug`）时，去掉设置中写明的关闭（`lsp.enabled`、
