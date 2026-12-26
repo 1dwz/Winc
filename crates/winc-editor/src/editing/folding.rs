@@ -846,7 +846,7 @@ impl EditBuffer for Tracked<'_> {
             (
                 self.text.line_of(start),
                 self.text.line_of(end),
-                removed > 0
+                (removed > 0 || inserted.ends_with(['\n', '\r']))
                     && self.text.line_start(self.text.line_of(start)) == start
                     && self.text.line_start(self.text.line_of(end)) == end,
             )
