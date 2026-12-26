@@ -578,8 +578,10 @@ impl App {
             AppCommand::New { path: None } => self.new_file(),
             AppCommand::BufferStep(step) => {
                 let count = self.editor.tab_count();
-                for _ in 0..step.unsigned_abs().min(count) {
-                    self.cycle_tab(step > 0);
+                if count > 0 {
+                    let current = self.editor.active.unwrap_or(0);
+                    let offset = step.rem_euclid(count as isize) as usize;
+                    self.activate_tab((current + offset) % count);
                 }
             }
             AppCommand::BufferNumber(number) => self.vim_activate(number.checked_sub(1)),
