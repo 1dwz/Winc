@@ -255,6 +255,7 @@ impl std::fmt::Debug for SecretsDone {
 
 /// 等待读取机密设置的一次命令运行。
 pub(in crate::app) struct SecretRun {
+    root: Option<PathBuf>,
     entry: RunEntry,
     background: Option<BackgroundCommand>,
     plugin: String,
@@ -677,6 +678,7 @@ impl App {
             return false;
         };
         let mut run = Box::new(SecretRun {
+            root: self.editor.root().map(Path::to_path_buf),
             entry,
             background,
             plugin,
@@ -725,9 +727,20 @@ impl App {
             }
             Done::Run(run) => {
                 let SecretRun {
-                    entry, background, ..
+                    root,
+                    entry,
+                    background,
+                    ..
                 } = *run;
-                self.dispatch_plugin_run(entry, background);
+                // 读取期间换了文件夹，或命令已停用、改变时不再运行。
+                if root.as_deref() == self.editor.root()
+                    && entry
+                        .plugin
+                        .as_ref()
+                        .is_some_and(|plugin| self.plugin_commands().contains(plugin))
+                {
+                    self.dispatch_plugin_run(entry, background);
+                }
             }
             Done::Read(read) => self.code_secret_read(read),
             Done::App {
