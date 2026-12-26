@@ -480,12 +480,12 @@ fn is_ident_start(sql: &str, i: usize) -> bool {
     sql[i..]
         .chars()
         .next()
-        .is_some_and(|c| c == '_' || c.is_alphabetic())
+        .is_some_and(|c| !c.is_ascii() || c == '_' || c.is_ascii_alphabetic())
 }
 
 fn is_ident_continue(sql: &str, i: usize) -> bool {
     sql[i..]
         .chars()
         .next()
-        .is_some_and(|c| c == '_' || c == '$' || c.is_alphanumeric())
+        .is_some_and(|c| !c.is_ascii() || c == '_' || c == '$' || c.is_ascii_alphanumeric())
 }
