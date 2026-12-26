@@ -557,6 +557,15 @@ impl App {
         winc_editor::shell::lsp_path(reference, uri)
     }
 
+    /// 把服务器 `source` 给出的文件 URI 换算为本程序的路径，按该服务器所在的主机换算。来源未知时
+    /// 同 [`App::lsp_uri_path`]。
+    fn lsp_source_path(&self, source: Option<&LspSource>, uri: &str) -> Option<PathBuf> {
+        match source {
+            Some(LspSource(key)) => winc_editor::shell::lsp_path(&key.root, uri),
+            None => self.lsp_uri_path(uri),
+        }
+    }
+
     /// 是否有服务器在运行或进行关闭握手。
     pub(crate) fn lsp_running(&self) -> bool {
         self.link.shared.lsp.borrow().running()
