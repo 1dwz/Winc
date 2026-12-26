@@ -791,29 +791,7 @@ impl App {
             }
         }
         match inbound {
-            Inbound::Cancel(id) => {
-                self.code_language_cancel(plugin, &id);
-                if let Some(process) = self
-                    .plugins
-                    .as_mut()
-                    .and_then(|p| p.code.running.get_mut(plugin))
-                {
-                    for job in &mut process.jobs {
-                        job.cancel_request(&id);
-                    }
-                    process.diffs.cancel_request(&id);
-                    if process.terminals.cancel(&id) {
-                        let (code, message) = host::cancelled();
-                        process.send(messages::error_response(id.clone(), code, &message), now);
-                    }
-                    if process.asking.as_ref().is_some_and(|a| a.id == id) {
-                        process.asking = None;
-                        let (code, message) = host::cancelled();
-                        process.send(messages::error_response(id, code, &message), now);
-                        self.code_asks_tick();
-                    }
-                }
-            }
+            Inbound::Cancel(id) => self.code_cancel(plugin, id, now),
             Inbound::Render {
                 page,
                 tab,
@@ -1353,8 +1331,13 @@ impl App {
                     resume.push(id.clone());
                 }
             }
+            let runs = &self.plugin_runtime.command_runs;
             match process.phase {
-                Phase::Running if process.idle() && !plugins.pages.any_of(id) => {
+                Phase::Running
+                    if process.idle()
+                        && !plugins.pages.any_of(id)
+                        && !runs.has_pending_terminal(id) =>
+                {
                     let idle = process.activity + IDLE_EXIT;
                     if now < idle {
                         due(idle);
@@ -1494,6 +1477,8 @@ impl App {
         if !process.backlog.is_empty() {
             return Some(process.read_ready);
         }
-        (process.idle() && !plugins.pages.any_of(plugin)).then_some(process.activity + IDLE_EXIT)
+        let runs = &self.plugin_runtime.command_runs;
+        (process.idle() && !plugins.pages.any_of(plugin) && !runs.has_pending_terminal(plugin))
+            .then_some(process.activity + IDLE_EXIT)
     }
 }

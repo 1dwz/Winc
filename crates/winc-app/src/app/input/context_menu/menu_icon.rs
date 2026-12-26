@@ -151,7 +151,7 @@ impl App {
             MenuIcon::PluginNote(index) => {
                 if let Some(icon) = self.note_menu_icon(index) {
                     let center = (x + w / 2.0, y + h / 2.0);
-                    self.draw_menu_symbol(frame, &icon, center, monochrome, clip);
+                    self.draw_page_tab_symbol(frame, &icon, center, monochrome, clip);
                 }
             }
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
@@ -233,7 +233,14 @@ impl App {
         let clip = Rect::new(0.0, 0.0, w, h);
         let mut renderer = self.frame.renderer.take()?;
         let image = renderer.draw_transparent(w, h, |frame| {
-            self.draw_menu_icon(frame, icon, (0.0, 0.0), clip);
+            if let MenuIcon::PluginNote(index) = icon {
+                if let Some(symbol) = self.note_menu_icon(index) {
+                    let center = (w / 2.0, h / 2.0);
+                    self.draw_menu_symbol(frame, &symbol, center, self.palette.text_muted, clip);
+                }
+            } else {
+                self.draw_menu_icon(frame, icon, (0.0, 0.0), clip);
+            }
         });
         self.frame.renderer = Some(renderer);
         Some(image)

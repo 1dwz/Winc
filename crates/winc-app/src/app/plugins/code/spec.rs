@@ -111,7 +111,7 @@ impl CodePlugin {
 
     /// 路径 `path` 的文件名是否符合声明的某个模式。
     fn names(&self, path: &Path) -> bool {
-        let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+        let Some(name) = winc_editor::file_name(path) else {
             return false;
         };
         let ignore_case = names_ignore_case(path);

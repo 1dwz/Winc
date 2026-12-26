@@ -145,9 +145,10 @@ impl Icon {
         pixels
     }
 
-    /// 立即生成着色的位图，不经过共用的缓存。
+    /// 立即生成着色的位图，不经过共用的缓存（仅用于 macOS 离屏系统菜单图标）。
+    #[cfg(target_os = "macos")]
     pub(in crate::app::plugins) fn tinted_now(&self, edge: u32, colour: Color) -> Pixels {
-        tinted(&self.mask(edge), colour)
+        tinted(&self.mask(edge.clamp(1, 256)), colour)
     }
 
     /// 仍在使用的 `edge` 尺寸蒙版。后台正在绘制蒙版时不等待，返回 `None`。

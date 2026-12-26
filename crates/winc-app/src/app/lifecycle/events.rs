@@ -1323,6 +1323,7 @@ impl App {
 
     /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
+        self.overlays.picker.source = None;
         self.stop_code_plugins();
         self.wait_for_saves();
         self.cancel_all_formatting();

@@ -52,12 +52,14 @@ pub(in crate::app) struct PickerSource {
     query: bool,
     /// 列出命令，各项适用于不同的系统。
     list: Vec<PluginCommand>,
+    /// 列出与执行命令共同适用的系统。
+    platforms: Platforms,
 }
 
 impl PickerSource {
-    /// 列出命令适用的系统。
+    /// 列出与执行命令共同适用的系统。
     pub(in crate::app) fn platforms(&self) -> Platforms {
-        (self.list.iter()).fold(Platforms::default(), |all, c| all.union(c.platforms))
+        self.platforms
     }
 
     /// 在命令面板中的标题。
@@ -111,7 +113,13 @@ pub(super) fn add(
                 .collect()
         };
         let (list, accept) = (entries(&picker.commands), entries(&picker.accept));
-        if list.is_empty() || accept.is_empty() {
+        let union = |items: &[PluginCommand]| {
+            items
+                .iter()
+                .fold(Platforms::default(), |all, c| all.union(c.platforms))
+        };
+        let platforms = union(&list).intersect(union(&accept));
+        if list.is_empty() || accept.is_empty() || platforms.is_empty() {
             continue;
         }
         let mut trigger = picker.trigger.clone();
@@ -138,6 +146,7 @@ pub(super) fn add(
             trigger,
             query: picker.query,
             list,
+            platforms,
         });
     }
 }
@@ -222,13 +231,10 @@ pub(crate) struct PickerFound {
 }
 
 /// 读取列出命令的输出，每行一项：`值<Tab>文字<Tab>说明`，后两部分可以省略。去掉没有值、值过长或
-/// 含有控制字符的行，最多 [`MAX_ITEMS`] 项。
+/// 含有控制字符的行，并对展示文案剥离控制字符与双向文本覆盖符，最多 [`MAX_ITEMS`] 项。
 fn parse_items(output: &[u8]) -> Vec<SourceItem> {
     let text = |part: Option<&str>| -> String {
-        (part.unwrap_or_default().trim().chars())
-            .filter(|c| !c.is_control())
-            .take(MAX_TEXT_CHARS)
-            .collect()
+        super::code::messages::plain(part.unwrap_or_default().trim(), MAX_TEXT_CHARS, false)
     };
     let output = winc_backend::local::decode_console_output(output);
     (output.lines())

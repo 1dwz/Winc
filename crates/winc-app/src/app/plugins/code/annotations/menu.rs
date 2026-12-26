@@ -117,7 +117,7 @@ impl App {
         let actions: usize = (notes.iter())
             .map(|shown| match shown.note.menu.len() {
                 0 => usize::from(shown.note.id.is_some()),
-                items => items,
+                _ => shown.note.menu.iter().filter(|item| !item.disabled).count(),
             })
             .sum();
         if actions > 1 {
@@ -130,15 +130,19 @@ impl App {
     }
 
     /// `key` 所指的标注的悬停提示开头的图标及其颜色，没有时为 `None`。
+    /// 合并了多条标注时只采用首条非空提示自身声明的图标，避免后一条标注的图标张冠李戴。
     pub(crate) fn plugin_note_tip_icon(&self, key: NoteKey) -> Option<(PageTabSymbol, Color)> {
-        self.notes_at(key).iter().find_map(|shown| {
-            let (icon, color) = shown.note.tooltip_icon?;
-            let color = color
-                .or(shown.note.color)
-                .unwrap_or(NoteColor::Shade(Shade::Muted));
-            let icon = shown.provider.icon(icon)?;
-            Some((PageTabSymbol::of(icon), color.of(&self.palette)))
-        })
+        let notes = self.notes_at(key);
+        let first = notes
+            .iter()
+            .find(|shown| !shown.note.tooltip.is_empty())
+            .or_else(|| notes.first())?;
+        let (icon, color) = first.note.tooltip_icon?;
+        let color = color
+            .or(first.note.color)
+            .unwrap_or(NoteColor::Shade(Shade::Muted));
+        let icon = first.provider.icon(icon)?;
+        Some((PageTabSymbol::of(icon), color.of(&self.palette)))
     }
 
     /// 鼠标所在处 `key` 所指的标注的位置。
@@ -202,7 +206,7 @@ impl App {
     /// 选中了标注菜单 `menu` 的第 `at` 项：记下用户的操作，向所属的插件发出
     /// `winc/decorationClicked`。
     pub(in crate::app) fn plugin_note_chosen(&mut self, menu: &NoteMenu, at: usize) {
-        let Some(choice) = menu.choices.get(at) else {
+        let Some(choice) = menu.choices.get(at).filter(|choice| !choice.disabled) else {
             return;
         };
         let number = |n: u64| Json::Number(n as f64);

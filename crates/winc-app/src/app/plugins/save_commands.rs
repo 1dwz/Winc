@@ -126,6 +126,39 @@ pub(crate) struct SaveCommands {
     pub(in crate::app) background: VecDeque<super::background::TestBackgroundCommand>,
 }
 
+impl SaveCommands {
+    /// 插件 `plugin` 是否有正在等待文档保存的终端启动请求。
+    pub(in crate::app::plugins) fn has_pending_terminal(&self, plugin: &str) -> bool {
+        let matches =
+            |p: &PendingStart| matches!(&p.start, Start::Terminal(t) if t.plugin() == plugin);
+        self.saving_for.as_ref().is_some_and(matches)
+            || self.waiting.values().any(|list| list.iter().any(matches))
+    }
+
+    /// 取消插件 `plugin` 等待文档保存中、标识为 `rpc` 的终端启动请求；命中时返回真。
+    pub(in crate::app::plugins) fn cancel_pending_terminal(
+        &mut self,
+        plugin: &str,
+        rpc: &winc_config::Json,
+    ) -> bool {
+        let matches = |p: &PendingStart| matches!(&p.start, Start::Terminal(t) if t.matches_cancel(plugin, rpc));
+        let mut removed = false;
+        if self.saving_for.as_ref().is_some_and(matches) {
+            self.saving_for = None;
+            removed = true;
+        }
+        for list in self.waiting.values_mut() {
+            let before = list.len();
+            list.retain(|p| !matches(p));
+            if list.len() != before {
+                removed = true;
+            }
+        }
+        self.waiting.retain(|_, list| !list.is_empty());
+        removed
+    }
+}
+
 impl App {
     pub(in crate::app) fn execute_plugin_command_saving(
         &mut self,

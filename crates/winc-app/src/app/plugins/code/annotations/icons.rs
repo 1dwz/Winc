@@ -13,6 +13,8 @@ use crate::app::plugins::interface::Icon;
 pub(in crate::app::plugins::code) const MAX_FILES: usize = 64;
 /// 一个插件最多缓存的图标数，超出时去掉不再使用的图标。
 const MAX_CACHED: usize = 256;
+/// 全部插件同时处于后台读取中的图标总数上限，避免高频通知打满后台队列。
+const MAX_PENDING: usize = MAX_CACHED * 2;
 
 /// 一个插件自带图标的读取结果，尚未读取完时为空，无法读取时为 `None`。
 pub(super) type IconCell = Arc<OnceLock<Option<Icon>>>;
@@ -71,6 +73,12 @@ pub(in crate::app::plugins::code) struct IconFiles {
 }
 
 impl IconFiles {
+    /// 释放插件 `plugin` 缓存的图标和待记录的失败项（插件停止或停用时调用）。
+    pub(in crate::app::plugins::code) fn forget(&mut self, plugin: &str) {
+        self.plugins.remove(plugin);
+        self.pending.retain(|(owner, _, _)| owner != plugin);
+    }
+
     /// 返回插件 `plugin` 的各图标 `paths` 的读取结果，其中没有读取过的在后台读取，读取完后重绘
     /// 窗口 `window`。
     pub(super) fn cells(
@@ -99,6 +107,14 @@ impl IconFiles {
             .map(|path| {
                 if let Some(cell) = loaded.cells.get(path) {
                     return Arc::clone(cell);
+                }
+                // 已达插件缓存上限或全局后台队列上限时不再新增读取任务，返回已结算的空槽。
+                if loaded.cells.len() >= MAX_CACHED
+                    || self.pending.len() + fresh.len() >= MAX_PENDING
+                {
+                    let skipped = IconCell::default();
+                    let _ = skipped.set(None);
+                    return skipped;
                 }
                 let cell = IconCell::default();
                 fresh.push((path.clone(), Arc::clone(&cell)));

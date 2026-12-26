@@ -67,6 +67,16 @@ impl PendingTerminal {
     pub(in crate::app::plugins) fn title(&self) -> String {
         self.spec.title.clone()
     }
+
+    /// 发出该请求的插件标识。
+    pub(in crate::app::plugins) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// 是否匹配插件 `plugin` 的取消请求 `rpc`。
+    pub(in crate::app::plugins) fn matches_cancel(&self, plugin: &str, rpc: &Json) -> bool {
+        self.plugin == plugin && self.rpc == *rpc
+    }
 }
 
 /// 插件对终端的请求。
@@ -488,6 +498,22 @@ impl App {
             return Err((host::FAILED, text));
         }
         self.terminal_room(plugin)?;
+        if open.save != CommandSave::None
+            && !grants.contains(&Permission::WorkspaceFiles)
+            && !grants.contains(&Permission::AllFiles)
+        {
+            return Err(host::denied());
+        }
+        let current = self.editor.active().map(|doc| doc.id);
+        let roots = crate::app::plugins::file_pages::editor_roots(&self.editor);
+        let mut unsaved = VecDeque::new();
+        for doc in documents_to_save(&self.editor, open.save, current) {
+            if scope::path_visible(&grants, roots, doc.path.as_deref()).is_some() {
+                unsaved.push_back(doc.id);
+            } else if open.save == CommandSave::File {
+                return Err(host::denied());
+            }
+        }
         if open.show || open.save != CommandSave::None {
             self.code_require_interaction(plugin, OPEN, received)?;
         }
@@ -501,12 +527,6 @@ impl App {
             title,
             show: open.show,
         };
-        let current = self.editor.active().map(|doc| doc.id);
-        let roots = crate::app::plugins::file_pages::editor_roots(&self.editor);
-        let unsaved: VecDeque<_> = documents_to_save(&self.editor, open.save, current)
-            .filter(|doc| scope::path_visible(&grants, roots, doc.path.as_deref()).is_some())
-            .map(|doc| doc.id)
-            .collect();
         if unsaved.is_empty() {
             return self.code_terminal_open(plugin, spec).map(Some);
         }
