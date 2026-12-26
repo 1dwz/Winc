@@ -314,6 +314,8 @@ impl Document {
         let last = self.text.line_count() - 1;
         let inlays = Some(&self.inlays);
         (self.folds).edit_wrap(&self.text, (first, first, last), (&self.whole, inlays));
+        self.parked
+            .edit_wraps(&self.text, (first, first, last), (&self.whole, inlays));
         self.refresh_folds();
     }
 
