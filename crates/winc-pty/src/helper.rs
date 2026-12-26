@@ -244,6 +244,8 @@ impl Helper {
     /// 挂断终端和它的前台作业，到期仍未退出时由 [`Helper::kill_overdue`] 结束。
     fn close(&mut self, pty: pty::Pty) {
         let job = pty.foreground_group();
+        #[cfg(windows)]
+        pty.abandon_output();
         pty.hang_up();
         if let Some(job) = job {
             pty::hang_up_job(job);

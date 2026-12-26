@@ -196,6 +196,12 @@ impl Pty {
         !pending.bytes.is_empty() || pending.closed
     }
 
+    /// 标签移除后唤醒等候缓冲区腾出空间的读线程，让它继续读到管道关闭。
+    pub fn abandon_output(&self) {
+        self.output.lock().abandoned = true;
+        self.output.room.notify_all();
+    }
+
     /// 把 `buf` 开头最多 [`WRITE_CHUNK`] 个字节交给写线程，返回交出的个数；不等它写完，
     /// 写完时唤醒事件循环。
     ///
@@ -330,8 +336,7 @@ impl Drop for Pty {
             .unwrap_or_else(PoisonError::into_inner)
             .1 = true;
         self.input.ready.notify_one();
-        self.output.lock().abandoned = true;
-        self.output.room.notify_all();
+        self.abandon_output();
     }
 }
 
