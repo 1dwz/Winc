@@ -271,7 +271,7 @@ impl Stream<'_> {
             // 文件只按 `\n` 分行、行内单独的 `\r` 是内容，含这种 `\r` 的块不能用整块查找。
             let flow = if self.matcher.has_block()
                 && let Ok(text) = std::str::from_utf8(lines)
-                && !(large && has_lone_cr(lines))
+                && !(large && Matcher::has_lone_cr(lines))
             {
                 self.candidates(text, large, eof)
             } else if large {
@@ -409,11 +409,6 @@ fn read_chunk(
     buffer.truncate(len + read);
     *left = if read == 0 { 0 } else { *left - read as u64 };
     Ok(())
-}
-
-/// 是否含有后面不跟 `\n` 的 `\r`。
-fn has_lone_cr(bytes: &[u8]) -> bool {
-    memchr_iter(b'\r', bytes).any(|i| bytes.get(i + 1) != Some(&b'\n'))
 }
 
 /// 返回按 rope 规则分行时的换行数：`\n`、`\r\n`、单独的 `\r`（与 [`for_each_line`] 相同）。

@@ -552,89 +552,111 @@ impl Search {
         let matcher = self.matcher.as_ref().unwrap();
         let started = Instant::now();
         let (mut count, mut bytes) = (0, 0);
-        let mut paused = None;
+        let paused = Cell::new(None);
         let refilling = self.refilling;
-        text.visit_lines(from.line, usize::MAX, |index, start, line| {
-            count += 1;
-            if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
-                bytes = 0;
+        text.visit_lines_filtered(
+            from.line,
+            usize::MAX,
+            |index, start, whole| {
                 if started.elapsed() >= slice {
-                    paused = Some(Resume {
+                    paused.set(Some(Resume {
                         line: index,
                         pos: start,
                         ..Resume::default()
-                    });
+                    }));
                     return ControlFlow::Break(());
                 }
-            }
-            let mut cursor = if index == from.line {
-                from.cursor
-            } else {
-                MatchCursor::default()
-            };
-            let (mut byte, mut pos) = if index == from.line {
-                (from.byte, from.pos)
-            } else {
-                (0, start)
-            };
-            let mut line_budget = SliceBudget::new(started, slice, byte);
-            let mut paused_in_line = false;
-            let flow = matcher.find_all_from(line, &mut cursor, |s, e, before| {
-                let save = refilling || self.total < MAX_MATCHES;
-                let checkpoint = !refilling && self.total.is_multiple_of(CHECKPOINT_INTERVAL);
-                if save || checkpoint {
-                    let begin = pos + count_chars(&line.as_bytes()[byte..s]);
-                    if checkpoint {
-                        self.checkpoints.push(Checkpoint {
-                            resume: Resume {
-                                line: index,
-                                pos: begin,
-                                cursor: before,
-                                byte: s,
-                            },
-                            line_byte: 0,
-                        });
-                    }
-                    if save {
-                        (byte, pos) = (e, begin + count_chars(&line.as_bytes()[s..e]));
-                        self.matches.push((begin, pos));
-                        if !refilling && self.lines.last() != Some(&index) {
-                            self.lines.push(index);
-                        }
-                    } else {
-                        (byte, pos) = (s, begin);
-                    }
+                // 整块预筛与磁盘扫描规则一致：含独立 `\r` 时按逐行处理，其余整块无候选直接跳过。
+                if (index == from.line && from.byte > 0)
+                    || !matcher.has_block()
+                    || Matcher::has_lone_cr(whole.as_bytes())
+                {
+                    return ControlFlow::Continue(false);
                 }
-                if refilling {
-                    if self.matches.len() == MAX_MATCHES
-                        || self.base + self.matches.len() == self.total
-                    {
+                ControlFlow::Continue(matcher.block_find(whole, 0).is_none())
+            },
+            |index, start, line| {
+                count += 1;
+                if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
+                    bytes = 0;
+                    if started.elapsed() >= slice {
+                        paused.set(Some(Resume {
+                            line: index,
+                            pos: start,
+                            ..Resume::default()
+                        }));
                         return ControlFlow::Break(());
                     }
+                }
+                let mut cursor = if index == from.line {
+                    from.cursor
                 } else {
-                    self.total += 1;
-                }
-                if line_budget.expired(e) {
-                    paused_in_line = true;
-                    return ControlFlow::Break(());
-                }
-                ControlFlow::Continue(())
-            });
-            if paused_in_line {
-                paused = Some(Resume {
-                    line: index,
-                    pos,
-                    cursor,
-                    byte,
+                    MatchCursor::default()
+                };
+                let (mut byte, mut pos) = if index == from.line {
+                    (from.byte, from.pos)
+                } else {
+                    (0, start)
+                };
+                let mut line_budget = SliceBudget::new(started, slice, byte);
+                let mut paused_in_line = false;
+                let flow = matcher.find_all_from(line, &mut cursor, |s, e, before| {
+                    let save = refilling || self.total < MAX_MATCHES;
+                    let checkpoint = !refilling && self.total.is_multiple_of(CHECKPOINT_INTERVAL);
+                    if save || checkpoint {
+                        let begin = pos + count_chars(&line.as_bytes()[byte..s]);
+                        if checkpoint {
+                            self.checkpoints.push(Checkpoint {
+                                resume: Resume {
+                                    line: index,
+                                    pos: begin,
+                                    cursor: before,
+                                    byte: s,
+                                },
+                                line_byte: 0,
+                            });
+                        }
+                        if save {
+                            (byte, pos) = (e, begin + count_chars(&line.as_bytes()[s..e]));
+                            self.matches.push((begin, pos));
+                            if !refilling && self.lines.last() != Some(&index) {
+                                self.lines.push(index);
+                            }
+                        } else {
+                            (byte, pos) = (s, begin);
+                        }
+                    }
+                    if refilling {
+                        if self.matches.len() == MAX_MATCHES
+                            || self.base + self.matches.len() == self.total
+                        {
+                            return ControlFlow::Break(());
+                        }
+                    } else {
+                        self.total += 1;
+                    }
+                    if line_budget.expired(e) {
+                        paused_in_line = true;
+                        return ControlFlow::Break(());
+                    }
+                    ControlFlow::Continue(())
                 });
-            }
-            if matcher.take_gave_up() && !refilling {
-                self.gave_up.get_or_insert(index);
-            }
-            bytes += line.len();
-            flow
-        });
-        self.resume = paused;
+                if paused_in_line {
+                    paused.set(Some(Resume {
+                        line: index,
+                        pos,
+                        cursor,
+                        byte,
+                    }));
+                }
+                if matcher.take_gave_up() && !refilling {
+                    self.gave_up.get_or_insert(index);
+                }
+                bytes += line.len();
+                flow
+            },
+        );
+        self.resume = paused.get();
     }
 
     /// 在连接文本中按时间片计数，重新填充窗口时从检查点继续。暂停期间保留连接文本，下一片

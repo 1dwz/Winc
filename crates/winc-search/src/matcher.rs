@@ -399,6 +399,12 @@ impl Matcher {
         matches!(self.kind, Kind::Literal(_)) || self.block.is_some()
     }
 
+    /// 字节切片是否含有后面不跟 `\n` 的独立 `\r`（大文件只按 `\n` 分行，含独立 `\r` 的块不能走
+    /// 整块预筛）。
+    pub fn has_lone_cr(bytes: &[u8]) -> bool {
+        memchr::memchr_iter(b'\r', bytes).any(|i| bytes.get(i + 1) != Some(&b'\n'))
+    }
+
     /// 在由多行连接成的 `text` 中，返回从字节偏移 `from` 起第一个候选匹配的字节偏移。
     ///
     /// 单行内的匹配在整块文本的同一行上也有候选（`^`、`$` 按行匹配，`.` 不跨换行；用到环视、

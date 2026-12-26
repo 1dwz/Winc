@@ -1,52 +1,45 @@
-//! 编译时嵌入的语言包。
+//! 编译时嵌入的语言包（构建期 deflate 压缩，首次加载当前语言时解压）。
 //!
 //! 每种语言由一组 `.ftl` 文件组成，文件按界面领域划分，文件名见 [`FILES`]。
 
 use crate::Locale;
 
-/// 列出各领域的文件名，并为每种语言嵌入同名的一组文件。
-macro_rules! catalog {
-    ($($file:literal),+ $(,)?) => {
-        /// 各领域的文件名（不含扩展名），每种语言的目录下都有这一组文件。
-        pub(crate) const FILES: &[&str] = &[$($file),+];
-        /// 简体中文的各文件内容，顺序与 [`FILES`] 一致。
-        const ZH_CN: &[&str] = &[$(include_str!(concat!("../locales/zh-CN/", $file, ".ftl"))),+];
-        /// 英文的各文件内容，顺序与 [`FILES`] 一致。
-        const EN_US: &[&str] = &[$({
-            // 各处的消息标识都指向同一份静态文本。
-            const SOURCE: &[u8] = include_bytes!(concat!("../locales/en-US/", $file, ".ftl"));
-            static TEXT: [u8; SOURCE.len()] = *SOURCE.first_chunk().unwrap();
-            match std::str::from_utf8(&TEXT) {
-                Ok(text) => text,
-                Err(_) => panic!(concat!($file, ".ftl 不是有效的 UTF-8 文本")),
-            }
-        }),+];
-    };
-}
+include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
-catalog![
-    "common",
-    "commands",
-    "editor",
-    "workspace",
-    "git",
-    "terminal",
-    "preview",
-    "settings",
-    "config",
-    "format",
-    "menu",
-    "lsp",
-    "debug",
-];
+/// 简体中文各 `.ftl` 以 `\0` 拼接后的 deflate 压缩数据。
+const ZH_CN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/zh-CN.ftl.deflate"));
+/// 英文各 `.ftl` 以 `\0` 拼接后的 deflate 压缩数据。
+const EN_US: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/en-US.ftl.deflate"));
 
-/// 返回 `locale` 的各文件名及其内容。
-pub(crate) fn sources(locale: Locale) -> impl Iterator<Item = (&'static str, &'static str)> {
-    let sources = match locale {
+/// 英文语言包中所有消息标识按行拼接的静态文本：各处 `t!` 宏引用的消息标识都指向这份文本中的
+/// 切片，避免程序另存重复的标识字符串。
+const EN_US_IDS: &str = {
+    const SOURCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/en-US.ids"));
+    static TEXT: [u8; SOURCE.len()] = *SOURCE.first_chunk().unwrap();
+    match std::str::from_utf8(&TEXT) {
+        Ok(text) => text,
+        Err(_) => panic!("en-US.ids 不是有效的 UTF-8 文本"),
+    }
+};
+
+/// 返回 `locale` 的各文件名及其解压后的内容。
+///
+/// 仅在首次构造该语言的 `FluentBundle` 时调用一次，不保留压缩前的整份副本。
+pub(crate) fn sources(locale: Locale) -> impl Iterator<Item = (&'static str, String)> {
+    let compressed = match locale {
         Locale::ZhCn => ZH_CN,
         Locale::EnUs => EN_US,
     };
-    FILES.iter().copied().zip(sources.iter().copied())
+    let bytes = miniz_oxide::inflate::decompress_to_vec(compressed)
+        .expect("embedded locale catalog must decompress");
+    let joined = String::from_utf8(bytes).expect("embedded locale catalog must be UTF-8");
+    let parts: Vec<String> = joined.split('\0').map(str::to_owned).collect();
+    assert_eq!(
+        parts.len(),
+        FILES.len(),
+        "embedded locale catalog file count mismatch"
+    );
+    FILES.iter().copied().zip(parts)
 }
 
 /// 标识索引的槽位数，须大于消息总数，使查找总能遇到空槽位。
@@ -66,37 +59,29 @@ const fn bucket(id: &[u8]) -> usize {
 
 /// 英文语言包中各消息的标识，按 [`bucket`] 散列，冲突时顺延到下一个槽位。
 ///
-/// 仅在编译时使用。元素是语言包原文的切片，空字符串表示空槽位。
+/// 仅在编译时使用。元素是 [`EN_US_IDS`] 的切片，空字符串表示空槽位。
 static IDS: [&str; CAPACITY] = {
     let mut ids = [""; CAPACITY];
     let mut count = 0;
-    let mut file = 0;
-    while file < EN_US.len() {
-        let text = EN_US[file];
-        let bytes = text.as_bytes();
-        let len = bytes.len();
-        let mut at = 0;
-        while at < len {
-            if bytes[at].is_ascii_alphabetic() {
-                let start = at;
-                while at < len && !matches!(bytes[at], b' ' | b'\t' | b'=' | b'\r' | b'\n') {
-                    at += 1;
-                }
-                let id = text.split_at(start).1.split_at(at - start).0;
-                let mut slot = bucket(id.as_bytes());
-                while !ids[slot].is_empty() {
-                    slot = (slot + 1) % CAPACITY;
-                }
-                ids[slot] = id;
-                count += 1;
-                assert!(count < CAPACITY, "消息标识的索引已满");
-            }
-            while at < len && bytes[at] != b'\n' {
-                at += 1;
-            }
+    let bytes = EN_US_IDS.as_bytes();
+    let len = bytes.len();
+    let mut at = 0;
+    while at < len {
+        let start = at;
+        while at < len && bytes[at] != b'\n' {
             at += 1;
         }
-        file += 1;
+        if at > start {
+            let id = EN_US_IDS.split_at(start).1.split_at(at - start).0;
+            let mut slot = bucket(id.as_bytes());
+            while !ids[slot].is_empty() {
+                slot = (slot + 1) % CAPACITY;
+            }
+            ids[slot] = id;
+            count += 1;
+            assert!(count < CAPACITY, "消息标识的索引已满");
+        }
+        at += 1;
     }
     ids
 };

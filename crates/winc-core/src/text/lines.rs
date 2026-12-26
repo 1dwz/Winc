@@ -242,6 +242,21 @@ pub trait Lines {
         None
     }
 
+    /// 同 [`Lines::visit_lines`]，但在按块顺序读取的大文件上允许按完整行块提前跳过。
+    ///
+    /// `skip_chunk` 收到当前块的起始行号、行首字符偏移以及若干以 `\n` 结尾的完整行文本；
+    /// 返回 `Continue(true)` 时跳过整块，返回 `Continue(false)` 时逐行交出，返回 `Break(())` 时停止。
+    fn visit_lines_filtered(
+        &self,
+        from: usize,
+        max_bytes: usize,
+        mut skip_chunk: impl FnMut(usize, usize, &str) -> ControlFlow<(), bool>,
+        f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Option<usize> {
+        let _ = &mut skip_chunk;
+        self.visit_lines(from, max_bytes, f)
+    }
+
     /// 同 [`Lines::visit_lines`]，但超过 `max_bytes` 字节的行不交出内容，以 `None` 表示。
     ///
     /// 供对超长行另有处理的调用方使用（如推算高亮状态时保持原状态），按需读取的大文件
