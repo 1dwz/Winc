@@ -793,6 +793,8 @@ impl App {
 
                 if g.details_open {
                     self.set_focus(Focus::GlobalInclude);
+                } else if matches!(self.focus, Focus::GlobalInclude | Focus::GlobalExclude) {
+                    self.set_focus(Focus::GlobalQuery);
                 }
             }
             PanelButton::ReplaceAll => self.ask_replace_all(),

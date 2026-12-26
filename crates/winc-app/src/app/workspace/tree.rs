@@ -179,6 +179,7 @@ impl App {
         matches!(
             self.focus,
             Focus::Tree
+                | Focus::TreeFilter
                 | Focus::GlobalQuery
                 | Focus::GlobalReplace
                 | Focus::GlobalInclude
@@ -188,11 +189,12 @@ impl App {
                 | Focus::CommitList
                 | Focus::SidebarPage
                 | Focus::SectionPage(_)
-        ) || (self.focus == Focus::PageField
-            && self.keyboard_page().is_some_and(|doc| {
-                let home = self.page_home_focus(doc);
-                matches!(home, Focus::SidebarPage | Focus::SectionPage(_))
-            }))
+        ) || (self.focus == Focus::Outline && !self.outline_docked())
+            || (self.focus == Focus::PageField
+                && self.keyboard_page().is_some_and(|doc| {
+                    let home = self.page_home_focus(doc);
+                    matches!(home, Focus::SidebarPage | Focus::SectionPage(_))
+                }))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。
