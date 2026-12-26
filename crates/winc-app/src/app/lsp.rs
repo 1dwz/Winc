@@ -721,8 +721,7 @@ impl App {
                 }
                 Some(_) => {}
                 None => {
-                    unsynced |= (!probe.navigated || !doc.in_provisional())
-                        && !self.lsp.elsewhere.contains(&id);
+                    unsynced |= !doc.in_provisional() && !self.lsp.elsewhere.contains(&id);
                 }
             }
         }
@@ -823,7 +822,7 @@ impl App {
                     }
                     continue;
                 }
-                if doc.in_provisional() && probes[&doc.id].navigated {
+                if doc.in_provisional() {
                     continue;
                 }
                 let Some(path) = &doc.path else { continue };
