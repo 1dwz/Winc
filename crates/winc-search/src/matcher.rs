@@ -133,7 +133,8 @@ pub struct Matcher {
     /// 在多行文本块上预先查找候选位置的正则（见 [`Self::block_find`]）。
     ///
     /// `^`、`$` 按行首、行尾匹配，换行识别 `\n`、`\r\n`、`\r`。使用 `Kind::Literal` 或跨行查找时
-    /// 为 `None`。查询用到环视、反向引用时，这里是 `relaxed` 放宽后的版本。
+    /// 为 `None`，用内联标志关闭按行匹配的查询同样为 `None`。查询用到环视、反向引用时，这里是
+    /// `relaxed` 放宽后的版本。
     /// 调用方给出必含的文字时（见 [`Self::requiring`]），这里只找这段文字。
     block: Option<Regex>,
     /// 是否有匹配因回溯超出 `fancy-regex` 的上限而放弃：放弃的那一处之后，同一行（跨行查找时为
@@ -355,6 +356,7 @@ impl Matcher {
             let regex = Pattern::new(pattern, !options.case_sensitive, multiline)?;
             let plain = match regex {
                 _ if !required.is_empty() => Some(Cow::Owned(regex::escape(required))),
+                Pattern::Plain(_) if options.regex && disables_line_anchors(pattern) => None,
                 Pattern::Plain(_) => Some(Cow::Borrowed(pattern)),
                 Pattern::Fancy(_) => relaxed(pattern).map(Cow::Owned),
             };
@@ -601,6 +603,19 @@ pub fn relaxed(pattern: &str) -> Option<String> {
     let mut out = String::new();
     write(&tree.expr, &mut out)?;
     Some(out)
+}
+
+/// `pattern` 是否含 `^`、`$` 并用内联标志（如 `(?-m)`）关闭多行或 CRLF 模式。这时 `^`、`$` 在
+/// 整块文本中不按行匹配，不能预先查找候选位置。
+fn disables_line_anchors(pattern: &str) -> bool {
+    pattern.contains(['^', '$'])
+        && pattern.split("(?").skip(1).any(|group| {
+            group
+                .bytes()
+                .take_while(|b| b.is_ascii_alphabetic() || *b == b'-')
+                .skip_while(|&b| b != b'-')
+                .any(|b| matches!(b, b'm' | b'R'))
+        })
 }
 
 /// 是否需要跨行查找：查询含换行符，或正则模式下含 `\n`、`\r`、`\W`（`\W` 也能匹配换行符），
