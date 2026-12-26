@@ -598,6 +598,7 @@ impl App {
             }
             AppCommand::List(listing) => self.vim_show_list(listing),
             AppCommand::Definition => self.go_to_definition(),
+            AppCommand::Rename => self.show_lsp_rename(),
             AppCommand::Hover => self.show_lsp_hover(),
             AppCommand::SearchFiles => _ = self.run_action(Action::FindInFiles),
             AppCommand::OpenFile => self.vim_open_file(),

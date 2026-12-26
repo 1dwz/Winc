@@ -189,6 +189,8 @@ pub enum AppCommand {
     List(Listing),
     /// 转到光标处名字的定义。
     Definition,
+    /// 重命名光标处的名字。
+    Rename,
     /// 显示光标处名字的语言服务器信息。
     Hover,
     /// 在打开的目录中查找。
