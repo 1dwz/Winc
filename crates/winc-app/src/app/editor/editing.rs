@@ -613,14 +613,22 @@ impl App {
     }
 
     /// 同时把带语法高亮格式的 `html`（若有）和纯文本 `text` 写入剪贴板。
-    fn set_clipboard_code(&mut self, text: String, html: Option<String>, whole_line: bool) {
+    pub(in crate::app) fn set_clipboard_code(
+        &mut self,
+        text: String,
+        html: Option<String>,
+        whole_line: bool,
+    ) -> bool {
         let written = match html {
             Some(html) => self.clipboard.set_html(html, text, whole_line),
             None => self.clipboard.set_text(text, whole_line),
         };
         if written {
             self.forget_remote_copy();
+        } else {
+            self.notify(NoticeKind::Error, t!("editor-paste-clipboard-unavailable"));
         }
+        written
     }
 
     /// 返回剪贴板中的文本；没有时返回 `None`。
@@ -634,18 +642,27 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        if !doc.edits_text() || self.preview_has_focus() {
+            return;
+        }
+        // 就地重命名期间只删到名称的末尾，与行尾的文字不同，不写入剪贴板。
+        if self.lsp_rename_doc() == Some(doc.id) {
+            self.run(Command::DeleteToLineEnd);
+            return;
+        }
+        if let Some(reason) = doc.edit_blocked(&Command::DeleteToLineEnd) {
+            self.flash(reason);
+            return;
+        }
         let removed = winc_core::edit::delete_to_line_end(doc.text(), doc.selection)
             .and_then(|t| t.changes.into_iter().next())
             .map(|change| change.removed);
         let Some(removed) = removed else {
             return;
         };
-        let revision = doc.revision;
         self.set_focus(Focus::Editor);
-        self.run(Command::DeleteToLineEnd);
-        // 只读的文档不会改动，剪贴板也不动。
-        if self.editor.active().is_some_and(|d| d.revision != revision) {
-            self.set_clipboard(removed, false);
+        if self.try_copy_text(removed) {
+            self.run(Command::DeleteToLineEnd);
         }
     }
 
@@ -725,9 +742,7 @@ impl App {
         }
 
         let html = self.build_copy_html(&[range], content.len());
-        self.set_clipboard_code(content, html, whole_line);
-
-        if cut {
+        if self.set_clipboard_code(content, html, whole_line) && cut {
             self.run(if whole_line {
                 Command::DeleteLine
             } else {
@@ -783,9 +798,7 @@ impl App {
         // 整行各自带有行尾换行符，直接相连；选中的文字之间补充换行符。
         let content = parts.join(if whole_line { "" } else { ending });
         let html = self.build_copy_html(&ranges, content.len());
-        self.set_clipboard_code(content, html, whole_line);
-
-        if cut {
+        if self.set_clipboard_code(content, html, whole_line) && cut {
             if !whole_line && self.markdown_live() && self.live_delete_selection() {
                 return;
             }
