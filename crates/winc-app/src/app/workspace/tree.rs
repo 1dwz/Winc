@@ -1136,16 +1136,21 @@ impl App {
                     self.set_focus(focus);
                 }
 
+                // 打开文件会移走焦点，使另一个尚未输入完的名字提前提交。
+                let activate = self.panels.name_input.is_none() && self.bars.goto_input.is_none();
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
                     let saved = match winc_backend::is_remote(&path) {
                         true => self.save_to_remote(id, path.clone(), found.as_ref(), config),
                         false => self.save_document(id, Some(path.clone())),
                     };
-                    if saved && let Some(index) = self.editor.index_of(id) {
+                    if saved
+                        && activate
+                        && let Some(index) = self.editor.index_of(id)
+                    {
                         self.activate_tab(index);
                     }
-                } else if entry.kind == EntryKind::File {
+                } else if activate && entry.kind == EntryKind::File {
                     self.open_path(&path);
                 }
 
