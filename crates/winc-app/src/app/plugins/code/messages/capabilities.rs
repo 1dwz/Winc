@@ -233,7 +233,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(45.0)),
+        ("revision", Json::Number(46.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),

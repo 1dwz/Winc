@@ -117,9 +117,7 @@ impl App {
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
-            Setting::LspModule => self.lsp_enabled(),
             Setting::PluginsModule => self.plugins_enabled(),
-            Setting::DebugModule => self.debug_enabled(),
             Setting::PluginCheckUpdates => self.config.plugins_check_updates != Some(false),
             Setting::Plugin(index) | Setting::PluginHeader(index) => self.plugin_on(index),
             Setting::PluginFilePage(_, row) => (self.settings.listed.plugin_file_page(row))
@@ -331,27 +329,13 @@ impl App {
                 self.config.git_generate_commit_message = Some(on);
                 self.sync_ai_commit_visibility();
             }
-            Setting::TerminalModule => {
-                self.config.terminal_enabled = Some(on);
-                // 调试在终端中运行程序，终端关闭时一并关闭。
-                if !on && self.config.debug_enabled.is_some() {
-                    self.config.debug_enabled = Some(false);
-                }
-            }
+            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
-            Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => {
                 if !on && self.keep_editing_pages_anywhere(None) {
                     return;
                 }
                 self.config.plugins_enabled = Some(on);
-            }
-            Setting::DebugModule => {
-                self.config.debug_enabled = Some(on);
-                if on && !self.terminal_enabled() {
-                    self.config.terminal_enabled = Some(true);
-                    self.reload_run_configs();
-                }
             }
             Setting::PluginCheckUpdates => self.config.plugins_check_updates = Some(on),
             Setting::Plugin(index) | Setting::PluginHeader(index) => {
@@ -482,12 +466,9 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::PluginsModule | Setting::PluginCheckUpdates
+            Setting::PluginsModule | Setting::PluginCheckUpdates | Setting::TerminalModule
         ) {
             self.plugins_config_changed();
-        }
-        if setting == Setting::LspModule {
-            self.lsp_module_changed();
         }
         if setting == Setting::SystemTitleBar {
             self.sync_title_bar();
@@ -499,8 +480,6 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
-        }
-        if matches!(setting, Setting::TerminalModule | Setting::DebugModule) {
             self.debug_module_changed();
         }
         if matches!(

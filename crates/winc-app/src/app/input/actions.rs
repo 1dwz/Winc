@@ -1091,7 +1091,11 @@ impl App {
             action if action.markdown_only() && !self.markdown_keys() => return false,
             Action::EditRunConfigurations if self.editor.root().is_none() => return false,
             Action::StartDebugging if !self.can_start_debugging() => return false,
-            Action::StopDebugging if !self.debugging() && !self.debug_building() => return false,
+            Action::StopDebugging
+                if !self.debugging() && !self.debug_building() && !self.debug_waiting() =>
+            {
+                return false;
+            }
             Action::RestartDebugging
                 if !self.debugging()
                     || self.debug_building()

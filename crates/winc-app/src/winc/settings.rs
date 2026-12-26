@@ -15,7 +15,7 @@ use crate::app::{
 use crate::bench::Bench;
 
 /// 从独立设置交给编辑窗口的语言服务器操作。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LspSettingsAction {
     /// 选中用户配置中的服务器选项。
     Edit(String),

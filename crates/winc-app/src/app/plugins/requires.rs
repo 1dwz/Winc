@@ -508,7 +508,9 @@ impl App {
         };
         let setting = (manifest.settings.iter().enumerate())
             .find(|(_, setting)| setting.key == key)
-            .map(|(row, setting)| Setting::PluginValue(index, row, setting.kind));
+            .map(|(row, setting)| {
+                Setting::PluginValue(index, row, setting.kind, SettingsPage::Plugins)
+            });
         self.open_plugin_search_hit(setting.unwrap_or(Setting::Plugin(index)));
     }
 

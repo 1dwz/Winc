@@ -179,7 +179,6 @@ impl Setting {
             S::GitStagingArea => "git.stagingArea",
             S::GitConfirmCommitAll => "git.confirmCommitAll",
             S::PluginsModule => "plugins.enabled",
-            S::DebugModule => "debug.enabled",
             S::PluginCheckUpdates => "plugins.checkUpdates",
             S::GitCombinedDiff => "git.combinedDiff",
             S::GitOpenWorktree => "git.openWorktree",
@@ -197,7 +196,6 @@ impl Setting {
             S::AiVerifyCertificate => "ai.verifyCertificate",
             S::TerminalModule => "terminal.enabled",
             S::RemoteModule => "remote.enabled",
-            S::LspModule => "lsp.enabled",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
             S::RemoteGitIdentity => "remote.gitIdentity",
             S::RemoteServerDir => "remote.serverDir",
@@ -211,7 +209,6 @@ impl Setting {
             S::FormatCommand(_)
             | S::FixCommand(_)
             | S::AddLanguage
-            | S::AddLspLanguage
             | S::LspCommand(..)
             | S::DebugAdapter(_) => return None,
             // 各请求头合在 `ai.headers` 一项中，清空值即移除这一项。
@@ -411,9 +408,7 @@ impl Setting {
             Setting::VimKey(c) => ctrl_label(c),
             Setting::AiHeader(name) => name,
             Setting::AddAiHeader => t!("settings-ai-add-header"),
-            Setting::AddLanguage | Setting::AddFixLanguage | Setting::AddLspLanguage => {
-                t!("settings-add-language")
-            }
+            Setting::AddLanguage | Setting::AddFixLanguage => t!("settings-add-language"),
             Setting::ImportTheme => t!("theme-import"),
             Setting::ThemePreview => t!("theme-import-preview"),
             Setting::SaveTheme => t!("theme-import-save"),
@@ -467,7 +462,6 @@ impl Setting {
             Setting::GitGenerateCommitMessage => t!("settings-git-generate-commit-message"),
             Setting::AiBaseUrl => t!("settings-ai-base-url"),
             Setting::PluginsModule => t!("settings-plugins-module"),
-            Setting::DebugModule => t!("settings-debug-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::PluginSearch => t!("settings-plugin-search"),
             Setting::PluginCategory => t!("settings-plugin-category"),
@@ -516,7 +510,6 @@ impl Setting {
             Setting::LatexPath => t!("settings-latex-path"),
             Setting::TerminalModule => t!("settings-terminal-module"),
             Setting::RemoteModule => t!("settings-remote-module"),
-            Setting::LspModule => t!("settings-lsp-module"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::RemoteGitIdentity => t!("settings-remote-git-identity"),
             Setting::RemoteServerDir => t!("settings-host-server-dir"),

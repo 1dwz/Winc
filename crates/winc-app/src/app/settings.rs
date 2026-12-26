@@ -543,10 +543,13 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed::default();
-        if self.plugins_enabled() {
+        if self.plugins.is_some() {
             self.refresh_plugin_details();
+        }
+        if self.plugins_enabled() {
             self.refresh_community_view();
         }
+        self.refresh_debug_rows();
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
         self.refresh_host_rows();
@@ -839,9 +842,9 @@ impl App {
                 .share(self.terminal_enabled()),
             git: self.motion.module_fx.git.share(self.git_enabled()),
             remote: self.motion.module_fx.remote.share(self.remote_enabled()),
-            lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
-            debug: self.motion.module_fx.debug.share(self.debug_enabled()),
             plugins: self.plugins_enabled(),
+            lsp: self.settings_modules().lsp,
+            debug: self.settings_modules().debug,
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
             scroll: self.settings.scroll,
@@ -879,9 +882,11 @@ impl App {
             git: self.git_enabled(),
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
-            lsp: self.lsp_enabled(),
-            debug: self.debug_enabled(),
             plugins: self.plugins_enabled(),
+            lsp: self
+                .contributions()
+                .is_some_and(|active| active.has_servers()),
+            debug: !self.settings.listed.debug_adapters.is_empty(),
         }
     }
 
@@ -974,6 +979,7 @@ impl App {
             && self.settings.selected == first
         {
             self.settings.selected = before;
+            self.settle_settings_selection();
         }
         if !self.settings_searching() {
             if let Some(index) = self.settings.listed.plugin_page {
@@ -1045,7 +1051,7 @@ impl App {
             self.settings.scroll = 0.0;
         }
         if self.settings.selected.page() != page {
-            self.settings.selected = page.first();
+            self.settings.selected = page.first(&self.settings.listed);
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
         }
@@ -1065,6 +1071,9 @@ impl App {
             self.community_page_opened();
             self.plugin_updates_page_opened();
             self.look_up_app_secret(AppSecret::GithubToken);
+        }
+        if page == SettingsPage::LanguageServices {
+            self.look_up_listed_plugin_secrets();
         }
         if page == SettingsPage::Git && self.settings.listed.ai_commit_enabled {
             self.look_up_app_secret(AppSecret::AiApiKey);
@@ -1216,7 +1225,9 @@ impl App {
                 Setting::PluginHeader(index)
             }
             Setting::PluginActions(index) => Setting::Plugin(index),
-            Setting::PluginReset(plugin, index, kind) => Setting::PluginValue(plugin, index, kind),
+            Setting::PluginReset(plugin, index, kind) => {
+                Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins)
+            }
             _ => selected,
         };
         let Some(row) = layout.row(row_setting) else {
@@ -1381,7 +1392,8 @@ impl App {
                 return;
             }
             Setting::PluginReset(plugin, index, kind) => {
-                return self.settings_reset(Setting::PluginValue(plugin, index, kind));
+                let row = Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins);
+                return self.settings_reset(row);
             }
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginRequired(..) => return self.settings_open_link(setting),

@@ -13,10 +13,10 @@ pub(crate) mod environment;
 mod lsp;
 pub(crate) mod process;
 
-pub(super) use lsp::project_has_tsserver;
+pub(super) use lsp::project_provides;
 pub use lsp::{
-    LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
-    validate_lsp_command,
+    LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_real_path,
+    lsp_uri, validate_lsp_command,
 };
 pub use process::{
     BackgroundExit, BackgroundOutput, Cancel, Feed, Head, HeadOutput, Kept, LISTING_LIMIT,

@@ -145,8 +145,6 @@ pub enum MenuTarget {
     Tool(Task, &'static str),
     /// 设置的语言服务器页中一种语言（语言 id）的第几个服务器（从 0 起，0 为主服务器）。
     LspServer(&'static str, usize),
-    /// 设置的语言服务器页中「服务器」一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 状态栏中一个文档的缩进。
     Indent(DocumentId),
     /// 状态栏中一个文档的行尾。

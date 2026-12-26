@@ -113,7 +113,7 @@ pub enum SettingsTarget {
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
 /// 由 [`Winc`] 在处理完当前事件后执行。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
@@ -287,6 +287,8 @@ pub struct Shared {
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
     /// 各窗口共同使用的语言服务器许可。
     pub(crate) lsp_policy: crate::app::lsp::Policy,
+    /// 各窗口共用的官方插件安装进度。
+    pub(crate) official: crate::app::plugins::OfficialInstalls,
     /// 各窗口共用的保存后命令运行记录。
     pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
@@ -660,14 +662,14 @@ impl Winc {
             app.config_notice(source.user_config_problems());
             app.inherit_config(source);
         }
-        if app.plugins_enabled()
+        app.link.key = Some(key);
+        app.link.shared = Rc::clone(&self.shared);
+        self.shared.lsp_policy(&app.state);
+        if app.plugins_wanted()
             && let Some(catalog) = &self.plugin_catalog
         {
             app.receive_plugins(Some(Arc::clone(catalog)));
         }
-        app.link.key = Some(key);
-        app.link.shared = Rc::clone(&self.shared);
-        self.shared.lsp_policy(&app.state);
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);
@@ -1431,7 +1433,10 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginsLoaded(started, seq, catalog) => {
                 self.apply_plugins(started, seq, catalog)
             }
-            UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::RefreshPlugins => drop(self.refresh_plugin_watch()),
+            UserEvent::OfficialPlugin(id, outcome, notify) => {
+                self.official_plugin_checked(envelope.to, id, outcome, notify);
+            }
             UserEvent::PluginOperation(result) => {
                 self.deliver_plugin_operation(envelope.to, None, *result);
             }

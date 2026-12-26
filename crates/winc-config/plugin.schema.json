@@ -2343,12 +2343,44 @@
     "languageServer": {
       "type": "object",
       "required": [
-        "language",
         "command"
+      ],
+      "dependentRequired": {
+        "companion": [
+          "npmPackage"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "language"
+          ],
+          "properties": {
+            "languages": false
+          }
+        },
+        {
+          "required": [
+            "languages"
+          ],
+          "properties": {
+            "language": false
+          }
+        }
       ],
       "properties": {
         "language": {
           "$ref": "#/$defs/identifier"
+        },
+        "languages": {
+          "description": "Identifiers of the languages the server handles, in place of language.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
         },
         "command": {
           "type": "string",
@@ -2369,15 +2401,278 @@
         },
         "when": {
           "$ref": "#/$defs/tool/properties/when"
+        },
+        "auto": {
+          "description": "Whether the server is used when the user chose no server for the language. Several such entries for one language are candidates in manifest order, and the first installed one runs. With false the server is only offered for selection. The default is true.",
+          "type": "boolean"
+        },
+        "versionArgs": {
+          "description": "Arguments that make the program print its version and exit, used on the settings page to check that it runs. They must not read standard input or project files. Without them only the presence of the program is checked.",
+          "$ref": "#/$defs/stringList"
+        },
+        "settingsSection": {
+          "description": "Key in the settings under which the server reads its own options. Winc offers it when options in lsp.servers are written without it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "initializationOptions": {
+          "description": "Default initialization options. User and project options override them by name. The value ${project:python} stands for the Python interpreter of the project, and a member with that value is left out when no interpreter is found.",
+          "type": "object"
+        },
+        "settings": {
+          "description": "Default settings sent to the server. User and project settings override them by name. The value ${project:python} stands for the Python interpreter of the project, and a member with that value is left out when no interpreter is found.",
+          "type": "object"
+        },
+        "rootMarkers": {
+          "description": "Files and folders that mark the root folder of a project, looked up from the folder of the file up to the opened folder or repository. The first group with a match decides. A language uses the markers of the first entry that has them. Without a match the opened folder, the repository or the folder of the file is the root.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "files"
+            ],
+            "properties": {
+              "files": {
+                "description": "Names of files or folders. One of them is enough.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "pick": {
+                "description": "Which folder is used when several levels have a marker: the one nearest to the file, the outermost one, or the nearest Cargo workspace that does not exclude the package and otherwise the nearest one. The default is outermost.",
+                "enum": [
+                  "nearest",
+                  "outermost",
+                  "cargoWorkspace"
+                ]
+              }
+            }
+          }
+        },
+        "install": {
+          "description": "Ways to install the server, in order of preference. When the server is missing Winc offers the first one whose package manager is installed and runs its command in the terminal after the user agrees. The permissions must cover the command.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "via",
+              "command"
+            ],
+            "properties": {
+              "via": {
+                "description": "Program the command needs, such as npm, uv, brew or winget. apt, brew, winget, scoop and xcode-select are only used on their own systems.",
+                "$ref": "#/$defs/programName"
+              },
+              "command": {
+                "description": "Command line that installs the server. With rustup component add the settings page also reports a component that is not installed.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "features": {
+          "description": "Requests outside the protocol that the server supports. switchSourceHeader is the request textDocument/switchSourceHeader, which switches between a source file and its header.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "switchSourceHeader"
+            ]
+          }
+        },
+        "tools": {
+          "description": "Formatters and linters that the server provides itself. When one of them is the format command of the language, Winc asks the running server instead of looking for the program.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "npmPackage": {
+          "description": "The npm package that contains the server.",
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "description": "Name of the package.",
+              "type": "string",
+              "minLength": 1
+            },
+            "loads": {
+              "description": "A file of another package that the server loads from the project, or from next to its own package. A server that cannot find it is skipped when Winc chooses a server.",
+              "type": "object",
+              "required": [
+                "package",
+                "file",
+                "message",
+                "installMessage"
+              ],
+              "properties": {
+                "package": {
+                  "description": "Name of the other package.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "file": {
+                  "description": "Path of the file in that package.",
+                  "$ref": "#/$defs/relativePath"
+                },
+                "message": {
+                  "description": "Shown when no server is usable because the file is missing.",
+                  "$ref": "#/$defs/localized"
+                },
+                "installMessage": {
+                  "description": "Shown in place of the install action when the project does not have the file. ${command} stands for the install command.",
+                  "$ref": "#/$defs/localized"
+                }
+              }
+            },
+            "without": {
+              "description": "Path of a file that usable versions of the package do not have. Winc only chooses programs that belong to such a version, first in node_modules/.bin of the project.",
+              "$ref": "#/$defs/relativePath"
+            }
+          }
+        },
+        "companion": {
+          "description": "Another server that runs for the same document. It gets the given initialization options, and the tsserver/request notifications of this server are answered by it. Requires npmPackage.",
+          "type": "object",
+          "required": [
+            "language",
+            "server",
+            "initializationOptions",
+            "missing",
+            "unusable",
+            "packageMissing"
+          ],
+          "properties": {
+            "language": {
+              "description": "Language of the other server.",
+              "$ref": "#/$defs/identifier"
+            },
+            "server": {
+              "description": "Program name of the other server.",
+              "type": "string",
+              "minLength": 1
+            },
+            "initializationOptions": {
+              "description": "Initialization options of the other server. The value ${server:package} stands for the folder of this server's npm package.",
+              "type": "object"
+            },
+            "dependency": {
+              "description": "Name of an npm package. In a project that depends on it, documents of the other language use the same server with these options.",
+              "type": "string",
+              "minLength": 1
+            },
+            "peer": {
+              "description": "Lowest version of an npm package of the project that works with this server. The peerDependencies of the server's own package take precedence over minimum.",
+              "type": "object",
+              "required": [
+                "package",
+                "minimum",
+                "since",
+                "message"
+              ],
+              "properties": {
+                "package": {
+                  "description": "Name of the package.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minimum": {
+                  "description": "Lowest version (MAJOR.MINOR.PATCH). Only the major and minor numbers are compared.",
+                  "type": "string"
+                },
+                "since": {
+                  "description": "Version of the server's own package (MAJOR.MINOR.PATCH) from which minimum applies.",
+                  "type": "string"
+                },
+                "unless": {
+                  "description": "Initialization option of the other server, written as names joined by dots. The version is not checked when the user sets it.",
+                  "type": "string"
+                },
+                "message": {
+                  "description": "Shown when the version is too low. ${required} and ${found} stand for the versions.",
+                  "$ref": "#/$defs/localized"
+                }
+              }
+            },
+            "missing": {
+              "description": "Shown when the other server is not installed.",
+              "$ref": "#/$defs/localized"
+            },
+            "unusable": {
+              "description": "Shown when the other server is installed but cannot be used in the project.",
+              "$ref": "#/$defs/localized"
+            },
+            "packageMissing": {
+              "description": "Shown when the npm package of this server is not found.",
+              "$ref": "#/$defs/localized"
+            }
+          }
         }
       }
     },
     "debugger": {
       "type": "object",
       "required": [
-        "type",
-        "language",
-        "command"
+        "type"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "language",
+            "command"
+          ],
+          "properties": {
+            "languages": false,
+            "commands": false
+          }
+        },
+        {
+          "required": [
+            "language",
+            "commands"
+          ],
+          "properties": {
+            "languages": false,
+            "command": false,
+            "args": false
+          }
+        },
+        {
+          "required": [
+            "languages",
+            "command"
+          ],
+          "properties": {
+            "language": false,
+            "commands": false
+          }
+        },
+        {
+          "required": [
+            "languages",
+            "commands"
+          ],
+          "properties": {
+            "language": false,
+            "command": false,
+            "args": false
+          }
+        }
       ],
       "properties": {
         "type": {
@@ -2386,14 +2681,88 @@
           "minLength": 1
         },
         "language": {
+          "description": "Identifier of the only language the adapter debugs. Use languages for several.",
           "$ref": "#/$defs/identifier"
+        },
+        "languages": {
+          "description": "Identifiers of the languages the adapter debugs.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
         },
         "command": {
           "description": "Command line that starts the debug adapter.",
           "type": "string",
           "minLength": 1
         },
+        "commands": {
+          "description": "Command lines tried in order, as a list or as one list per system. The first one whose program is found starts the debug adapter. A command is skipped when its first argument is a .js file that does not exist. A system without its own key uses default, and the adapter is not available on a system without either.",
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "macos": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "linux": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "windows": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "default": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
         "args": {
+          "description": "Arguments added to command. They can’t be combined with commands.",
           "$ref": "#/$defs/stringList"
         },
         "env": {
@@ -2408,9 +2777,104 @@
           "description": "Default launch arguments. A debug configuration overrides them by name.",
           "type": "object"
         },
+        "commonArguments": {
+          "description": "Arguments of every request, both launch and attach. The default launch arguments and the debug configuration override them by name. Texts may contain ${file}, ${fileDirname} and ${workspaceFolder}.",
+          "type": "object"
+        },
+        "envFormat": {
+          "description": "Form of the env argument the adapter expects: object keeps names and values as written in the debug configuration, list sends an array of NAME=value texts. The default is object.",
+          "enum": [
+            "object",
+            "list"
+          ]
+        },
         "program": {
           "description": "Launch argument program for debugging the current file without a configuration. It may contain ${file}, ${fileDirname} and ${workspaceFolder}.",
           "type": "string"
+        },
+        "interpreter": {
+          "description": "Interpreter of the project that runs the adapter instead of the commands. Winc uses the interpreter the user chose for the language, then the first of paths that exists in the folder found by rootMarkers, then in the opened folder. Without one the commands are tried. A command from the settings or the debug configuration takes precedence.",
+          "type": "object",
+          "required": [
+            "language",
+            "paths"
+          ],
+          "properties": {
+            "language": {
+              "description": "Language of the interpreter.",
+              "$ref": "#/$defs/identifier"
+            },
+            "paths": {
+              "description": "Interpreter paths relative to a project folder, such as .venv/bin/python, in the order they are tried.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/relativePath"
+              }
+            },
+            "args": {
+              "description": "Arguments that make the interpreter start the adapter.",
+              "$ref": "#/$defs/stringList"
+            },
+            "installArgs": {
+              "description": "Arguments that make the interpreter install the adapter. They only appear in the install hint.",
+              "$ref": "#/$defs/stringList"
+            }
+          }
+        },
+        "rootMarkers": {
+          "description": "Names of files and folders that mark the project folder of a program. The nearest folder above the program, up to the opened folder, that contains one of them is the project folder. A file outside the opened folders is debugged in that folder.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "importPathVariable": {
+          "description": "Environment variable that holds the folders modules are imported from, such as PYTHONPATH. Launch requests append the project folder found by rootMarkers, the working directory and the opened folder to it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "nativePrograms": {
+          "description": "Uses this adapter in the debug configurations Winc generates for C, C++ and Rust source files.",
+          "type": "boolean"
+        },
+        "install": {
+          "description": "Command line that installs the adapter, or one per system. It is only shown as a hint when the adapter does not start, never run. Projects on a remote Windows host show no hint.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "macos": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "linux": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "windows": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "default": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
         },
         "platforms": {
           "$ref": "#/$defs/platforms"
@@ -3642,6 +4106,12 @@
         "discover": {
           "description": "Where the menu looks for more values when it opens on the settings page or in a dialog. For choice.",
           "$ref": "#/$defs/discover"
+        },
+        "page": {
+          "description": "Settings page that also lists the setting while the plugin provides a language server. The plugin's own page always lists it.",
+          "enum": [
+            "languageServers"
+          ]
         }
       },
       "oneOf": [

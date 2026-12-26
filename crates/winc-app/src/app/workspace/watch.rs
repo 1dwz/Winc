@@ -142,7 +142,7 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
-        if self.plugins_enabled() {
+        if self.plugins_wanted() {
             if self.plugins.is_none() {
                 self.plugins_config_changed();
             } else {
@@ -493,7 +493,7 @@ impl App {
         if self.lsp_enabled() {
             self.lsp_projects_changed(changes.rescan, &changes.paths);
         }
-        if self.plugins_enabled()
+        if self.plugins_wanted()
             && self.editor.root().is_some_and(|root| {
                 root_rescan
                     || changes

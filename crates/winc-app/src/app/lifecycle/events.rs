@@ -933,6 +933,7 @@ impl App {
             | UserEvent::PluginsLoaded(..)
             | UserEvent::PluginOperation(..)
             | UserEvent::PluginFsOperation(..)
+            | UserEvent::OfficialPlugin(..)
             | UserEvent::RefreshPlugins => {}
             UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(*entries),
             UserEvent::PluginLargeSelection(selection) => {

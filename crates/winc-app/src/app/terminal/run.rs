@@ -26,6 +26,7 @@ use crate::app::debug::DebugEntry;
 use crate::app::input::context_menu::menu_below;
 use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
+use crate::app::plugins::native_debugger;
 use crate::app::{App, UserEvent};
 
 mod plugin;
@@ -59,8 +60,8 @@ pub(crate) struct RunEntry {
     pub config: RunConfig,
     /// 配置是从项目文件识别出来的，不是写在配置文件里的。
     pub detected: bool,
-    /// 安装任务在内置服务器表中的下标，与同名项目命令区分。
-    pub install: Option<u8>,
+    /// 安装任务所安装的语言服务器，与同名项目命令区分。
+    pub install: Option<std::sync::Arc<winc_config::plugin::Server>>,
     /// 插件命令的完整标识，项目配置没有该标识。
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
     /// 由调试模块启动，与同名的项目配置区分。
@@ -626,7 +627,7 @@ impl App {
         let sender = self.run.results.0.clone();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
             let created = create.map(|folder| {
-                let result = create_run_configs(&folder);
+                let result = create_run_configs(&folder, native_debugger());
                 (folder, result)
             });
             let (list, debug, problems) = load_folders(&folders);
@@ -1300,6 +1301,7 @@ impl App {
         if let Some((command, folder)) = ran {
             self.plugin_command_installed(&command, Some(folder));
         }
+        let lsp = self.lsp_enabled();
         let t = &mut self.terminal;
         let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped) else {
@@ -1309,13 +1311,13 @@ impl App {
         if !seen {
             tab.unseen = Some(code != 0);
         }
-        if let Some(index) = run.install {
-            if self.config.lsp_enabled != Some(true) {
+        if let Some(server) = run.install.clone() {
+            if !lsp {
                 return;
             }
             if code == 0 {
                 let dir = run.folder.clone();
-                self.recheck_lsp_install(index, dir);
+                self.recheck_lsp_install(server, dir);
                 return;
             }
         } else if seen {

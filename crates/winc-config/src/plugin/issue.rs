@@ -288,6 +288,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
     let key = match field {
         "commands" | "dialogs" | "pages" => "id",
         "languages" if object.contains_key("id") => "id",
+        "languageServers" if object.contains_key("languages") => "command",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
         "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",
@@ -360,6 +361,8 @@ pub(crate) enum Reason {
     BadPath(String),
     /// `localBin` 的一项不是可用的相对路径。
     BadLocalBin(String),
+    /// `interpreter` 的 `paths` 中的一项不是可用的相对路径。
+    BadInterpreterPath(String),
     /// 扩展名无效。
     BadExtension(String),
     /// 文件名无效。
@@ -809,6 +812,14 @@ impl Reason {
                     "config-plugin-bad-local-bin",
                     key = key,
                     value = quoted(value)
+                )
+            }
+            Self::BadInterpreterPath(value) => {
+                let value = quoted(value);
+                t!(
+                    "config-plugin-bad-interpreter-path",
+                    key = key,
+                    value = value
                 )
             }
             Self::BadExtension(value) => {
