@@ -895,11 +895,7 @@ impl App {
             UserEvent::FileDrag(drag) => match drag {
                 crate::windows::FileDrag::Hovered => self.hover_file(),
                 crate::windows::FileDrag::Cancelled => self.end_file_hover(),
-                crate::windows::FileDrag::Dropped(paths) => {
-                    for path in &paths {
-                        self.drop_file(path);
-                    }
-                }
+                crate::windows::FileDrag::Dropped(paths, at) => self.drop_files(&paths, at),
             },
             #[cfg(windows)]
             UserEvent::TitleBarNewFile => {
