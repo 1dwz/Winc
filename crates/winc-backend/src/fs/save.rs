@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use super::Metadata;
 use crate::local::{
     create_temporary, is_desktop, is_held_open, is_sharing_violation, remove_held,
-    replace_file_within, restore_permissions, sync_dir, sync_file,
+    replace_file_within, restore_permissions, sync_dir, sync_file, truncate_for_overwrite,
 };
 use crate::{locate, remote};
 
@@ -463,10 +463,8 @@ fn write_in_place(
     bom: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Metadata> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)?;
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    truncate_for_overwrite(&file)?;
     // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
     drop(write_content(file, bom, write)?);
     Ok(Metadata::from(&std::fs::metadata(path)?))
@@ -495,19 +493,9 @@ fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metada
             result => break result?,
         }
     };
-    // Windows 上其他程序锁住的内容不能写入，却会被截断，因此先确认能锁住整个文件。锁随即放开，
-    // 其他程序在写入期间仍可读取。文件系统不支持锁时照常写入。
-    if cfg!(windows) {
-        if let Err(std::fs::TryLockError::WouldBlock) = target.try_lock() {
-            /// 其他程序锁住了文件的一部分（`ERROR_LOCK_VIOLATION`）。
-            const LOCK_VIOLATION: i32 = 33;
-            return Err(io::Error::from_raw_os_error(LOCK_VIOLATION));
-        }
-        let _ = target.unlock();
-    }
     // 截断之前先让临时文件的目录项落盘，断电后仍能找到它。
     sync_dir(tmp.parent().unwrap_or(Path::new(".")));
-    target.set_len(0)?;
+    truncate_for_overwrite(&target)?;
     *keep = true;
     let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))
         .and_then(|target| {

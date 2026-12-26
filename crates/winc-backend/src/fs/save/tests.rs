@@ -139,6 +139,24 @@ fn the_in_place_preference_and_the_callback_apply_to_existing_files_only() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn an_in_place_save_leaves_locked_bytes_intact() {
+    let dir = scratch("locked");
+    let path = dir.join("note.txt");
+    std::fs::write(&path, b"original").unwrap();
+    let held = std::fs::File::open(&path).unwrap();
+    held.try_lock().unwrap();
+    let options = SaveOptions {
+        prefer_in_place: true,
+        ..in_memory()
+    };
+    assert!(save(&path, &options, |out| out.write_all(b"new")).is_err());
+    drop(held);
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 系统拒绝替换目标时用临时文件覆盖它的内容，返回的是目标的文件信息，没有留下临时文件。
 #[test]
 fn a_refused_replacement_overwrites_the_content() {
