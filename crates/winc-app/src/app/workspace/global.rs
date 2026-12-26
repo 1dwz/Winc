@@ -1130,6 +1130,11 @@ impl App {
         path: PathBuf,
         m: Option<usize>,
     ) {
+        // 重新搜索会清除选中的行，菜单中的序号随之失效，按它替换会改动新结果中的另一处。
+        if matches!(command, MenuCommand::ReplaceResult(_)) && self.panels.global.selected.is_none()
+        {
+            return;
+        }
         self.panels.global.selected = Some((path.clone(), m));
         let Some(index) = self.panels.global.selected_row() else {
             return;
