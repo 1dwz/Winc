@@ -111,6 +111,9 @@ impl Reached {
 /// 一次连接的结果：找到的目录，或失败的原因（已是界面语言的文字）。
 type Outcome = Result<Reached, String>;
 
+/// 打开目录之后要打开的文件，及参数中写的目录。没有时为 `None`。
+type RemoteFiles = Option<(PathBuf, Vec<crate::cli::Target>)>;
+
 /// 远程模块的状态。
 pub(crate) struct RemoteState {
     /// 正在连接的主机；没有连接在进行时为 `None`。
@@ -137,7 +140,7 @@ pub(crate) struct RemoteState {
     /// 本次正在连接的目录参数，供手动导入成功后自动重试。
     connecting_folder: String,
     /// 下载失败后挂起的连接目标；用户手动导入服务程序后自动重试。
-    retry_after_import: Option<(Target, String, After)>,
+    retry_after_import: Option<(Target, String, After, RemoteFiles)>,
     /// 正在进行的连接成功之后做什么。
     after: After,
     /// 连接对话框中的连接成功之后做什么：浏览目录，或在主机上新建终端。
@@ -156,7 +159,7 @@ pub(crate) struct RemoteState {
     pub(in crate::app) visited: HashMap<Target, (String, String)>,
     /// 正在进行的连接成功、打开目录之后要打开的文件，及参数中写的目录（见
     /// [`App::open_remote`]）；没有时为 `None`。
-    files: Option<(PathBuf, Vec<crate::cli::Target>)>,
+    files: RemoteFiles,
     /// 连接成功后要打开的项目文件，其第一个目录在远端（见 [`App::open_folder`]）。
     pub(in crate::app) project: Option<PathBuf>,
     /// 连上主机后没能恢复的、为它记住的转发：留在转发菜单里，由用户重试或不再记住。再次连上
@@ -1283,9 +1286,10 @@ impl App {
         &mut self,
         target: Target,
         folder: String,
+        files: RemoteFiles,
         failed: programs::FailedDownload,
     ) {
-        self.remote.retry_after_import = Some((target, folder, self.remote.after));
+        self.remote.retry_after_import = Some((target, folder, self.remote.after, files));
         self.notify_with(
             NoticeKind::Error,
             t!(
@@ -1304,7 +1308,8 @@ impl App {
                     NoticeKind::Info,
                     t!("workspace-remote-import-ok", system = system),
                 );
-                if let Some((target, folder, after)) = self.remote.retry_after_import.take() {
+                if let Some((target, folder, after, files)) = self.remote.retry_after_import.take()
+                {
                     // 若连接对话框仍开着则切回「连接中」状态，否则清除 form 让右上角显示进度提示。
                     let own = self.dialog_is_for(&target);
                     if let Some(dialog) = self
@@ -1317,6 +1322,9 @@ impl App {
                         dialog.running = Some(CONNECTING);
                     } else {
                         self.remote.form = None;
+                    }
+                    if self.remote.connecting.is_none() {
+                        self.remote.files = files;
                     }
                     self.remote_open(target, folder, after);
                 }
@@ -1384,7 +1392,7 @@ impl App {
                 dialog.error = (!declined).then(|| error.clone());
             }
             if !declined && let Some(failed) = failed_download {
-                self.notify_failed_download(target, connecting_folder, failed);
+                self.notify_failed_download(target, connecting_folder, files, failed);
             }
             return;
         }
@@ -1470,7 +1478,7 @@ impl App {
                 // 重新连接失败后仍是断开的状态：下次获得焦点时再次提示。
                 self.remote.lost = false;
                 if let Some(failed) = failed_download {
-                    self.notify_failed_download(target, connecting_folder, failed);
+                    self.notify_failed_download(target, connecting_folder, files, failed);
                 } else {
                     let message = t!(
                         "workspace-remote-failed",
