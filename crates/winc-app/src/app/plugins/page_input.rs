@@ -132,12 +132,13 @@ impl App {
         at: (f32, f32),
     ) -> Option<(Rect, PageHit)> {
         let (rect, mut hit) = self.drawn_page_hit(index, at)?;
-        if hit.stamp != self.page_hit_stamp(hit.doc) {
+        let current = self.page_hit_stamp(hit.doc);
+        if hit.stamp != current {
             let page = self.plugin_page(hit.doc)?;
             if !matches!(page.state, PageState::Ready(_)) {
                 return None;
             }
-            if !page.still_clickable(&hit) {
+            if !page.still_clickable(&hit, hit.stamp.3 != current.3) {
                 hit.kind = HitKind::Inert;
             }
         }
@@ -183,11 +184,11 @@ impl App {
 
 impl super::pages::PluginPage {
     /// 旧命中 `hit` 所指的控件是否仍显示在当前内容中并可以点击。树形列表的行和批注工具在执行时
-    /// 核对，输入框的坐标只对绘制时的内容有效。
-    fn still_clickable(&self, hit: &PageHit) -> bool {
+    /// 核对，输入框与依赖屏幕几何坐标的控件在滚动后失效。
+    fn still_clickable(&self, hit: &PageHit, scrolled: bool) -> bool {
         let id = &*hit.id;
         match hit.kind {
-            HitKind::Link if hit.url.is_some() => true,
+            HitKind::Link if let Some(url) = &hit.url => !scrolled && self.has_visible_url(url),
             HitKind::Button | HitKind::Region | HitKind::Link | HitKind::Hotspot => {
                 self.accepts_action(&PageEvent::Click(id.to_owned()))
             }
@@ -199,14 +200,16 @@ impl super::pages::PluginPage {
                             if options.get(usize::from(at)).map(|text| text_mark(text)) == Some(mark)
                     )
             }
-            HitKind::Toggle
-            | HitKind::Dropdown
-            | HitKind::Slider(_)
-            | HitKind::Play
-            | HitKind::Repeat => self.action_of(id) == Some(PageAction::Control),
+            HitKind::Dropdown | HitKind::Slider(_) => {
+                !scrolled && self.action_of(id) == Some(PageAction::Control)
+            }
+            HitKind::Toggle | HitKind::Play | HitKind::Repeat => {
+                self.action_of(id) == Some(PageAction::Control)
+            }
             HitKind::Tab(at, mark) => self.tab_mark(id, at) == Some(mark),
             HitKind::Anim(_) => self.action_of(id) == Some(PageAction::Anim),
-            HitKind::Ink(..) | HitKind::TreeRow(_) | HitKind::Details(_) => true,
+            HitKind::Details(scope) => !scrolled && self.has_visible_scope(scope),
+            HitKind::Ink(..) | HitKind::TreeRow(_) => true,
             HitKind::Field(_) | HitKind::Inert | HitKind::Image(_) => false,
         }
     }

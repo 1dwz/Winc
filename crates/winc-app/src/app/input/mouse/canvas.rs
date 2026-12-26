@@ -99,12 +99,26 @@ impl App {
         let Some((doc, view, zoom)) = self.canvas_gesture() else {
             return false;
         };
+        let (x, y) = self.pointer.mouse;
+        if !self.canvas_alive(view)
+            || self.overlay_covers(x, y)
+            || self.panel_covers(x, y)
+            || self.on_diagram_view(x, y)
+        {
+            self.set_canvas_gesture(None);
+            return false;
+        }
         self.dismiss_hint();
         self.dismiss_lsp_hover();
         self.page_interaction(Some(doc));
         let (dx, dy) = self.wheel_distance(delta, continuous);
         if !zoom {
             self.canvas_scroll(view, (-dx, -dy));
+            return true;
+        }
+        // 触控板缩放手势的惯性尾段期间已松开 `Ctrl`/`⌘` 时不再继续缩放。
+        let keys = self.pointer.modifiers;
+        if continuous && !fresh && !(keys.control_key() || keys.super_key()) {
             return true;
         }
         let steps = match delta {

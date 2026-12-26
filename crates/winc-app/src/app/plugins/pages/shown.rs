@@ -493,6 +493,48 @@ impl PluginPage {
         found
     }
 
+    /// 当前可见子树中是否包含范围标识为 `scope` 的排版块（用于校验旧 `<details>` 命中）。
+    pub(crate) fn has_visible_scope(&self, scope: u64) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        any_node(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |node, path| {
+                matches!(node.kind, NodeKind::Typeset(_)) && node.scope(path) == scope
+            },
+        )
+    }
+
+    /// 当前可见子树中是否仍包含目标地址为 `url` 的链接。
+    pub(crate) fn has_visible_url(&self, url: &str) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        any_node(
+            &tree.roots,
+            &mut Vec::new(),
+            Some(&self.view),
+            &mut |node, path| {
+                match &node.kind {
+                NodeKind::Link { url: Some(u), .. } => u == url,
+                NodeKind::Rich(rich) => node
+                    .linked
+                    .iter()
+                    .any(|&i| matches!(&rich.spans[i].style.link, Some(LinkTarget::Url(u)) if &**u == url)),
+                NodeKind::Typeset(_) => self
+                    .view
+                    .links
+                    .get(&node.scope(path))
+                    .is_some_and(|links| links.iter().any(|(_, u)| &**u == url)),
+                _ => false,
+            }
+            },
+        )
+    }
+
     /// 标签组 `key` 显示出来时，返回第 `at` 个标题的标识。
     pub(crate) fn tab_mark(&self, key: &str, at: u16) -> Option<u64> {
         let PageState::Ready(tree) = &self.state else {

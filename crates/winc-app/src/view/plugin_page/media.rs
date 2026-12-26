@@ -38,7 +38,7 @@ pub(super) fn pixels(
     if !draw {
         return Shown::Waiting;
     }
-    let Some((px, current)) = app.page_pixels(source.0, path, size) else {
+    let Some((px, current)) = app.page_pixels(source.0, path, size, accepted) else {
         let failed = !accepted
             || (app.page_image_slots())
                 .is_none_or(|slots| matches!(slots.get(&path), Some(ImageSlot::Failed)));

@@ -346,6 +346,7 @@ impl PageImages {
         doc: DocumentId,
         path: ImageId,
         size: (u32, u32),
+        allow_previous: bool,
     ) -> Option<(Arc<Pixels>, bool)> {
         let painted = |path: &ImageId| match self.slots.get(path) {
             Some(ImageSlot::Ready { pixels, .. }) => Some(pixels),
@@ -353,7 +354,9 @@ impl PageImages {
         };
         let (own, found) = match painted(&path).filter(|pixels| !pixels.is_empty()) {
             Some(pixels) => (path, pixels),
-            None if matches!(self.slots.get(&path), Some(ImageSlot::Failed)) => return None,
+            None if !allow_previous || matches!(self.slots.get(&path), Some(ImageSlot::Failed)) => {
+                return None;
+            }
             None => {
                 let previous = self.places.get(&doc)?.previous.get(&path)?;
                 (*previous, painted(previous)?)
@@ -632,14 +635,25 @@ impl App {
         }
     }
 
+    /// 页面 `doc` 是否已有图片位置记录（切走标签释放后需要重新登记）。
+    pub(crate) fn has_page_image_places(&self, doc: DocumentId) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(|p| p.images.places.contains_key(&doc))
+    }
+
     /// 返回图片 `path` 本帧可以显示的像素，见 `PageImages::pixels`。
     pub(crate) fn page_pixels(
         &mut self,
         doc: DocumentId,
         path: ImageId,
         size: (u32, u32),
+        allow_previous: bool,
     ) -> Option<(Arc<Pixels>, bool)> {
-        self.plugins.as_mut()?.images.pixels(doc, path, size)
+        self.plugins
+            .as_mut()?
+            .images
+            .pixels(doc, path, size, allow_previous)
     }
 
     /// 登记本帧用到的显示尺寸，缺少像素时直接从当前页面取图片字节。返回槽位，以及尺寸是否在本帧的

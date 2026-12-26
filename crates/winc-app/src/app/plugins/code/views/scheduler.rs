@@ -1246,6 +1246,7 @@ impl App {
         for m in &mut views.mounts {
             m.parked
                 .retain(|(id, _)| self.editor.panes.tree.contains(*id));
+            let mut released = Vec::new();
             for port in std::iter::once(&mut m.port).chain(m.parked.iter_mut().map(|p| &mut p.1)) {
                 port.shown = std::mem::take(&mut port.seen);
                 if reduce && port.shown && port.dpr > density {
@@ -1253,8 +1254,13 @@ impl App {
                 }
                 if !port.shown {
                     port.visible.clear();
-                    port.fallback = None;
+                    if let Some(old) = port.fallback.take() {
+                        released.push(old);
+                    }
                 }
+            }
+            for old in released {
+                m.release(&old, &mut views.cache);
             }
             if !m.parked.is_empty() {
                 m.visible.sort_unstable();

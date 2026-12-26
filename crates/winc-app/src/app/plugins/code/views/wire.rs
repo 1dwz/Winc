@@ -361,6 +361,35 @@ pub(super) enum Answer {
     Text(Box<text::Layer>),
 }
 
+/// 从 `rgbaFile` 或 `rgbaBase64` 应答读取 `width × height` 像素，校验字节长度。
+pub(super) fn read_pixels(
+    result: &Json,
+    token: u64,
+    lease: Option<Lease>,
+    file: bool,
+    width: u32,
+    height: u32,
+) -> Option<Pixels> {
+    let bytes = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)?;
+    let rgba = if file {
+        lease?.pixels(result, token, bytes)?
+    } else {
+        let data = result.get("data")?.as_str()?;
+        if data.len() != bytes.div_ceil(3) * 4 {
+            return None;
+        }
+        base64::decode(data)?
+    };
+    (rgba.len() == bytes).then_some(Pixels {
+        width,
+        height,
+        rgba,
+    })
+}
+
 pub(super) fn decode(
     body: &str,
     kind: Kind,
@@ -404,24 +433,8 @@ pub(super) fn decode(
         Kind::Map(_) => Answer::Map(Box::new(mapping::Response::read(result)?)),
         Kind::Tile(d) => {
             let tile = d.tile;
-            let bytes = tile.bytes();
-            let rgba = if spec.file {
-                lease?.pixels(result, token, bytes)?
-            } else {
-                let data = result.get("data")?.as_str()?;
-                if data.len() != bytes.div_ceil(3) * 4 {
-                    return None;
-                }
-                base64::decode(data)?
-            };
-            if rgba.len() != bytes {
-                return None;
-            }
-            Answer::Pixels(Pixels {
-                width: tile.rect[2],
-                height: tile.rect[3],
-                rgba,
-            })
+            let pixels = read_pixels(result, token, lease, spec.file, tile.rect[2], tile.rect[3])?;
+            Answer::Pixels(pixels)
         }
         Kind::Layer(k) => {
             if body.len() > LAYER && result.compact().len() > LAYER {

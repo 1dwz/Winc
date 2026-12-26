@@ -550,10 +550,15 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             })
             .then(|| (area.h - 2.0 * pad).max(0.0)),
     };
-    // 图片的内容只随节点、图片库和配色变化，此时才核对各处换掉的图片。
-    if cached.as_ref().is_none_or(|old| {
-        (old.key.revision, old.key.images, old.key.theme) != (key.revision, key.images, key.theme)
-    }) {
+    // 图片的内容只随节点、图片库和配色变化，切回被缓存的标签且位置记录已被释放时也重新登记。
+    let needs_places =
+        !app.has_page_image_places(doc) && tree.roots.iter().any(|node| node.has_images());
+    if needs_places
+        || cached.as_ref().is_none_or(|old| {
+            (old.key.revision, old.key.images, old.key.theme)
+                != (key.revision, key.images, key.theme)
+        })
+    {
         app.track_page_images(doc, &tree);
     }
     let mut measure = Measurer {

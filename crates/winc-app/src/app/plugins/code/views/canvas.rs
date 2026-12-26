@@ -11,6 +11,8 @@ use winc_preview::image::Pixels;
 const EDGE: u32 = 8192;
 /// 一帧图片的字节数上限。
 const BYTES: usize = 64 << 20;
+/// 单个窗口内全部画布缓存像素的总字节上限，超出时按最久未显示优先释放隐藏画布。
+const TOTAL_BYTES: usize = 256 << 20;
 /// 应答正文中能够容纳的图片字节数。
 const INLINE_BYTES: usize = 760 << 10;
 /// 一个窗口同时保留的画布数。
@@ -137,21 +139,8 @@ impl Shot {
         let side = |key, max: u32| messages::integer(result.get(key), 1., max.into());
         let width = side("width", self.size.0[0])? as u32;
         let height = side("height", self.size.0[1])? as u32;
-        let bytes = width as usize * height as usize * 4;
-        let rgba = if self.file {
-            lease?.pixels(result, token, bytes)?
-        } else {
-            let data = result.get("data")?.as_str()?;
-            if data.len() != bytes.div_ceil(3) * 4 {
-                return None;
-            }
-            base64::decode(data)?
-        };
-        (rgba.len() == bytes).then_some(Some(Pixels {
-            width,
-            height,
-            rgba,
-        }))
+        let pixels = wire::read_pixels(result, token, lease, self.file, width, height)?;
+        Some(Some(pixels))
     }
 }
 
@@ -168,8 +157,8 @@ pub(super) struct Canvas {
     wanted: Size,
     /// 最近一次请求的尺寸，需要重新请求时留空。
     asked: Option<Size>,
-    /// 本帧的绘制范围和裁剪范围，前台窗格排在最前。
-    places: Vec<(Rect, Rect)>,
+    /// 本帧的绘制范围、裁剪范围与显示比例，前台窗格排在最前。
+    places: Vec<(Rect, Rect, f32)>,
     seen: bool,
     shown: bool,
     hidden_since: Option<Instant>,
@@ -217,7 +206,7 @@ impl Views {
                 _ => None,
             };
             match node {
-                Some(NodeKind::Canvas(spec)) => c.spec = spec.clone(),
+                Some(NodeKind::Canvas(spec)) if c.spec.file == spec.file => c.spec = spec.clone(),
                 _ => c.retired = true,
             }
         }
@@ -233,6 +222,9 @@ impl Views {
         }
         if c.error.is_some() {
             c.asked = None;
+        }
+        if self.wheel.is_some_and(|(_, view, _)| view == c.view) {
+            self.wheel = None;
         }
         if self.pressed == Some(c.view) {
             c.input.interrupt();
@@ -294,6 +286,9 @@ impl Views {
             }
             if let Some((at, _)) = c.retry.filter(|(at, _)| *at > now) {
                 due(at);
+            }
+            if unseen {
+                c.hidden_since.get_or_insert(now);
             }
             if let Some(hidden) = c.hidden_since {
                 let release = hidden + Duration::from_secs(HIDDEN_SECONDS);
@@ -374,6 +369,14 @@ impl Views {
         let Some(page) = app.plugin_page(c.doc) else {
             return false;
         };
+        let target = if shot.file {
+            let Some(target) = job.lease.as_ref().and_then(|l| l.json(job.token, false)) else {
+                return false;
+            };
+            Some(target)
+        } else {
+            None
+        };
         let ([width, height], scale) = shot.size;
         let mut fields = vec![
             ("page", string(&page.page)),
@@ -385,18 +388,50 @@ impl Views {
             ("initial", Json::Bool(shot.initial)),
             ("events", c.input.send()),
         ];
-        if shot.file {
-            let Some(target) = job.lease.as_ref().and_then(|l| l.json(job.token, false)) else {
-                return false;
-            };
+        if let Some(target) = target {
             fields.extend([("format", string("rgbaFile")), ("target", target)]);
         } else {
             fields.push(("format", string("rgbaBase64")));
         }
-        c.asked = Some(shot.size);
-        c.redraw = false;
         job.arm(app, &self.jobs);
-        job.post(app, job.message("winc/canvasFrame", fields))
+        let message = job.message("winc/canvasFrame", fields);
+        if !job.post(app, message) {
+            if let Some(c) = self.canvases.iter_mut().find(|c| c.view == job.view) {
+                c.input.restore();
+            }
+            return false;
+        }
+        if let Some(c) = self.canvases.iter_mut().find(|c| c.view == job.view) {
+            c.asked = Some(shot.size);
+            c.redraw = false;
+        }
+        true
+    }
+
+    /// 窗口内全部画布像素总量超出 [`TOTAL_BYTES`] 时，按隐藏最久优先释放其他画布的像素。
+    fn trim_canvas_pictures(&mut self, keep: u64) {
+        let mut total: usize = self
+            .canvases
+            .iter()
+            .filter_map(|c| c.picture.as_ref().map(|p| p.rgba.len()))
+            .sum();
+        while total > TOTAL_BYTES {
+            let victim = self
+                .canvases
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.view != keep && c.picture.is_some() && !c.shown && !c.seen)
+                .min_by_key(|(_, c)| c.hidden_since)
+                .map(|(i, _)| i);
+            let Some(i) = victim else {
+                break;
+            };
+            if let Some(px) = self.canvases[i].picture.take() {
+                total = total.saturating_sub(px.rgba.len());
+                self.canvases[i].asked = None;
+                self.canvases[i].hidden_since = None;
+            }
+        }
     }
 
     /// 请求未能发出时显示失败原因。
@@ -427,6 +462,8 @@ impl Views {
                 if picture.is_some() {
                     c.picture = picture;
                     c.painted = false;
+                    let keep = c.view;
+                    self.trim_canvas_pictures(keep);
                 }
             }
             Done::Decoded(Answer::Error(_, Some(code))) if code == f64::from(host::BUSY) => {
@@ -498,9 +535,9 @@ impl App {
             c.places.clear();
         }
         if self.panes.drawing_background && !c.places.is_empty() {
-            c.places.push((area, clip));
+            c.places.push((area, clip, dpr));
         } else {
-            c.places.insert(0, (area, clip));
+            c.places.insert(0, (area, clip, dpr));
             c.wanted = wanted;
         }
         c.painted = true;

@@ -27,6 +27,25 @@ pub(super) enum Event {
     Cancel,
 }
 
+impl Event {
+    /// 将同类的连续移动、滚轮或捏合事件合并到自身（位移相加、缩放相乘并钳制防溢出）。
+    fn merge(&mut self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Move, Self::Move) => true,
+            (Self::Wheel(x, y), Self::Wheel(dx, dy)) => {
+                *x += *dx;
+                *y += *dy;
+                true
+            }
+            (Self::Pinch(factor), Self::Pinch(by)) => {
+                *factor = (*factor * *by).clamp(1e-4, 1e4);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 struct Entry {
     event: Event,
     at: (f32, f32),
@@ -90,9 +109,19 @@ impl Queue {
         self.sent.clear();
     }
 
-    /// 插件没有处理上一次请求时，把其中的输入放回队列前端。
+    /// 插件没有处理上一次请求时，把其中的输入放回队列前端，同时合并边界连续事件并守住 [`EVENTS`] 上限。
     pub(super) fn restore(&mut self) {
         for entry in self.sent.drain(..).rev() {
+            if let Some(first) = self.waiting.front_mut()
+                && (first.held, first.modifiers) == (entry.held, entry.modifiers)
+                && first.event.merge(&entry.event)
+            {
+                continue;
+            }
+            if self.waiting.len() >= EVENTS && !matches!(entry.event, Event::Up(_) | Event::Cancel)
+            {
+                continue;
+            }
             self.waiting.push_front(entry);
         }
     }
@@ -101,24 +130,10 @@ impl Queue {
     fn push(&mut self, event: Event, at: (f32, f32), modifiers: ModifiersState) -> bool {
         if let Some(last) = self.waiting.back_mut()
             && (last.held, last.modifiers) == (self.held, modifiers)
+            && last.event.merge(&event)
         {
-            let merged = match (&mut last.event, &event) {
-                (Event::Move, Event::Move) => true,
-                (Event::Wheel(x, y), Event::Wheel(dx, dy)) => {
-                    *x += dx;
-                    *y += dy;
-                    true
-                }
-                (Event::Pinch(factor), Event::Pinch(by)) => {
-                    *factor *= by;
-                    true
-                }
-                _ => false,
-            };
-            if merged {
-                last.at = at;
-                return true;
-            }
+            last.at = at;
+            return true;
         }
         if self.waiting.len() >= EVENTS && !matches!(event, Event::Up(_) | Event::Cancel) {
             return false;
@@ -145,7 +160,7 @@ impl Canvas {
     fn local(&self, (x, y): (f32, f32), dragging: bool) -> Option<(f32, f32)> {
         let front = self.places.first()?.0;
         let area = (self.places.iter())
-            .find(|(_, clip)| !dragging && clip.contains(x, y))
+            .find(|(_, clip, _)| !dragging && clip.contains(x, y))
             .map_or(front, |place| place.0);
         Some((
             (x - area.x) * front.w / area.w,
@@ -160,6 +175,11 @@ impl App {
         self.views().is_some_and(|v| !v.canvases.is_empty())
     }
 
+    /// 画布 `view` 是否仍存活且当前可见。
+    pub(in crate::app) fn canvas_alive(&self, view: u64) -> bool {
+        self.canvas(view).is_some_and(|c| c.shown && !c.retired)
+    }
+
     fn canvas(&self, view: u64) -> Option<&Canvas> {
         self.views()?.canvases.iter().find(|c| c.view == view)
     }
@@ -171,7 +191,7 @@ impl App {
                 c.doc == doc
                     && c.shown
                     && !c.retired
-                    && c.places.iter().any(|(_, clip)| clip.contains(x, y))
+                    && c.places.iter().any(|(_, clip, _)| clip.contains(x, y))
             })
             .map(|c| c.view)
     }
@@ -261,10 +281,12 @@ impl App {
             v.pressed = Some(view);
             if let Some(c) = v.canvases.iter_mut().find(|c| c.view == view)
                 && let Some(at) =
-                    (c.places.iter()).position(|(_, clip)| clip.contains(pos.0, pos.1))
+                    (c.places.iter()).position(|(_, clip, _)| clip.contains(pos.0, pos.1))
             {
                 c.input.interrupt();
                 c.places.swap(0, at);
+                let (area, _, dpr) = c.places[0];
+                c.wanted = fit(area, dpr, c.spec.file);
             }
         }
         self.pointer.drag = Drag::PageCanvas;
