@@ -580,9 +580,27 @@ fn newline_ignores_brackets_in_strings_and_comments() {
     assert_eq!(enter("if x {|}"), "if x {\n    \n}");
     assert_eq!(enter("if c == '\"' {|}"), "if c == '\"' {\n    \n}");
     assert_eq!(
+        enter("if c == '\"' {| return \"hi\"; }"),
+        "if c == '\"' {\n     return \"hi\"; }"
+    );
+    assert_eq!(
         enter(r"if (/^\//.test(x)) {|"),
         "if (/^\\//.test(x)) {\n    "
     );
+    // JSX/TSX 等带 `tag_indent` 的语言，字符串或注释内的标签不触发额外缩进。
+    let mut jsx = options;
+    jsx.tag_indent = true;
+    let enter_jsx = |line: &str| {
+        let at = line.find('|').unwrap();
+        let text = line.replacen('|', "", 1);
+        run(&text, Selection::point(at), |t, s| {
+            Some(newline(t, s, &jsx))
+        })
+        .0
+    };
+    assert_eq!(enter_jsx("\"<div>|\""), "\"<div>\n\"");
+    assert_eq!(enter_jsx("// <div>|"), "// <div>\n");
+    assert_eq!(enter_jsx("<div>|"), "<div>\n    ");
 }
 
 #[test]

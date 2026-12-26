@@ -562,6 +562,16 @@ fn bracket_state(
             None => match c {
                 '"' | '`' => state.quote = Some(c),
                 '\'' if options.single_quote_string => state.quote = Some(c),
+                // 非单引号字符串语言跳过单字符字面量（如 `'"'`、`'\''`），避免其中的引号误开启字符串；
+                // Rust 生命周期 `'a` 无紧随的右单引号，不受影响。
+                '\'' => {
+                    let mut peek = chars.clone();
+                    match (peek.next(), peek.next(), peek.next()) {
+                        (Some('\\'), Some(_), Some('\'')) => skip = 3,
+                        (Some(ch), Some('\''), _) if ch != '\\' && ch != '\'' => skip = 2,
+                        _ => {}
+                    }
+                }
                 '(' | '[' | '{' => state.depth += 1,
                 ')' | ']' | '}' => state.depth = (state.depth - 1).max(0),
                 _ => {}
@@ -602,9 +612,9 @@ fn opens_block(
     let state = bracket_state(before_slice, line, options);
     let literal = state.literal(rest);
     let after = before.is_some_and(|c| options.indent_after.contains(&c));
-    // 注释之后的一行仍在未闭合的括号内，字符串中换行则不加缩进。
+    // 注释之后的一行仍在未闭合的括号内，字符串中换行则不加缩进；字符串/注释内的标签也不加缩进。
     let inside = state.depth > 0 && (state.comment || !literal);
-    (tag || inside || after && !literal, literal)
+    (((tag || after) && !literal) || inside, literal)
 }
 
 /// 向上查找参考行时最多扫描的空行数，避免在超大空文件里线性扫描。

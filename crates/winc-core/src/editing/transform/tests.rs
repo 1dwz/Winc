@@ -200,6 +200,13 @@ fn expand_selection_ignores_brackets_inside_strings() {
     assert_eq!(steps("\"f(a)\"", 3)[..3], ["a", "(a)", "f(a)"]);
     let lifetimes = steps("f(x: &'a str, y: &'a str)", 9);
     assert_eq!(lifetimes[1], "x: &'a str, y: &'a str");
+    let anon = steps("f(x: &'_ str, y: &'_ str)", 9);
+    assert_eq!(anon[1], "x: &'_ str, y: &'_ str");
+    // 单个生命周期后的双引号串与字符字面量仍正确识别。
+    let after_lifetime = steps("fn f(x: &'a str) { bar(\"a)b\"); }", 25);
+    assert_eq!(after_lifetime[..3], ["a", "a)b", "\"a)b\""]);
+    let with_char = steps("fn f<'a>(c: char) { if c == '\"' { call(); } }", 35);
+    assert!(with_char.iter().any(|s| s == " call(); "));
 }
 
 /// 按 `java.util.Properties` 读出的值（UTF-16 码元）；转义残缺或末尾是反斜杠时返回 `None`。

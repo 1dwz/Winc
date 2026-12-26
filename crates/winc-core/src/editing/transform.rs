@@ -912,18 +912,43 @@ fn strings_around(text: &impl Lines, from: usize, to: usize) -> Vec<(usize, usiz
         .collect()
 }
 
+/// `chars[i]`（单引号）是否开启了一个单字符字面量（如 `'"'`、`'\''`）。
+fn is_char_literal(chars: &[char], i: usize) -> bool {
+    match (chars.get(i + 1), chars.get(i + 2), chars.get(i + 3)) {
+        (Some('\\'), Some(_), Some('\'')) => true,
+        (Some(&ch), Some('\''), _) => ch != '\\' && ch != '\'',
+        _ => false,
+    }
+}
+
 /// 返回一行 `chars` 中各个引号字符串左右引号的下标。没有右引号的不计入。
 fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut open: Option<(usize, char)> = None;
     let mut escaped = false;
-    for (i, &c) in chars.iter().enumerate() {
+    // 未闭合的引号种类（bit 0: `"`，bit 1: `'`，bit 2: `` ` ``），回溯后跳过，确保 O(n)。
+    let mut unclosed = 0u8;
+    let quote_bit = |q: char| match q {
+        '"' => 1u8,
+        '\'' => 2u8,
+        _ => 4u8,
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
         match open {
             Some(_) if escaped => escaped = false,
             Some(_) if c == '\\' => escaped = true,
-            // 后面紧跟字母的单引号不是右引号：`(x: &'a str, y: &'a str)`。
+            // 后面紧跟字母/下划线的单引号是生命周期（`'a`、`'_`），或空格/运算符后的字符字面量（`'"'`）。
             Some((_, '\''))
-                if c == '\'' && chars.get(i + 1).is_some_and(|c| c.is_alphanumeric()) =>
+                if c == '\''
+                    && (chars
+                        .get(i + 1)
+                        .is_some_and(|&n| n.is_alphanumeric() || n == '_')
+                        || (i > 0
+                            && (chars[i - 1].is_whitespace()
+                                || matches!(chars[i - 1], '=' | '(' | '[' | ',' | ':'))
+                            && is_char_literal(chars, i))) =>
             {
                 open = Some((i, c));
             }
@@ -934,8 +959,20 @@ fn strings_in(chars: &[char]) -> Vec<(usize, usize)> {
             Some(_) => {}
             // 字母后面的撇号不是引号：`don't`、`it's`。
             None if c == '\'' && i > 0 && chars[i - 1].is_alphanumeric() => {}
-            None if matches!(c, '"' | '\'' | '`') => open = Some((i, c)),
+            None if matches!(c, '"' | '\'' | '`') && (unclosed & quote_bit(c)) == 0 => {
+                open = Some((i, c));
+            }
             None => {}
+        }
+        i += 1;
+        // 遇到行尾仍未闭合的引号（如单独的 Rust 生命周期 `'a`）：记为未闭合后从下一字符继续扫描，
+        // 避免吞掉同行后面的双引号字符串。
+        if i == chars.len()
+            && let Some((start, q)) = open.take()
+        {
+            unclosed |= quote_bit(q);
+            escaped = false;
+            i = start + 1;
         }
     }
     found
