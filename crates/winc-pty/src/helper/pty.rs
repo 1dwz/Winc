@@ -7,9 +7,11 @@
 // 伪终端、fork 和信号处理只能调用 libc。
 #![allow(unsafe_code)]
 
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use winc_pty::protocol::Size;
@@ -220,7 +222,14 @@ impl Pty {
             let mut status = 0;
             // SAFETY: `pid` 是上面 `fork` 成功返回的子进程，还没有被回收；`status` 指向本地变量。
             unsafe { libc::waitpid(pid, &mut status, 0) };
-            return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(errno)));
+            let error = io::Error::from_raw_os_error(i32::from_ne_bytes(errno));
+            // 必须进入的工作目录不存在时程序没有执行，错误的说明中写出该目录。
+            let cwd = Path::new(OsStr::from_bytes(command.cwd));
+            if command.require_cwd && !cwd.is_dir() {
+                let message = format!("{}: {error}", cwd.display());
+                return Err(io::Error::new(error.kind(), message));
+            }
+            return Err(error);
         }
         set_flags(master.as_raw_fd(), false, true)?;
         Ok(Pty { master, pid })
