@@ -43,7 +43,7 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
-    /// 本机保存要求的磁盘版本。引用的值为空时只可新建文件。指定版本时禁止原地写入。
+    /// 保存要求的磁盘版本。引用的值为空时只可新建文件。本机指定版本时禁止原地写入。
     pub expected: Option<&'a Option<Metadata>>,
 }
 
@@ -122,9 +122,6 @@ pub fn save_resolved(
     let private = cfg!(unix) && options.private;
     // 远端由服务进程保存；本机专用的私有保存不能降级成普通远端保存。
     if let Some(at) = locate(path) {
-        if options.expected.is_some() {
-            return Err(io::Error::from(io::ErrorKind::Unsupported).into());
-        }
         if private {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -133,24 +130,26 @@ pub fn save_resolved(
             .into());
         }
         let connection = remote::connection(&at.target)?;
-        let (metadata, resolved) =
-            connection.save(&at.path, options.bom, options.in_memory, write)?;
+        let (metadata, resolved) = connection.save(&at.path, options, write)?;
         let real = resolved.as_deref().unwrap_or(&at.path);
         return Ok((metadata, Some(crate::virtual_path(&at.target, real))));
     }
-    // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径；到这里
-    // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
-    let linked = link_target(path);
-    let path = linked.as_deref().unwrap_or(path);
-    save_local(path, options, write).map(|metadata| (metadata, None))
+    // 本机受版本约束的内容尚未写出，不能先截断目标。远端收齐内容后才调用本机保存。
+    let mut local = *options;
+    local.in_memory &= local.expected.is_none();
+    save_local(path, &local, write).map(|metadata| (metadata, None))
 }
 
 /// 保存到已解析的本机路径。
-pub(super) fn save_local(
+pub(crate) fn save_local(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
+    // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径。到这里
+    // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
+    let linked = link_target(path);
+    let path = linked.as_deref().unwrap_or(path);
     save_local_with(path, options, write, |tmp, dest| {
         if options.expected == Some(&None) {
             return crate::local::publish_new_file(tmp, dest);
@@ -168,7 +167,7 @@ pub(super) fn save_local(
 /// 选项是否允许直接改写已有文件的内容。这样会先截断文件，无法在发布前再次核对版本，也不能换成
 /// 私有权限。
 fn can_overwrite(options: &SaveOptions<'_>) -> bool {
-    options.in_memory && options.expected.is_none() && !(cfg!(unix) && options.private)
+    options.in_memory && options.expected != Some(&None) && !(cfg!(unix) && options.private)
 }
 
 /// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
