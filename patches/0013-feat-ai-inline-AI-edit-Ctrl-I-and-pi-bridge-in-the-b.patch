@@ -1,0 +1,2823 @@
+From bde2aea833a324db116b26a662e230a0141df829 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:29:56 +0800
+Subject: [PATCH 13/27] feat(ai): inline AI edit (Ctrl+I) and pi bridge in the
+ built-in terminal
+
+---
+ FORK.md                                       |  20 +
+ crates/winc-app/src/app.rs                    |   6 +
+ crates/winc-app/src/app/ai.rs                 | 501 ++++++++++++++
+ crates/winc-app/src/app/ai/bridge.rs          | 454 +++++++++++++
+ crates/winc-app/src/app/ai/tests.rs           | 616 ++++++++++++++++++
+ crates/winc-app/src/app/editor.rs             |   3 +
+ crates/winc-app/src/app/editor/find.rs        |   1 +
+ .../winc-app/src/app/git/commit/generate.rs   |  28 +-
+ crates/winc-app/src/app/input/actions.rs      |   2 +
+ crates/winc-app/src/app/input/keyboard.rs     |  16 +
+ crates/winc-app/src/app/lifecycle/events.rs   |   2 +
+ crates/winc-app/src/app/lifecycle/notice.rs   |   7 +
+ crates/winc-app/src/app/lifecycle/startup.rs  |   1 +
+ crates/winc-app/src/app/terminal.rs           |  18 +
+ crates/winc-app/src/app/terminal/groups.rs    |   3 +
+ crates/winc-app/src/app/terminal/helper.rs    |   9 +-
+ .../src/app/terminal/helper/launch.rs         |   4 +-
+ crates/winc-app/src/view/overlays.rs          |   5 +
+ crates/winc-editor/src/tools/ai.rs            | 234 +++++++
+ crates/winc-editor/src/tools/ai/tests.rs      | 114 ++++
+ crates/winc-i18n/build.rs                     |   1 +
+ crates/winc-i18n/locales/en-US/ai.ftl         |  49 ++
+ crates/winc-i18n/locales/en-US/commands.ftl   |   2 +
+ crates/winc-i18n/locales/zh-CN/ai.ftl         |  49 ++
+ crates/winc-i18n/locales/zh-CN/commands.ftl   |   2 +
+ crates/winc-keymap/src/action.rs              |   4 +
+ crates/winc-keymap/src/action/english.rs      |   2 +
+ crates/winc-keymap/src/action/group.rs        |   5 +-
+ crates/winc-keymap/src/action/list.rs         |   2 +
+ crates/winc-keymap/src/action/title.rs        |   2 +
+ crates/winc-keymap/src/presets.rs             |  18 +-
+ crates/winc-keymap/src/tests.rs               |  24 +
+ crates/winc-pty/src/helper.rs                 |   7 +-
+ crates/winc-pty/src/helper/tests.rs           |   6 +
+ 34 files changed, 2174 insertions(+), 43 deletions(-)
+ create mode 100644 crates/winc-app/src/app/ai.rs
+ create mode 100644 crates/winc-app/src/app/ai/bridge.rs
+ create mode 100644 crates/winc-app/src/app/ai/tests.rs
+ create mode 100644 crates/winc-i18n/locales/en-US/ai.ftl
+ create mode 100644 crates/winc-i18n/locales/zh-CN/ai.ftl
+
+diff --git a/FORK.md b/FORK.md
+index ed42b0b12..189be4293 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -25,6 +25,26 @@
+ | `docs: document the fork workflow` | 本文件与 rebase 脚本 | `FORK.md`、`scripts/upstream-rebase.ps1` |
+ | `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
+ | `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
++| `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
++
++## AI：行内编辑与内置终端中的 pi
++
++### 行内 AI 编辑（`Ctrl+I`，macOS 为 `⌘I`）
++
++- 在编辑区按下 `Ctrl+I` 打开输入条，写要怎么改（Enter 发送、Esc 取消）。设置里需已在「AI」页选好模型（沿用提交信息生成的 `ai.*` 配置）。
++- 发给模型的上下文（`winc_editor::ai::inline_request`）：文件名 / 路径 / 语言 / 整篇内容（超 `INLINE_CONTENT_LIMIT` 时只发选区或光标附近 `INLINE_WINDOW_LINES` 行的窗口，并注明总行数与窗口行号）、选中文字（截断时注明）、光标行列、用户指示。不依赖工作区根：没有打开目录、目录外的单个文件、未命名文档都可用。只读文档 / 输出标签 / 大文件（未读入内存）会被拒绝并说明原因。
++- 回答格式：一个 JSON 对象 `{"edits":[{"find":"…","replace":"…"}]}`（允许代码块包装）。每处 `find` 必须在当前全文里**恰好出现一次**，范围不得重叠；`winc_editor::ai::parse_inline_edits` / `apply_inline_edits` 负责解析与应用，失败给出第几处、找不到 / 重复出现 / 重叠的中文原因。一次回答可改多处，全部写进**一个** `Transaction`（一次撤销回退全部修改）。
++- 收到回答后以当前文档为准生成提案：在只读差异标签（标题「AI 编辑：文件名」）里展示「当前 / AI 建议」。状态栏提示「Enter 接受 · Esc 拒绝」。Enter 应用并回到原文档；Esc 丢弃。关闭差异标签、文档在等待确认时被改过（revision 变了）、或再次按 `Ctrl+I`，都会丢弃提案且不动文档。请求进行中再按 `Ctrl+I` 取消。
++- 实现：`crates/winc-editor/src/tools/ai.rs`（上下文、解析、应用，纯函数 + 测试）、`crates/winc-app/src/app/ai.rs`（状态机、请求、确认）、`app/ai/bridge.rs`（下节）。
++- 键位变动：三个预设（IDEA / VS Code / Eclipse）里 `Ctrl+I` / `⌘I` 都改为 `inlineAi`。原先占用它的 `LspComplete` 只保留 `Ctrl+Space`，`MarkdownItalic` 的默认键被移除（仍可在命令面板或自定义键位里绑定）。`winc-keymap` 测试 `ctrl_i_runs_inline_ai_in_every_preset_and_never_completion` 验证 3 预设 × 3 系统。
++
++### 在终端中运行 pi（`openAiTerminal` 命令）
++
++- 命令面板执行「在内置终端中打开 AI（pi）」（`openAiTerminal`；无默认快捷键）。在新终端标签里按回车键运行 `pi`，标签带着环境变量 `WINC_AI_DIR`（会话目录）与 `WINC_AI_ROOT`（工作区根，若存在）。`winc-pty` 的白名单放行 `WINC_AI_*` 前缀（其余 `WINC_*` 仍过滤）。
++- 会话目录：`%TEMP%/winc-ai/<pid>-<序号>/`（每个窗口一个）。Winc 在后台每 ≥200ms 检查一次上下文指纹，变化时写 `context.json`（临时文件 + 改名）：`workspace`（无目录时为 `null`）、`folders`、`active`（`path` / `name` / `language` / `dirty` / `revision` / `cursor{line,column}` / `selection{text,start,end}|null`，都从 1 起）、`open`（打开的文本文件 / 未命名标签，含 `dirty`、`active`）。
++- 提案通道：pi 插件往 `proposals/<id>.json` 写 `{"id":…, "file":"可选，绝对路径或相对工作区根", "edits":[{"find","replace"}]}`；Winc 扫描（≥200ms 一次）后走与行内编辑**同一条**确认流程（`file` 省略则用当前文档，未打开的文档报错），并把结果写入 `results/<id>.json`：`previewing` → `applied` / `rejected` / `error`（含说明）。同一时刻只允许一份提案，冲突时报 `ai-inline-busy`。
++- pi 端插件在 `~/.pi/agent/extensions/winc-bridge.ts`（全局扩展；由 pi 的会话插件机制加载）。**没有 `WINC_AI_DIR` 时不注册任何东西**，普通终端里的 pi 行为不变。功能：`before_agent_start` 把上下文快照附到系统提示，并提供 `winc_context`（实时读 `context.json`）与 `winc_propose_edits`（写提案并等待确认结果，最长等 60 秒）两个工具，以及 `/winc` 命令显示上下文。
++- 边界情况：没有打开工作区（`workspace: null`，终端 cwd 取当前文件所在目录，否则主目录）；未命名文档（`path: null`）；目录外的单个文件照常工作；远端主机上的目录不做 AI 终端的 cwd（回退到本机目录）。
+ 
+ ## 跟随上游
+ 
+diff --git a/crates/winc-app/src/app.rs b/crates/winc-app/src/app.rs
+index b0f393a28..b9d57e0b1 100644
+--- a/crates/winc-app/src/app.rs
++++ b/crates/winc-app/src/app.rs
+@@ -4,6 +4,7 @@
+ //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
+ //! [`Action`](winc_keymap::Action)，或直接修改状态。
+ 
++pub(crate) mod ai;
+ pub(crate) mod animation;
+ pub(crate) mod bar_buttons;
+ pub(crate) mod debug;
+@@ -488,6 +489,8 @@ pub enum UserEvent {
+     RemoteShells,
+     /// 后台的文件操作（新建、改名、移动、删除）已完成。
+     FileWorked,
++    /// 后台的行内 AI 编辑请求有了回答。
++    AiInline,
+     /// 后台为一次格式化选好了工具。
+     FormatPlanned,
+     /// 后台为设置的格式化页算出了工具选择。
+@@ -1038,6 +1041,8 @@ pub struct App {
+ 
+     /// 保存时格式化和修复的状态。
+     pub format: FormatState,
++    /// 行内 AI 编辑与在内置终端中运行的 AI 会话的状态。
++    pub(crate) ai: ai::AiState,
+     /// `.http` 请求文件中正在发送的请求和各文档的请求行。
+     pub(crate) http: editor::http::HttpState,
+     /// 远端文件的十六进制视图在后台读取的要复制的字节。
+@@ -1182,6 +1187,7 @@ impl App {
+             UserEvent::LinkFolderListed => self.poll_link_folders(),
+             UserEvent::WatcherStarted => self.poll_watchers(),
+             UserEvent::FormatPlanned => self.poll_formatting(),
++            UserEvent::AiInline => self.poll_ai(),
+             UserEvent::ToolsPlanned => self.poll_tool_plans(),
+             UserEvent::ThemeImportReady => self.finish_theme_import(),
+             UserEvent::FontSamplesRead => self.request_redraw(),
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+new file mode 100644
+index 000000000..2fd2f6919
+--- /dev/null
++++ b/crates/winc-app/src/app/ai.rs
+@@ -0,0 +1,501 @@
++//! 行内 AI 编辑：`Ctrl+I` 输入指示，设置中的模型按「原文 → 替换」给出若干处修改，在只读的
++//! 差异标签里预览，`Enter` 接受、`Esc` 拒绝。
++//!
++//! 上下文只发送当前文档：文件名、路径、语言、整篇内容（长文件则发送光标附近的窗口）、选中
++//! 的文字和光标位置。没有打开工作区或文档未命名时同样可用。同一时间只保留一个请求或一份
++//! 提案；文档在等待确认时被修改过则放弃提案，不把差异里没看到的改动写进文档。
++
++use std::sync::mpsc::{Receiver, Sender, channel};
++
++use winc_core::diff::line_changes;
++use winc_core::{EditKind, Lines, Transaction};
++use winc_editor::DocumentId;
++use winc_editor::ai::{self, AiError, Endpoint, InlineContext, InlineEdit, InlineError};
++use winc_editor::diff_view::{DiffSide, DiffView};
++use winc_editor::http::SendError;
++use winc_editor::shell::Cancel;
++use winc_i18n::t;
++use winc_layout::Setting;
++
++use super::editor::PromptKind;
++use super::{App, Focus, NoticeAction, NoticeKind, UserEvent};
++
++pub(super) mod bridge;
++
++/// 行内 AI 编辑与终端 AI 会话的状态。
++pub(crate) struct AiState {
++    /// 下一次请求的编号：取消或重新请求后，迟到的结果按编号丢弃。
++    next: u64,
++    /// 正在进行的请求或等待确认的提案。
++    inline: Option<Inline>,
++    /// 后台请求的结果通道：发送端交给工作线程，接收端由界面线程轮询。
++    results: (Sender<Outcome>, Receiver<Outcome>),
++    /// 与在内置终端中运行的 pi 交换上下文（见 `ai/bridge.rs`）。
++    pub(super) bridge: bridge::Bridge,
++}
++
++impl Default for AiState {
++    fn default() -> Self {
++        AiState {
++            next: 0,
++            inline: None,
++            results: channel(),
++            bridge: Default::default(),
++        }
++    }
++}
++
++/// 行内编辑的进度。
++enum Inline {
++    /// 后台正在请求模型。
++    Requesting {
++        /// 请求编号；用于匹配迟到的结果。
++        id: u64,
++        /// 请求针对的文档。
++        doc: DocumentId,
++        /// 取消正在运行的 `curl`。
++        cancel: Cancel,
++    },
++    /// 已有提案，差异标签打开着等待确认。
++    Proposal(Proposal),
++}
++
++/// 等待确认的提案。
++pub(super) struct Proposal {
++    /// 要修改的文档。
++    pub(super) doc: DocumentId,
++    /// 生成提案时文档的版本号；确认时版本不同则放弃提案。
++    revision: u64,
++    /// 模型给出的修改。
++    edits: Vec<InlineEdit>,
++    /// 差异标签的文档编号。
++    view: DocumentId,
++    /// 来自终端会话的提案的编号（结果写入会话目录的 `results/<编号>.json`）；模型直接生成的
++    /// 提案为 `None`。
++    bridge: Option<String>,
++}
++
++/// 后台行内编辑请求的结果。
++enum Outcome {
++    /// 请求 `id` 有了回答：回答文本，或失败原因及提示中是否给出证书设置的入口。
++    Inline(u64, Result<String, (String, bool)>),
++}
++
++impl App {
++    /// `Ctrl+I`：打开行内 AI 编辑的输入条。
++    ///
++    /// 正在请求时再按一次取消；已有提案时先丢弃旧提案再输入新的指示。没有可编辑的文本、
++    /// 文档只读或文件太大时说明原因。
++    pub(in crate::app) fn open_inline_ai(&mut self) {
++        if let Some(Inline::Requesting { cancel, .. }) = &self.ai.inline {
++            cancel.cancel();
++            self.ai.inline = None;
++            self.flash(t!("ai-inline-cancelled"));
++            self.relayout();
++            self.request_redraw();
++            return;
++        }
++        if let Some(Inline::Proposal(proposal)) = self.ai.inline.take() {
++            self.finish_proposal(&proposal, Rejection::Superseded);
++        }
++        let Some(doc) = self.editor.active() else {
++            self.flash(t!("ai-inline-no-document"));
++            return;
++        };
++        let id = doc.id;
++        if let Some(reason) = doc.readonly_reason() {
++            self.notify(
++                NoticeKind::Warning,
++                t!("ai-inline-readonly", reason = reason),
++            );
++            return;
++        }
++        if doc.text().rope().is_none() {
++            self.notify(NoticeKind::Warning, t!("ai-inline-large"));
++            return;
++        }
++        self.finish_name_input();
++        let field = TextField::default();
++        self.open_prompt(PromptKind::AiInline { doc: id }, field);
++    }
++
++    /// 提交输入条中的指示，开始请求模型。
++    ///
++    /// 没有填写指示、未设置模型或文档已不可编辑时说明原因，不发送请求。
++    pub(in crate::app) fn start_inline_ai(&mut self, doc: DocumentId, instruction: &str) {
++        let instruction = instruction.trim();
++        if instruction.is_empty() {
++            self.flash(t!("ai-inline-need-instruction"));
++            return;
++        }
++        let Some(endpoint) = Endpoint::from_config(&self.config) else {
++            let action = NoticeAction::ShowSetting(Setting::AiModel);
++            self.notify_with(NoticeKind::Warning, t!("ai-inline-unset"), action);
++            return;
++        };
++        let Some(context) = self.inline_context(doc, instruction) else {
++            return;
++        };
++        let (system, input) = ai::inline_request(&context);
++        let id = self.ai.next;
++        self.ai.next += 1;
++        let cancel = Cancel::default();
++        self.ai.inline = Some(Inline::Requesting {
++            id,
++            doc,
++            cancel: cancel.clone(),
++        });
++        let sender = self.ai.results.0.clone();
++        self.spawn_blocking_then(UserEvent::AiInline, move || {
++            // 以本应用的名称和版本表明客户端；`ai.headers` 中的同名请求头优先。
++            let mut curl = crate::web::ai_curl();
++            curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
++            let empty = t!("ai-inline-empty-reply").to_owned();
++            let result = ai::complete(&endpoint, &system, &input, curl, &cancel)
++                .map_err(|error| describe(error, endpoint.verify_certificate, &empty));
++            let _ = sender.send(Outcome::Inline(id, result));
++        });
++        self.relayout();
++        self.request_redraw();
++    }
++
++    /// 收集本次行内编辑发给模型的上下文；文档已关闭、只读或文件太大时返回 `None`。
++    fn inline_context(&self, doc: DocumentId, instruction: &str) -> Option<InlineContext> {
++        let document = self.editor.document(doc)?;
++        if document.readonly_reason().is_some() || document.text().rope().is_none() {
++            return None;
++        }
++        let text = document.text();
++        let (end, total_lines) = (text.end_pos(), text.line_count());
++        let selection = document.selection;
++        let (from, to) = (selection.from(), selection.to());
++        let (cursor_line, cursor_col) = text.pos_to_line_col(selection.head);
++        let selected = if from < to {
++            let take = (to - from).min(ai::INLINE_SELECTION_LIMIT);
++            let mut text = text.substring(from, from + take);
++            if take < to - from {
++                text.push_str("\n[selection truncated]");
++            }
++            text
++        } else {
++            String::new()
++        };
++        let selection_lines = (from < to).then(|| {
++            let (first, _) = text.pos_to_line_col(from);
++            let (last, _) = text.pos_to_line_col(to.saturating_sub(1).max(from));
++            (first + 1, last + 1)
++        });
++        let (content, excerpt) = if end <= ai::INLINE_CONTENT_LIMIT {
++            (text.substring(0, end), None)
++        } else {
++            // 长文件只发送选区起点或光标附近的窗口。
++            let anchor = selection_lines.map_or(cursor_line, |(first, _)| first - 1);
++            let window = ai::INLINE_WINDOW_LINES;
++            let first = anchor.saturating_sub(window / 2);
++            let last = (first + window).min(total_lines);
++            let first = last.saturating_sub(window);
++            let start = text.line_start(first);
++            let stop = if last >= total_lines {
++                end
++            } else {
++                text.line_start(last)
++            };
++            (text.substring(start, stop), Some((first + 1, last)))
++        };
++        Some(InlineContext {
++            name: document.name().into_owned(),
++            path: document
++                .path
++                .as_ref()
++                .map(|path| path.display().to_string()),
++            language: document.highlighter.language().id.to_owned(),
++            content,
++            excerpt,
++            total_lines,
++            selection: selected,
++            selection_lines,
++            cursor_line: cursor_line + 1,
++            cursor_col: cursor_col + 1,
++            instruction: instruction.to_owned(),
++        })
++    }
++
++    /// 收取后台行内编辑请求的结果（[`UserEvent::AiInline`]）。
++    pub(in crate::app) fn poll_ai(&mut self) {
++        while let Ok(outcome) = self.ai.results.1.try_recv() {
++            match outcome {
++                Outcome::Inline(id, result) => self.inline_replied(id, result),
++            }
++        }
++    }
++
++    /// 处理第 `id` 次请求的回答：已取消或已有新请求时丢弃；否则打开差异标签等待确认。
++    fn inline_replied(&mut self, id: u64, result: Result<String, (String, bool)>) {
++        let doc = match &self.ai.inline {
++            Some(Inline::Requesting {
++                id: current, doc, ..
++            }) if *current == id => *doc,
++            _ => return,
++        };
++        self.ai.inline = None;
++        let reply = match result {
++            Ok(reply) => reply,
++            Err((error, certificate)) => {
++                let message = t!("ai-inline-failed", error = error.as_str());
++                if certificate {
++                    let action = NoticeAction::ShowSetting(Setting::AiVerifyCertificate);
++                    self.notify_with(NoticeKind::Error, message, action);
++                } else {
++                    self.notify(NoticeKind::Error, message);
++                }
++                self.relayout();
++                self.request_redraw();
++                return;
++            }
++        };
++        match self.propose_inline(doc, &reply) {
++            Ok(()) => {}
++            Err(message) => self.notify(NoticeKind::Warning, message),
++        }
++        self.relayout();
++        self.request_redraw();
++    }
++
++    /// 把模型回答中的修改应用在当前文档文字上，打开差异标签并登记提案。
++    ///
++    /// 文档在请求期间被修改时以现在的文字为准：修改的原文仍能唯一找到才提出提案。
++    fn propose_inline(&mut self, doc: DocumentId, reply: &str) -> Result<(), String> {
++        self.propose_inline_for(doc, reply, None)
++    }
++
++    /// 同 [`App::propose_inline`]，`bridge` 是来自终端会话的提案的编号。
++    pub(super) fn propose_inline_for(
++        &mut self,
++        doc: DocumentId,
++        reply: &str,
++        bridge: Option<String>,
++    ) -> Result<(), String> {
++        let edits = ai::parse_inline_edits(reply)
++            .map_err(|error| t!("ai-inline-bad-reply", reason = describe_inline(error)))?;
++        if edits.is_empty() {
++            return Err(t!("ai-inline-empty-edits").to_owned());
++        }
++        let Some(document) = self.editor.document(doc) else {
++            return Err(t!("ai-inline-document-closed").to_owned());
++        };
++        if let Some(reason) = document.readonly_reason() {
++            return Err(t!("ai-inline-readonly", reason = reason));
++        }
++        let Some(rope) = document.text().rope() else {
++            return Err(t!("ai-inline-large").to_owned());
++        };
++        let old = rope.to_string();
++        let new = ai::apply_inline_edits(&old, &edits)
++            .map_err(|error| t!("ai-inline-bad-reply", reason = describe_inline(error)))?;
++        if new == old {
++            return Err(t!("ai-inline-no-change").to_owned());
++        }
++        let (revision, language, name, path) = (
++            document.revision,
++            document.highlighter.language(),
++            document.name().into_owned(),
++            document.path.clone(),
++        );
++        let before = DiffSide::new(t!("ai-inline-side-before"), &old, None, language);
++        let after = DiffSide::new(t!("ai-inline-side-after"), &new, path.clone(), language);
++        let mut view = DiffView::new_with(before, after, self.editor.diff_indent_heuristic);
++        // 提案是收到回答时的快照，不随文档的编辑重新比较。
++        view.source = None;
++        if path.is_some() {
++            view.snapshot_path = path;
++        }
++        let title = t!("ai-inline-diff-title", name = name.as_str());
++        let index = self.editor.show_diff(&title, view);
++        let view_id = self.editor.documents[index].id;
++        self.ai.inline = Some(Inline::Proposal(Proposal {
++            doc,
++            revision,
++            edits,
++            view: view_id,
++            bridge,
++        }));
++        self.set_focus(Focus::Editor);
++        self.relayout();
++        self.show_first_hunk(index);
++        self.request_redraw();
++        Ok(())
++    }
++
++    /// 返回正在等待确认的提案；差异标签已经不在或当前没有提案时为 `None`。
++    pub(in crate::app) fn inline_proposal_active(&self) -> bool {
++        match &self.ai.inline {
++            Some(Inline::Proposal(proposal)) => self.editor.document(proposal.view).is_some(),
++            _ => false,
++        }
++    }
++
++    /// 是否正在等待模型回答（状态栏据此显示进度）。
++    pub(in crate::app) fn inline_requesting(&self) -> bool {
++        matches!(self.ai.inline, Some(Inline::Requesting { .. }))
++    }
++
++    /// 返回正在等待确认的提案所在的差异标签编号；没有提案时为 `None`。
++    pub(in crate::app) fn inline_proposal_view(&self) -> Option<DocumentId> {
++        match &self.ai.inline {
++            Some(Inline::Proposal(proposal)) if self.editor.document(proposal.view).is_some() => {
++                Some(proposal.view)
++            }
++            _ => None,
++        }
++    }
++
++    /// `Enter`：把提案作为一次可撤销的编辑应用到源文档，关闭差异标签。
++    pub(in crate::app) fn accept_inline_ai(&mut self) {
++        let Some(Inline::Proposal(proposal)) = self.ai.inline.take() else {
++            return;
++        };
++        let verdict = match self.apply_proposal(&proposal) {
++            Ok(count) => {
++                self.flash(t!("ai-inline-applied", count = count));
++                Rejection::Applied(count)
++            }
++            Err(message) => {
++                self.notify(NoticeKind::Warning, message.clone());
++                Rejection::Failed(message)
++            }
++        };
++        self.finish_proposal(&proposal, verdict);
++    }
++
++    /// `Esc`：拒绝提案，关闭差异标签，不改动文档。
++    pub(in crate::app) fn reject_inline_ai(&mut self) {
++        let Some(Inline::Proposal(proposal)) = self.ai.inline.take() else {
++            return;
++        };
++        self.flash(t!("ai-inline-rejected"));
++        self.finish_proposal(&proposal, Rejection::Rejected);
++    }
++
++    /// 差异标签被用户关闭或提案作废时丢弃提案。
++    pub(in crate::app) fn sync_inline_ai(&mut self) {
++        let stale = match &self.ai.inline {
++            Some(Inline::Proposal(proposal)) => self.editor.document(proposal.view).is_none(),
++            _ => false,
++        };
++        if stale && let Some(Inline::Proposal(proposal)) = self.ai.inline.take() {
++            self.finish_proposal(&proposal, Rejection::Rejected);
++        }
++    }
++
++    /// 把提案中的修改应用到源文档，返回修改的处数；文档已关闭、只读或在等待确认时被修改过
++    /// 则返回原因，不改动文档。
++    fn apply_proposal(&mut self, proposal: &Proposal) -> Result<usize, String> {
++        let Some(document) = self.editor.document_mut(proposal.doc) else {
++            return Err(t!("ai-inline-document-closed").to_owned());
++        };
++        if let Some(reason) = document.readonly_reason() {
++            return Err(t!("ai-inline-readonly", reason = reason));
++        }
++        if document.revision != proposal.revision {
++            return Err(t!("ai-inline-changed").to_owned());
++        }
++        let (old, selection) = {
++            let text = document.text();
++            (text.substring(0, text.end_pos()), document.selection)
++        };
++        let new = ai::apply_inline_edits(&old, &proposal.edits)
++            .map_err(|error| t!("ai-inline-bad-reply", reason = describe_inline(error)))?;
++        let changes = line_changes(&old, &new);
++        if !changes.is_empty() {
++            document.apply(Transaction::new(
++                changes,
++                selection,
++                selection,
++                EditKind::Other,
++            ));
++        }
++        Ok(proposal.edits.len())
++    }
++
++    /// 关闭提案的差异标签，回到要修改的文档；来自终端会话的提案把结果写回结果文件。
++    fn finish_proposal(&mut self, proposal: &Proposal, verdict: Rejection) {
++        self.close_inline_view(proposal);
++        // 回到被修改的文档（差异标签通常开在它旁边，不一定是关闭后的活动标签）。
++        if let Some(index) = self
++            .editor
++            .documents
++            .iter()
++            .position(|doc| doc.id == proposal.doc)
++        {
++            self.editor.bring(index);
++        }
++        self.report_bridge(proposal, verdict);
++        self.relayout();
++        self.request_redraw();
++    }
++
++    /// 关闭提案的差异标签（已关闭时什么也不做）。
++    fn close_inline_view(&mut self, proposal: &Proposal) {
++        let Some(index) = self
++            .editor
++            .documents
++            .iter()
++            .position(|doc| doc.id == proposal.view)
++        else {
++            return;
++        };
++        self.editor.close(index);
++    }
++}
++
++/// 提案的结果：应用了几处修改、被拒绝，或无法应用及原因。
++pub(super) enum Rejection {
++    /// 已应用，附修改的处数。
++    Applied(usize),
++    /// 用户拒绝，或差异标签已关闭。
++    Rejected,
++    /// 新的指示替换了旧提案。
++    Superseded,
++    /// 无法应用及原因。
++    Failed(String),
++}
++
++/// 返回修改无法定位或应用的原因（用于提示条的文字）。
++pub(super) fn describe_inline(error: InlineError) -> String {
++    match error {
++        InlineError::Format => t!("ai-inline-error-format").to_owned(),
++        InlineError::Missing(n) => t!("ai-inline-error-missing", n = n),
++        InlineError::EmptyFind(n) => t!("ai-inline-error-empty-find", n = n),
++        InlineError::NotFound(n) => t!("ai-inline-error-not-found", n = n),
++        InlineError::Ambiguous(n, count) => t!("ai-inline-error-ambiguous", n = n, count = count),
++        InlineError::Overlap => t!("ai-inline-error-overlap").to_owned(),
++    }
++}
++
++/// 返回调用模型失败的原因，以及提示中是否给出证书设置的入口。
++///
++/// `empty` 是响应中没有生成文本时的说明（各功能自己的措辞）。只在验证开着、失败于验证服务器
++/// 证书时给出入口：`curl` 以退出码 60 报告证书无法验证，7.62 以前的版本对主机名不符报告 51。
++pub(in crate::app) fn describe(error: AiError, verify: bool, empty: &str) -> (String, bool) {
++    let certificate = verify
++        && matches!(
++            &error,
++            AiError::Send(SendError::Curl {
++                code: Some(51 | 60),
++                ..
++            })
++        );
++    let message = match error {
++        AiError::Send(e) => super::editor::http::send_error(&e),
++        AiError::Status(status, Some(message)) => format!("HTTP {status}: {message}"),
++        AiError::Status(status, None) => format!("HTTP {status}"),
++        AiError::Empty => empty.to_owned(),
++    };
++    (message, certificate)
++}
++
++/// 行内编辑输入条上提交的指示需要 `TextField` 与 `PromptKind`；此处导入以免模块头部再列一遍。
++use crate::field::TextField;
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/winc-app/src/app/ai/bridge.rs b/crates/winc-app/src/app/ai/bridge.rs
+new file mode 100644
+index 000000000..db178c683
+--- /dev/null
++++ b/crates/winc-app/src/app/ai/bridge.rs
+@@ -0,0 +1,454 @@
++//! 与在内置终端中运行的 pi 会话交换上下文。
++//!
++//! 第一次打开 AI 终端时在系统临时目录下建一个会话目录（`winc-ai/<pid>-<序号>/`），通过环境
++//! 变量 `WINC_AI_DIR` 告诉终端里的 pi 插件它在哪里。窗口随后在后台定时：
++//!
++//! - 把当前上下文（工作区根、打开的标签、当前文件的路径、光标、选区和未保存状态）写入
++//!   `context.json`，内容不变时不重写；
++//! - 扫描 `proposals/*.json`：pi 插件提出的修改（与行内编辑同一种 `find`/`replace` 格式，可带
++//!   `file` 指定文件）走同一套差异确认流程，结果写回 `results/<编号>.json`（`previewing`、
++//!   `applied`、`rejected`、`error` 及说明）。
++//!
++//! 没有打开工作区、只打开了目录外的单个文件或未命名的文档时同样工作：`workspace` 为 `null`，
++//! 文件与光标按当前文档给出。
++
++use std::collections::HashSet;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use winc_config::Json;
++use winc_core::Lines;
++use winc_editor::Document;
++use winc_i18n::t;
++
++use super::super::terminal::os_bytes;
++use super::{App, Proposal, Rejection};
++
++/// 内容变化后，两次写入 `context.json` 之间至少隔这么久。
++const WRITE_INTERVAL: Duration = Duration::from_millis(200);
++/// 扫描提案目录的间隔。
++const SCAN_INTERVAL: Duration = Duration::from_millis(200);
++/// 上下文里选区文字最多保留的字符数。
++const SELECTION_LIMIT: usize = 32 * 1024;
++
++/// 每个窗口的会话目录序号。
++static NEXT: AtomicUsize = AtomicUsize::new(1);
++
++/// 与会话目录有关的窗口状态。
++#[derive(Default)]
++pub(in crate::app) struct Bridge {
++    /// 会话目录；打开过 AI 终端后为 `Some`。
++    pub(super) dir: Option<PathBuf>,
++    /// 上次写入的上下文指纹：指纹不变时不重算、不重写。
++    fingerprint: String,
++    /// 上次写入的上下文全文：与这次相同时不重写文件。
++    last: String,
++    /// 上次写入上下文的时刻。
++    wrote: Option<Instant>,
++    /// 上次扫描提案目录的时刻。
++    scanned: Option<Instant>,
++    /// 已处理过的提案文件名（不含扩展名）。
++    handled: HashSet<String>,
++}
++
++impl App {
++    /// 打开内置终端并运行 pi：新标签带着会话目录的环境变量，起来以后输入 `pi` 回车。
++    ///
++    /// 没有打开目录时在新标签的默认目录中运行；有当前文件时以它所在的目录为工作目录。
++    pub(in crate::app) fn open_ai_terminal(&mut self) {
++        if !self.terminal_enabled() {
++            self.flash(t!("terminal-module-disabled"));
++            return;
++        }
++        let dir = self.bridge_dir();
++        self.ai.bridge.dir = Some(dir.clone());
++        self.write_bridge_context();
++        let mut env = vec![(b"WINC_AI_DIR".to_vec(), os_bytes(dir.as_os_str()))];
++        if let Some(root) = self
++            .editor
++            .root()
++            .filter(|root| !winc_backend::is_remote(root))
++        {
++            env.push((b"WINC_AI_ROOT".to_vec(), os_bytes(root.as_os_str())));
++        }
++        let cwd = self.ai_terminal_cwd(&dir);
++        // 标签起来以后先写给它的输入：运行 `pi` 并回车。
++        self.terminal.pending_input = Some(b"pi\r".to_vec());
++        self.new_terminal_tab_env(os_bytes(cwd.as_os_str()), None, env);
++    }
++
++    /// 返回窗口的会话目录，没有时创建（连同 `proposals/` 与 `results/`）。
++    pub(super) fn bridge_dir(&mut self) -> PathBuf {
++        if let Some(dir) = &self.ai.bridge.dir {
++            return dir.clone();
++        }
++        let dir = std::env::temp_dir().join("winc-ai").join(format!(
++            "{}-{}",
++            std::process::id(),
++            NEXT.fetch_add(1, Ordering::Relaxed)
++        ));
++        self.ensure_bridge_dirs(&dir);
++        self.ai.bridge.dir = Some(dir.clone());
++        dir
++    }
++
++    /// 建好会话目录及两个子目录；已经存在时什么也不做。
++    #[allow(
++        clippy::disallowed_methods,
++        reason = "会话目录在系统临时目录中，存放本窗口的临时交换文件"
++    )]
++    fn ensure_bridge_dirs(&self, dir: &Path) {
++        let _ = std::fs::create_dir_all(dir.join("proposals"));
++        let _ = std::fs::create_dir_all(dir.join("results"));
++    }
++
++    /// 返回 AI 终端的工作目录：打开的目录，否则当前文件所在的目录，否则主目录、当前目录。
++    pub(super) fn ai_terminal_cwd(&self, dir: &Path) -> PathBuf {
++        if let Some(root) = self
++            .editor
++            .root()
++            .filter(|root| !winc_backend::is_remote(root))
++        {
++            return root.to_path_buf();
++        }
++        if let Some(parent) = self
++            .editor
++            .active()
++            .and_then(|doc| doc.path.as_deref())
++            .and_then(Path::parent)
++            .filter(|parent| !winc_backend::is_remote(parent))
++        {
++            return parent.to_path_buf();
++        }
++        super::super::workspace::picker::home_dir()
++            .or_else(|| std::env::current_dir().ok())
++            .unwrap_or_else(|| dir.to_path_buf())
++    }
++
++    /// 定时检查：写上下文、收提案、丢弃差异标签已关闭的提案。返回下次需要唤醒的时刻。
++    ///
++    /// 没有打开过 AI 终端时只检查提案的状态，返回 `None`。
++    pub(in crate::app) fn bridge_tick(&mut self, now: Instant) -> Option<Instant> {
++        self.sync_inline_ai();
++        self.ai.bridge.dir.as_ref()?;
++        let due_write = match self.bridge_fingerprint() != self.ai.bridge.fingerprint {
++            true => Some(self.ai.bridge.wrote.map_or(now, |at| at + WRITE_INTERVAL)),
++            false => None,
++        };
++        let due_scan = self.ai.bridge.scanned.map_or(now, |at| at + SCAN_INTERVAL);
++        let mut wake: Option<Instant> = None;
++        let sooner = |at: Option<Instant>, wake: &mut Option<Instant>| {
++            if let Some(at) = at {
++                *wake = Some(wake.map_or(at, |current| current.min(at)));
++            }
++        };
++        if let Some(at) = due_write {
++            if now >= at {
++                self.write_bridge_context();
++            } else {
++                sooner(Some(at), &mut wake);
++            }
++        }
++        if now >= due_scan {
++            self.ai.bridge.scanned = Some(now);
++            self.scan_bridge();
++        } else {
++            sooner(Some(due_scan), &mut wake);
++        }
++        if wake.is_none() {
++            sooner(Some(due_scan), &mut wake);
++        }
++        wake
++    }
++
++    /// 返回上下文中会变化的部分的指纹：活动标签、各文档的版本与未保存状态、选区。
++    fn bridge_fingerprint(&self) -> String {
++        use std::fmt::Write as _;
++        let mut out = String::new();
++        let active = self.editor.active();
++        let _ = write!(out, "{}|", active.map_or(u64::MAX, |doc| doc.id.0));
++        for doc in &self.editor.documents {
++            let _ = write!(
++                out,
++                "{}:{}:{:?}:{},",
++                doc.id.0,
++                doc.revision,
++                doc.title.as_deref(),
++                doc.is_dirty()
++            );
++        }
++        if let Some(doc) = active {
++            let _ = write!(out, "{}:{}", doc.selection.anchor, doc.selection.head);
++        }
++        if let Some(root) = self.editor.root() {
++            let _ = write!(out, "|{}", root.display());
++        }
++        out
++    }
++
++    /// 把当前上下文写入会话目录的 `context.json`；内容没变时不写。
++    #[allow(
++        clippy::disallowed_methods,
++        reason = "会话目录在系统临时目录中，存放本窗口的临时交换文件"
++    )]
++    pub(super) fn write_bridge_context(&mut self) {
++        let Some(dir) = self.ai.bridge.dir.clone() else {
++            return;
++        };
++        let fingerprint = self.bridge_fingerprint();
++        let text = self.bridge_context().write(2);
++        self.ai.bridge.wrote = Some(Instant::now());
++        if text == self.ai.bridge.last {
++            self.ai.bridge.fingerprint = fingerprint;
++            return;
++        }
++        // 先写临时文件再改名：pi 读到的一半不会是残缺的 JSON。
++        self.ensure_bridge_dirs(&dir);
++        let path = dir.join("context.json");
++        let temp = dir.join("context.json.tmp");
++        if std::fs::write(&temp, &text).is_ok() && std::fs::rename(&temp, &path).is_ok() {
++            // 写不进去时指纹不变，下个间隔再试。
++            self.ai.bridge.last = text;
++            self.ai.bridge.fingerprint = fingerprint;
++        }
++    }
++
++    /// 返回该写入 `context.json` 的上下文。
++    pub(super) fn bridge_context(&self) -> Json {
++        let text = |value: String| Json::String(value);
++        let root = self
++            .editor
++            .root()
++            .map(|path| text(path.display().to_string()));
++        let folders: Vec<Json> = self.editor.workspace.as_ref().map_or_else(Vec::new, |ws| {
++            ws.folders()
++                .map(|path| text(path.display().to_string()))
++                .collect()
++        });
++        let active_id = self.editor.active().map(|doc| doc.id);
++        let open: Vec<Json> = self
++            .editor
++            .documents
++            .iter()
++            .filter(|doc| listed(doc))
++            .map(|doc| {
++                Json::object([
++                    (
++                        "path",
++                        doc.path
++                            .as_ref()
++                            .map_or(Json::Null, |p| text(p.display().to_string())),
++                    ),
++                    ("name", text(doc.name().into_owned())),
++                    ("dirty", Json::Bool(doc.is_dirty())),
++                    ("active", Json::Bool(Some(doc.id) == active_id)),
++                ])
++            })
++            .collect();
++        let active = self.editor.active().map(|doc| self.active_context(doc));
++        let updated = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map_or(0, |elapsed| elapsed.as_secs());
++        Json::object([
++            ("version", Json::Number(1.0)),
++            ("workspace", root.unwrap_or(Json::Null)),
++            ("folders", Json::Array(folders)),
++            ("active", active.unwrap_or(Json::Null)),
++            ("open", Json::Array(open)),
++            ("updated", Json::Number(updated as f64)),
++        ])
++    }
++
++    /// 返回当前文档的上下文：路径、语言、未保存状态、光标和选中的文字。
++    fn active_context(&self, doc: &Document) -> Json {
++        let text = doc.text();
++        let (cursor_line, cursor_col) = text.pos_to_line_col(doc.selection.head);
++        let (from, to) = (doc.selection.from(), doc.selection.to());
++        let selection = if from < to {
++            let take = (to - from).min(SELECTION_LIMIT);
++            let mut selected = text.substring(from, from + take);
++            if take < to - from {
++                selected.push_str("\n[selection truncated]");
++            }
++            let (first, first_col) = text.pos_to_line_col(from);
++            let (last, last_col) = text.pos_to_line_col(to.saturating_sub(1).max(from));
++            Json::object([
++                ("text", Json::String(selected)),
++                ("start", position(first, first_col)),
++                ("end", position(last, last_col + 1)),
++            ])
++        } else {
++            Json::Null
++        };
++        Json::object([
++            (
++                "path",
++                doc.path
++                    .as_ref()
++                    .map_or(Json::Null, |p| Json::String(p.display().to_string())),
++            ),
++            ("name", Json::String(doc.name().into_owned())),
++            (
++                "language",
++                Json::String(doc.highlighter.language().id.to_owned()),
++            ),
++            ("dirty", Json::Bool(doc.is_dirty())),
++            ("revision", Json::Number(doc.revision as f64)),
++            (
++                "cursor",
++                Json::object([
++                    ("line", Json::Number((cursor_line + 1) as f64)),
++                    ("column", Json::Number((cursor_col + 1) as f64)),
++                ]),
++            ),
++            ("selection", selection),
++        ])
++    }
++
++    /// 扫描提案目录，处理还没见过的文件。
++    #[allow(
++        clippy::disallowed_methods,
++        reason = "会话目录在系统临时目录中，存放本窗口的临时交换文件"
++    )]
++    pub(super) fn scan_bridge(&mut self) {
++        let Some(dir) = self.ai.bridge.dir.clone() else {
++            return;
++        };
++        let Ok(entries) = std::fs::read_dir(dir.join("proposals")) else {
++            return;
++        };
++        let mut files: Vec<PathBuf> = entries
++            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
++            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
++            .collect();
++        files.sort();
++        for path in files {
++            let Some(id) = path
++                .file_stem()
++                .and_then(|stem| stem.to_str())
++                .map(str::to_owned)
++            else {
++                continue;
++            };
++            if !self.ai.bridge.handled.insert(id.clone()) {
++                continue;
++            }
++            let text = match std::fs::read_to_string(&path) {
++                Ok(text) => text,
++                Err(error) => {
++                    self.write_bridge_result(&id, "error", &error.to_string());
++                    continue;
++                }
++            };
++            self.bridge_propose(&id, &text);
++        }
++    }
++
++    /// 处理终端会话提出的提案 `id`：找到要改的文档，走与行内编辑相同的确认流程。
++    fn bridge_propose(&mut self, id: &str, text: &str) {
++        if self.ai.inline.is_some() {
++            self.write_bridge_result(id, "error", t!("ai-inline-busy"));
++            return;
++        }
++        let Some(json) = Json::parse(text) else {
++            self.write_bridge_result(id, "error", t!("ai-inline-error-format"));
++            return;
++        };
++        let doc = match json.get("file").and_then(Json::as_str) {
++            Some(file) => {
++                let path = self.bridge_target_path(file);
++                self.editor
++                    .documents
++                    .iter()
++                    .find(|doc| {
++                        doc.path
++                            .as_deref()
++                            .is_some_and(|p| p == path || winc_editor::same_folder(p, &path))
++                    })
++                    .map(|doc| doc.id)
++            }
++            None => self.editor.active().map(|doc| doc.id),
++        };
++        let Some(doc) = doc else {
++            self.write_bridge_result(id, "error", t!("ai-inline-not-open"));
++            return;
++        };
++        let result = self.propose_inline_for(doc, text, Some(id.to_owned()));
++        match result {
++            Ok(()) => {
++                self.write_bridge_result(id, "previewing", "");
++                self.relayout();
++                self.request_redraw();
++            }
++            Err(message) => self.notify(super::NoticeKind::Warning, message),
++        }
++    }
++
++    /// 把提案里的文件路径换成完整路径：相对路径接在工作区根目录之后。
++    pub(super) fn bridge_target_path(&self, file: &str) -> PathBuf {
++        let path = PathBuf::from(file);
++        if path.is_absolute() {
++            return path;
++        }
++        match self.editor.root() {
++            Some(root) => root.join(path),
++            None => path,
++        }
++    }
++
++    /// 把提案 `id` 的处理结果写入 `results/<id>.json`；写不进去时忽略（会话可能已经结束）。
++    #[allow(
++        clippy::disallowed_methods,
++        reason = "会话目录在系统临时目录中，存放本窗口的临时交换文件"
++    )]
++    fn write_bridge_result(&self, id: &str, status: &str, message: &str) {
++        let Some(dir) = &self.ai.bridge.dir else {
++            return;
++        };
++        self.ensure_bridge_dirs(dir);
++        let json = Json::object([
++            ("id", Json::String(id.to_owned())),
++            ("status", Json::String(status.to_owned())),
++            ("message", Json::String(message.to_owned())),
++        ]);
++        let _ = std::fs::write(
++            dir.join("results").join(format!("{id}.json")),
++            json.write(2),
++        );
++    }
++
++    /// 提案结束（接受、拒绝、作废或无法应用）时，把结果写回终端会话。
++    pub(super) fn report_bridge(&self, proposal: &Proposal, verdict: Rejection) {
++        let Some(id) = &proposal.bridge else {
++            return;
++        };
++        let (status, message) = match verdict {
++            Rejection::Applied(count) => ("applied", t!("ai-inline-applied", count = count)),
++            Rejection::Rejected => ("rejected", t!("ai-inline-rejected").to_owned()),
++            Rejection::Superseded => ("rejected", t!("ai-inline-superseded").to_owned()),
++            Rejection::Failed(message) => ("error", message),
++        };
++        self.write_bridge_result(id, status, &message);
++    }
++}
++
++/// 文档是否列进上下文的 `open`：用户打开的文本文件或未命名文档，不含差异、日志、阅读、图片
++/// 和终端标签。
++fn listed(doc: &Document) -> bool {
++    !doc.terminal
++        && doc.diff.is_none()
++        && doc.log.is_none()
++        && doc.reading.is_none()
++        && doc.picture.is_none()
++        && doc.holds_file_text()
++        && (doc.path.is_some() || doc.untitled_name.is_some())
++}
++
++/// 返回行 `line` 与列 `col`（都从 0 起）在上下文中的写法（都从 1 起）。
++fn position(line: usize, col: usize) -> Json {
++    Json::object([
++        ("line", Json::Number((line + 1) as f64)),
++        ("column", Json::Number((col + 1) as f64)),
++    ])
++}
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+new file mode 100644
+index 000000000..ba915cb23
+--- /dev/null
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -0,0 +1,616 @@
++//! 行内 AI 编辑与终端会话交换上下文的测试：上下文内容、长文件的窗口、提案的差异确认流程
++//! （接受、拒绝、文档已改动时放弃），以及终端会话提出提案后的结果回传。
++
++#![allow(clippy::disallowed_methods, reason = "测试的临时目录只在本机")]
++
++use super::*;
++
++use std::path::PathBuf;
++
++use winc_config::{Config, Json};
++use winc_core::Selection;
++use winc_editor::Editor;
++use winc_editor::format::Cancel;
++
++/// 返回打开了未命名文档 `title`（内容为 `text`）的应用和文档编号。
++fn app_with(title: &str, text: &str) -> (App, DocumentId) {
++    let mut editor = Editor::default();
++    let index = editor.open_untitled_with(title, text);
++    let id = editor.documents[index].id;
++    (App::for_test(editor, Config::default()), id)
++}
++
++/// 返回文档的全文。
++fn text(app: &App, id: DocumentId) -> String {
++    let doc = app.editor.document(id).unwrap();
++    doc.text().substring(0, doc.text().end_pos())
++}
++
++/// 选中字符范围 `range`，返回文档编号。
++fn select(app: &mut App, id: DocumentId, anchor: usize, head: usize) {
++    app.editor.document_mut(id).unwrap().selection = Selection { anchor, head };
++}
++
++/// 把回答当成第 `id` 次请求的结果交给 `inline_replied`。
++fn reply(app: &mut App, doc: DocumentId, reply: &str) {
++    let id = app.ai.next;
++    app.ai.next += 1;
++    app.ai.inline = Some(Inline::Requesting {
++        id,
++        doc,
++        cancel: Cancel::default(),
++    });
++    app.inline_replied(id, Ok(reply.to_owned()));
++}
++
++const TWO_LINES: &str = "let a = 1;\nlet b = 2;\n";
++
++#[test]
++fn context_sends_the_whole_small_file_with_selection_and_cursor() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    select(&mut app, id, 11, 21);
++    let context = app.inline_context(id, "  rename b  ").unwrap();
++    assert_eq!(context.name, "main.rs");
++    assert_eq!(context.path, None);
++    assert_eq!(context.content, TWO_LINES);
++    assert_eq!(context.excerpt, None);
++    assert_eq!(context.total_lines, 3);
++    assert_eq!(context.selection, "let b = 2;");
++    assert_eq!(context.selection_lines, Some((2, 2)));
++    assert_eq!((context.cursor_line, context.cursor_col), (2, 11));
++    assert_eq!(context.instruction, "  rename b  ");
++    let (system, input) = ai::inline_request(&context);
++    assert!(system.contains("\"edits\""), "{system}");
++    assert!(
++        input.contains("<selection>\nlet b = 2;\n</selection>"),
++        "{input}"
++    );
++    assert!(input.contains("Instruction:\nrename b"), "{input}");
++}
++
++#[test]
++fn context_window_keeps_the_window_around_the_selection_in_a_long_file() {
++    // 2 万行、10 万个字符：超过整篇发送的上限。
++    let text = "aaaa\n".repeat(20_000);
++    let (mut app, id) = app_with("big.txt", &text);
++    // 第 10000 行的行首（每行 5 个字符）。
++    select(&mut app, id, 10_000 * 5, 10_000 * 5);
++    let context = app.inline_context(id, "x").unwrap();
++    assert_eq!(context.excerpt, Some((9901, 10100)));
++    assert_eq!(context.content, "aaaa\n".repeat(200));
++    assert_eq!(context.cursor_line, 10_001);
++}
++
++#[test]
++fn proposal_opens_a_diff_tab_and_accept_applies_every_edit_at_once() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"},{"find":"let b = 2;","replace":"let b = 20;"}]}"#,
++    );
++    assert!(app.inline_proposal_active());
++    let view = app.inline_proposal_view().unwrap();
++    assert!(app.editor.document(view).unwrap().diff.is_some());
++    // 确认之前文档不变。
++    assert_eq!(text(&app, id), TWO_LINES);
++
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 20;\n");
++    assert!(app.editor.document(view).is_none(), "差异标签应已关闭");
++    assert!(!app.inline_proposal_active());
++    assert_eq!(
++        app.editor.active().map(|doc| doc.id),
++        Some(id),
++        "应回到被修改的文档"
++    );
++}
++
++#[test]
++fn acceptance_is_a_single_undoable_edit() {
++    use winc_editor::Command;
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"},{"find":"let b = 2;","replace":"let b = 20;"}]}"#,
++    );
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 20;\n");
++    app.run(Command::Undo);
++    assert_eq!(text(&app, id), TWO_LINES, "一次撤销应回到两处修改之前");
++}
++
++#[test]
++fn open_inline_ai_opens_the_prompt_for_editable_text_and_refuses_output_tabs() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.open_inline_ai();
++    assert!(app.bars.goto_input.is_some());
++    assert_eq!(app.bars.prompt_kind, PromptKind::AiInline { doc: id });
++
++    let mut editor = Editor::default();
++    editor.show_output("out", "hello");
++    let mut app = App::for_test(editor, Config::default());
++    app.open_inline_ai();
++    assert!(app.bars.goto_input.is_none(), "只读的输出标签不开输入条");
++}
++
++#[test]
++fn start_inline_ai_needs_an_instruction_and_a_configured_model() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.start_inline_ai(id, "   ");
++    assert!(!app.inline_requesting());
++    app.start_inline_ai(id, "rename a");
++    // 默认配置没有设置模型：提示原因，不发送请求。
++    assert!(!app.inline_requesting());
++}
++
++#[test]
++fn proposal_rejects_without_touching_the_document() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    let view = app.inline_proposal_view().unwrap();
++    app.reject_inline_ai();
++    assert_eq!(text(&app, id), TWO_LINES);
++    assert!(app.editor.document(view).is_none());
++    assert!(!app.inline_proposal_active());
++}
++
++#[test]
++fn accept_discards_the_proposal_when_the_document_changed() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    let view = app.inline_proposal_view().unwrap();
++    // 用户切到原文档改了一个字符以后再来确认。
++    {
++        let doc = app.editor.document_mut(id).unwrap();
++        let change = winc_core::Change {
++            start: 0,
++            removed: "l".into(),
++            inserted: "L".into(),
++        };
++        doc.apply(Transaction::new(
++            vec![change],
++            Selection::point(0),
++            Selection::point(0),
++            EditKind::Other,
++        ));
++    }
++    let changed = text(&app, id);
++    assert_eq!(changed, "Let a = 1;\nlet b = 2;\n");
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), changed, "提案应被放弃，不改动文档");
++    assert!(app.editor.document(view).is_none());
++}
++
++#[test]
++fn ambiguous_find_reports_and_opens_no_diff() {
++    let (mut app, id) = app_with("main.rs", "a\na\n");
++    reply(&mut app, id, r#"{"edits":[{"find":"a","replace":"b"}]}"#);
++    assert!(!app.inline_proposal_active());
++    assert_eq!(text(&app, id), "a\na\n");
++    // 界面上只留下一条提示；文档本身没有被改动。
++    assert!(app.editor.documents.iter().all(|doc| doc.diff.is_none()));
++}
++
++#[test]
++fn closing_the_diff_tab_discards_the_proposal() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    let view = app.inline_proposal_view().unwrap();
++    let index = app
++        .editor
++        .documents
++        .iter()
++        .position(|doc| doc.id == view)
++        .unwrap();
++    app.editor.close(index);
++    app.sync_inline_ai();
++    assert!(!app.inline_proposal_active());
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), TWO_LINES);
++}
++
++#[test]
++fn context_json_has_null_workspace_and_reports_the_selection() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    select(&mut app, id, 11, 21);
++    let context = app.bridge_context();
++    assert_eq!(context.get("workspace"), Some(&Json::Null));
++    assert_eq!(
++        context
++            .get("folders")
++            .and_then(Json::as_array)
++            .map(<[Json]>::len),
++        Some(0)
++    );
++    let active = context.get("active").unwrap();
++    assert_eq!(active.get("path"), Some(&Json::Null));
++    assert_eq!(active.get("name"), Some(&Json::String("main.rs".into())));
++    assert_eq!(active.get("dirty"), Some(&Json::Bool(false)));
++    let selection = active.get("selection").unwrap();
++    assert_eq!(
++        selection.get("text").and_then(Json::as_str),
++        Some("let b = 2;")
++    );
++    let start = selection.get("start").unwrap();
++    assert_eq!(start.get("line").and_then(Json::as_number), Some(2.0));
++    assert_eq!(start.get("column").and_then(Json::as_number), Some(1.0));
++    let cursor = active.get("cursor").unwrap();
++    assert_eq!(cursor.get("line").and_then(Json::as_number), Some(2.0));
++    assert_eq!(cursor.get("column").and_then(Json::as_number), Some(11.0));
++    let open = context.get("open").and_then(Json::as_array).unwrap();
++    assert_eq!(open.len(), 1);
++    assert_eq!(open[0].get("active"), Some(&Json::Bool(true)));
++}
++
++#[test]
++fn no_selection_is_written_as_null() {
++    let (app, _) = app_with("main.rs", TWO_LINES);
++    let context = app.bridge_context();
++    let active = context.get("active").unwrap();
++    assert_eq!(active.get("selection"), Some(&Json::Null));
++}
++
++#[test]
++fn context_json_names_the_workspace_and_resolves_relative_paths() {
++    let dir = std::env::temp_dir().join(format!("winc-ai-workspace-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(dir.join("src")).unwrap();
++    let file = dir.join("src").join("main.rs");
++    std::fs::write(&file, TWO_LINES).unwrap();
++
++    let mut editor = Editor::default();
++    editor.open_folder(&dir).unwrap();
++    let index = editor.open(&file);
++    let id = editor.documents[index].id;
++    let app = App::for_test(editor, Config::default());
++
++    let context = app.bridge_context();
++    let root = context.get("workspace").and_then(Json::as_str).unwrap();
++    assert_eq!(
++        std::path::Path::new(root).file_name(),
++        dir.file_name(),
++        "workspace = {root}"
++    );
++    let folders = context.get("folders").and_then(Json::as_array).unwrap();
++    assert_eq!(folders.len(), 1);
++    let active = context.get("active").unwrap();
++    let path = active.get("path").and_then(Json::as_str).unwrap();
++    assert!(path.ends_with("main.rs"), "path = {path}");
++    assert_eq!(active.get("language").and_then(Json::as_str), Some("rust"));
++
++    // 相对路径的提案按工作区根目录解析；AI 终端的工作目录就是工作区根。
++    assert_eq!(app.bridge_target_path("src/main.rs"), PathBuf::from(path));
++    assert_eq!(app.ai_terminal_cwd(&dir), PathBuf::from(root));
++    // 打开的文档有真正的路径，与未命名文档区分开。
++    assert_eq!(app.editor.active().map(|doc| doc.id), Some(id));
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++/// 创建本测试专用的会话目录（已有的先清空）。
++fn bridge_dir(name: &str) -> std::path::PathBuf {
++    let dir = std::env::temp_dir().join(format!("winc-ai-bridge-{name}-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(dir.join("proposals")).unwrap();
++    std::fs::create_dir_all(dir.join("results")).unwrap();
++    dir
++}
++
++#[test]
++fn bridge_context_file_is_written_when_it_changes_and_left_alone_otherwise() {
++    let dir = bridge_dir("context");
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.ai.bridge.dir = Some(dir.clone());
++    app.write_bridge_context();
++    let path = dir.join("context.json");
++    let first = std::fs::read_to_string(&path).unwrap();
++    assert!(first.contains("\"name\": \"main.rs\""), "{first}");
++
++    // 手动加上标记：状态不变时再次调用不得重写文件（标记应保留）。
++    std::fs::write(&path, format!("{first}MARK")).unwrap();
++    app.write_bridge_context();
++    assert!(std::fs::read_to_string(&path).unwrap().ends_with("MARK"));
++
++    // 改变了选区：指纹变了，重新写入完整内容，标记消失。
++    select(&mut app, id, 0, 3);
++    app.write_bridge_context();
++    let updated = std::fs::read_to_string(&path).unwrap();
++    assert!(updated.contains("\"text\": \"let\""), "{updated}");
++    assert!(!updated.ends_with("MARK"));
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++/// 读取结果文件中的 `status`。
++fn result_status(dir: &std::path::Path, id: &str) -> Option<String> {
++    let text = std::fs::read_to_string(dir.join("results").join(format!("{id}.json"))).ok()?;
++    Json::parse(&text)?
++        .get("status")
++        .and_then(Json::as_str)
++        .map(str::to_owned)
++}
++
++#[test]
++fn terminal_proposal_goes_through_the_same_confirmation_and_writes_the_result() {
++    let dir = bridge_dir("apply");
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.ai.bridge.dir = Some(dir.clone());
++    std::fs::write(
++        dir.join("proposals").join("p1.json"),
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    )
++    .unwrap();
++
++    app.scan_bridge();
++    assert!(app.inline_proposal_active());
++    assert_eq!(result_status(&dir, "p1").as_deref(), Some("previewing"));
++
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
++    assert_eq!(result_status(&dir, "p1").as_deref(), Some("applied"));
++
++    // 同一个文件不再处理第二遍。
++    app.scan_bridge();
++    assert!(!app.inline_proposal_active());
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++#[test]
++fn terminal_proposal_rejected_and_unknown_file_report_their_result() {
++    let dir = bridge_dir("reject");
++    let (mut app, _id) = app_with("main.rs", TWO_LINES);
++    app.ai.bridge.dir = Some(dir.clone());
++    std::fs::write(
++        dir.join("proposals").join("p2.json"),
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    )
++    .unwrap();
++    std::fs::write(
++        dir.join("proposals").join("p3.json"),
++        r#"{"file":"other.rs","edits":[{"find":"a","replace":"b"}]}"#,
++    )
++    .unwrap();
++
++    app.scan_bridge();
++    // p3 指定的文件没有打开：直接报错；p2 打开差异等待确认。
++    assert_eq!(result_status(&dir, "p3").as_deref(), Some("error"));
++    assert!(app.inline_proposal_active());
++    app.reject_inline_ai();
++    assert_eq!(result_status(&dir, "p2").as_deref(), Some("rejected"));
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++#[test]
++fn context_json_wire_shape_matches_the_pi_extension() {
++    // pi 端的 `winc-bridge.ts` 读的就是这些键名与层级；两边各自对着同一份形状断言。
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    select(&mut app, id, 11, 21);
++    let text = app.bridge_context().write(2);
++    for expected in [
++        "\"workspace\": null",
++        "\"folders\": []",
++        "\"name\": \"main.rs\"",
++        "\"path\": null",
++        "\"revision\": 0",
++        "\"cursor\": {",
++        "\"column\": 11",
++        "\"line\": 2",
++        "\"selection\": {",
++        "\"text\": \"let b = 2;\"",
++        "\"open\": [",
++        "\"active\": true",
++        "\"version\": 1",
++    ] {
++        assert!(text.contains(expected), "{expected} 不在 {text} 中");
++    }
++}
++
++/// 两个窗口各有一个会话目录，目录里有 `proposals/` 与 `results/`；同一窗口重复取到的是同一个目录。
++#[test]
++fn each_window_gets_its_own_session_directory() {
++    let (mut first, _) = app_with("a.rs", TWO_LINES);
++    let (mut second, _) = app_with("b.rs", TWO_LINES);
++    let a = first.bridge_dir();
++    let b = second.bridge_dir();
++    assert_ne!(a, b, "不同窗口不共用会话目录");
++    assert_eq!(first.bridge_dir(), a, "同一窗口复用同一目录");
++    assert!(a.join("proposals").is_dir() && a.join("results").is_dir());
++    assert!(b.join("proposals").is_dir() && b.join("results").is_dir());
++    assert!(a.to_string_lossy().contains("winc-ai"), "{}", a.display());
++    assert!(a.starts_with(std::env::temp_dir()));
++    let _ = std::fs::remove_dir_all(&a);
++    let _ = std::fs::remove_dir_all(&b);
++}
++
++/// 端到端：Winc 写出的 context.json 交给真实的 pi 扩展 `winc-bridge.ts`（经 jiti 加载），
++/// 扩展从注入的选区里取原文提出修改，Winc 扫描提案、在差异里确认后写入结果，扩展的工具读回
++/// `applied`。
++///
++/// 需要本机有 `node` 且装了 pi 的全局扩展；两者缺一时跳过（CI 上没有这个扩展）。
++#[test]
++fn pi_extension_and_winc_apply_an_edit_end_to_end() {
++    let Some((extension, loader)) = pi_extension() else {
++        eprintln!("跳过：本机没有 node 或 pi 的 winc-bridge 扩展");
++        return;
++    };
++    let dir = bridge_dir("e2e");
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    select(&mut app, id, 11, 21);
++    app.ai.bridge.dir = Some(dir.clone());
++    app.write_bridge_context();
++
++    let driver = dir.join("driver.cjs");
++    std::fs::write(&driver, DRIVER_JS).unwrap();
++    let mut child = match std::process::Command::new("node")
++        .arg(&driver)
++        .arg(&extension)
++        .arg(&loader)
++        .env("WINC_AI_DIR", &dir)
++        .stdout(std::process::Stdio::piped())
++        .stderr(std::process::Stdio::piped())
++        .spawn()
++    {
++        Ok(child) => child,
++        Err(error) => {
++            eprintln!("跳过：无法运行 node：{error}");
++            return;
++        }
++    };
++
++    // pi 扩展写入提案：Winc 扫描到以后出现在差异里等待确认。
++    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
++    while !app.inline_proposal_active() {
++        app.scan_bridge();
++        assert!(
++            std::time::Instant::now() < deadline,
++            "等不到 pi 扩展的提案（stderr: {:?}）",
++            child.stderr.take().map(|mut e| {
++                let mut text = String::new();
++                let _ = std::io::Read::read_to_string(&mut e, &mut text);
++                text
++            })
++        );
++        std::thread::sleep(std::time::Duration::from_millis(50));
++    }
++    app.accept_inline_ai();
++
++    let output = child.wait_with_output().expect("等 node 结束");
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    assert!(output.status.success(), "stderr: {stderr}");
++    eprintln!("pi e2e: {stdout}");
++    assert!(
++        stdout.contains("\"find\":\"let b = 2;\""),
++        "stdout: {stdout}"
++    );
++    assert!(
++        stdout.contains("\"status\":\"applied\""),
++        "stdout: {stdout}"
++    );
++    assert_eq!(text(&app, id), "let a = 1;\nlet b = 20;\n");
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++/// 驱动 pi 扩展的 node 脚本：加载 `winc-bridge.ts`，从注入的系统提示里取选区，用它提出修改，
++/// 等 Winc 写回结果后把状态打印成一行 JSON。
++const DRIVER_JS: &str = r#"
++const [extension, loader] = process.argv.slice(2);
++const jiti = require(loader);
++const mod = jiti(extension);
++const factory = mod.default ?? mod;
++const handlers = new Map();
++const tools = new Map();
++factory({
++  on: (event, handler) => handlers.set(event, handler),
++  registerTool: (def) => tools.set(def.name, def),
++  registerCommand: () => {},
++});
++(async () => {
++  const ui = { setStatus() {}, notify() {} };
++  const before = await handlers.get("before_agent_start")({ systemPrompt: "SYS" }, { ui });
++  const prompt = before.systemPrompt;
++  if (!prompt.includes("<winc_context>")) throw new Error("no context injected");
++  const match = prompt.match(/<selection>\n([\s\S]*?)\n<\/selection>/);
++  if (!match) throw new Error("no selection in prompt: " + prompt);
++  const find = match[1];
++  const result = await tools.get("winc_propose_edits").execute(
++    "call",
++    { edits: [{ find, replace: find.replace("2", "20") }] },
++    new AbortController().signal,
++  );
++  console.log(JSON.stringify({ find, status: result.details.status, text: result.content[0].text }));
++})().catch((error) => {
++  console.error(error && error.stack ? error.stack : error);
++  process.exit(1);
++});
++"#;
++
++/// 返回本机 pi 全局扩展 `winc-bridge.ts` 与加载它用的 jiti 路径；没有时返回 `None`。
++fn pi_extension() -> Option<(PathBuf, PathBuf)> {
++    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
++    let dir = std::path::PathBuf::from(home)
++        .join(".pi")
++        .join("agent")
++        .join("extensions");
++    let extension = dir.join("winc-bridge.ts");
++    let loader = dir.join("_jiti.cjs");
++    (extension.is_file() && loader.is_file()).then_some((extension, loader))
++}
++
++/// 在内置终端中打开 AI 会话：`want_env` 与 `want` 一一对应，只有 AI 那个标签的位置带
++/// `WINC_AI_DIR` / `WINC_AI_ROOT`，并且它起来以后先输入 `pi` 回车；先前排队或之后新建的普通
++/// 标签都没有这些变量（注入只作用于这一个标签）。
++#[test]
++fn ai_terminal_env_is_queued_for_its_own_tab_only() {
++    // 有工作区时：终端进入工作区根，并注入 WINC_AI_ROOT。
++    let dir = std::env::temp_dir().join(format!("winc-ai-terminal-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir).unwrap();
++    let file = dir.join("main.rs");
++    std::fs::write(&file, TWO_LINES).unwrap();
++    let mut editor = Editor::default();
++    editor.open_folder(&dir).unwrap();
++    editor.open(&file);
++    let root = editor.root().unwrap().to_path_buf();
++
++    let mut app = App::for_test(editor, Config::default());
++    app.config.terminal_enabled = Some(true);
++    // 先有一个普通的待建标签（例如恢复现场时排队的）。
++    app.terminal.want.push(Vec::new());
++
++    app.open_ai_terminal();
++    let has = |env: &[(Vec<u8>, Vec<u8>)], key: &[u8]| env.iter().any(|(k, _)| k == key);
++    {
++        let t = &app.terminal;
++        assert_eq!(t.want.len(), 2);
++        assert_eq!(t.want_env.len(), 2, "want_env 与 want 一一对应");
++        assert!(t.want_env[0].is_empty(), "先排队的普通标签没有 AI 变量");
++        let env = &t.want_env[1];
++        let dir = env
++            .iter()
++            .find(|(k, _)| k == b"WINC_AI_DIR")
++            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
++            .expect("AI 标签应带 WINC_AI_DIR");
++        assert!(dir.contains("winc-ai"), "{dir}");
++        assert_eq!(
++            env.iter()
++                .find(|(k, _)| k == b"WINC_AI_ROOT")
++                .map(|(_, v)| v.clone()),
++            Some(root.to_str().unwrap().as_bytes().to_vec()),
++            "WINC_AI_ROOT 应是工作区根"
++        );
++        assert_eq!(
++            t.want[1],
++            root.to_str().unwrap().as_bytes(),
++            "cwd 是工作区根"
++        );
++        assert_eq!(t.pending_input.as_deref(), Some(&b"pi\r"[..]));
++    }
++
++    // 再新建一个普通标签：want_env 补空，AI 变量仍只在第 2 个位置。
++    app.new_terminal_tab();
++    let t = &app.terminal;
++    assert_eq!(t.want_env.len(), 3);
++    assert!(t.want_env[2].is_empty(), "之后新建的普通标签没有 AI 变量");
++    assert!(has(&t.want_env[1], b"WINC_AI_DIR"));
++    assert!(
++        t.want_env
++            .iter()
++            .filter(|env| has(env, b"WINC_AI_DIR"))
++            .count()
++            == 1
++    );
++    let _ = std::fs::remove_dir_all(&dir);
++}
+diff --git a/crates/winc-app/src/app/editor.rs b/crates/winc-app/src/app/editor.rs
+index c407f14d4..29be8cf03 100644
+--- a/crates/winc-app/src/app/editor.rs
++++ b/crates/winc-app/src/app/editor.rs
+@@ -96,6 +96,8 @@ pub enum PromptKind {
+     VimSearch { forward: bool },
+     /// Vim 模式的命令行。
+     VimCommand,
++    /// 行内 AI 编辑的指示：`doc` 是要修改的文档。
++    AiInline { doc: DocumentId },
+ }
+ 
+ impl PromptKind {
+@@ -113,6 +115,7 @@ impl PromptKind {
+                 | Self::RenameBranch { .. }
+                 | Self::NewChangelist { .. }
+                 | Self::RenameChangelist { .. }
++                | Self::AiInline { .. }
+         )
+     }
+ }
+diff --git a/crates/winc-app/src/app/editor/find.rs b/crates/winc-app/src/app/editor/find.rs
+index 6d90b2274..5c1381b7b 100644
+--- a/crates/winc-app/src/app/editor/find.rs
++++ b/crates/winc-app/src/app/editor/find.rs
+@@ -829,6 +829,7 @@ impl App {
+             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
+                 self.vim_prompt_submit(&input);
+             }
++            PromptKind::AiInline { doc } => self.start_inline_ai(doc, &input),
+         }
+         self.relayout();
+         self.request_redraw();
+diff --git a/crates/winc-app/src/app/git/commit/generate.rs b/crates/winc-app/src/app/git/commit/generate.rs
+index e27ff6134..d1be402dd 100644
+--- a/crates/winc-app/src/app/git/commit/generate.rs
++++ b/crates/winc-app/src/app/git/commit/generate.rs
+@@ -5,9 +5,8 @@
+ 
+ use std::fmt::Write;
+ 
+-use winc_editor::ai::{self, AiError, Endpoint};
++use winc_editor::ai::{self, Endpoint};
+ use winc_editor::git::{FilePatch, Head, PatchLimits, PendingPatch};
+-use winc_editor::http::SendError;
+ use winc_editor::shell::Cancel;
+ 
+ use super::compose::PendingScope;
+@@ -217,7 +216,10 @@ impl App {
+                 // 可能等待用户解锁钥匙串，只在这个后台线程中读取。
+                 endpoint.api_key = ai_key::effective(endpoint.api_key.take());
+                 let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
+-                reply.map_err(|error| describe(error, endpoint.verify_certificate))
++                let empty = t!("git-generate-empty").to_owned();
++                reply.map_err(|error| {
++                    crate::app::ai::describe(error, endpoint.verify_certificate, &empty)
++                })
+             });
+             let _ = sender.send(Outcome::Generated(id, result.map(|r| message_from(&r))));
+         });
+@@ -458,23 +460,3 @@ fn message_from(reply: &str) -> String {
+     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+     lines.join("\n")
+ }
+-
+-/// 返回调用模型失败的原因，以及提示中是否给出证书设置的入口：只在验证开着、失败于验证服务器
+-/// 证书时给出。`curl` 以退出码 60 报告证书无法验证，7.62 以前的版本对主机名不符报告 51。
+-fn describe(error: AiError, verify: bool) -> (String, bool) {
+-    let certificate = verify
+-        && matches!(
+-            &error,
+-            AiError::Send(SendError::Curl {
+-                code: Some(51 | 60),
+-                ..
+-            })
+-        );
+-    let message = match error {
+-        AiError::Send(e) => crate::app::editor::http::send_error(&e),
+-        AiError::Status(status, Some(message)) => format!("HTTP {status}: {message}"),
+-        AiError::Status(status, None) => format!("HTTP {status}"),
+-        AiError::Empty => t!("git-generate-empty").to_owned(),
+-    };
+-    (message, certificate)
+-}
+diff --git a/crates/winc-app/src/app/input/actions.rs b/crates/winc-app/src/app/input/actions.rs
+index cd9ac3bc7..3184e6ebe 100644
+--- a/crates/winc-app/src/app/input/actions.rs
++++ b/crates/winc-app/src/app/input/actions.rs
+@@ -505,6 +505,7 @@ impl App {
+             Fix => self.fix_active(),
+             CompareWithClipboard => self.compare_with_clipboard(),
+             CompareWithSaved => self.compare_with_saved(),
++            InlineAi => self.open_inline_ai(),
+ 
+             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
+             Find if self.log_find_target() => {
+@@ -814,6 +815,7 @@ impl App {
+             TerminalCopy => self.terminal_copy(false),
+             TerminalPaste => self.terminal_paste(),
+             NewTerminal => self.new_default_terminal_tab(),
++            OpenAiTerminal => self.open_ai_terminal(),
+             NewEditorTerminal => self.new_editor_terminal(None),
+             NewSshTerminal => self.open_terminal_host_picker(),
+             CloseTerminal => self.close_terminal_pane(),
+diff --git a/crates/winc-app/src/app/input/keyboard.rs b/crates/winc-app/src/app/input/keyboard.rs
+index 452f88354..6a0a1e846 100644
+--- a/crates/winc-app/src/app/input/keyboard.rs
++++ b/crates/winc-app/src/app/input/keyboard.rs
+@@ -583,6 +583,22 @@ impl App {
+         if self.page_key(event.key) {
+             return;
+         }
++        // AI 提案的差异标签：Enter 接受、Esc 拒绝；其余按键照常（可在两侧移动光标、复制）。
++        if self.inline_proposal_active()
++            && self.inline_proposal_view() == self.editor.active().map(|doc| doc.id)
++        {
++            match event.key {
++                Key::Named(NamedKey::Enter) => {
++                    self.accept_inline_ai();
++                    return;
++                }
++                Key::Named(NamedKey::Escape) => {
++                    self.reject_inline_ai();
++                    return;
++                }
++                _ => {}
++            }
++        }
+         // 面板模式下日志在 Git 面板中，按键经 `Focus::GitPanel` 交给它。
+         if !self.git.panel.docked && self.log_active() {
+             self.log_key(event.key);
+diff --git a/crates/winc-app/src/app/lifecycle/events.rs b/crates/winc-app/src/app/lifecycle/events.rs
+index aa90c8d6b..dbda8e9dc 100644
+--- a/crates/winc-app/src/app/lifecycle/events.rs
++++ b/crates/winc-app/src/app/lifecycle/events.rs
+@@ -778,6 +778,7 @@ impl App {
+             | UserEvent::LinkFolderListed
+             | UserEvent::WatcherStarted
+             | UserEvent::FormatPlanned
++            | UserEvent::AiInline
+             | UserEvent::ToolsPlanned
+             | UserEvent::FileWorked
+             | UserEvent::GitMergeSides
+@@ -1138,6 +1139,7 @@ impl App {
+             }
+         }
+         earliest(&mut wake, self.reading_tick(now));
++        earliest(&mut wake, self.bridge_tick(now));
+         earliest(&mut wake, self.terminal_settle_tick(now));
+         earliest(&mut wake, self.auto_save_tick(now));
+         let copying = self.copy_tick(now);
+diff --git a/crates/winc-app/src/app/lifecycle/notice.rs b/crates/winc-app/src/app/lifecycle/notice.rs
+index 33df8df18..eca1cf06f 100644
+--- a/crates/winc-app/src/app/lifecycle/notice.rs
++++ b/crates/winc-app/src/app/lifecycle/notice.rs
+@@ -232,6 +232,13 @@ impl App {
+         if let Some(hint) = self.chord_hint() {
+             return Some(Cow::Owned(hint));
+         }
++        // AI 提案在差异标签中等待确认，或正在等模型回答。
++        if self.inline_proposal_active() {
++            return Some(Cow::Borrowed(t!("ai-inline-review")));
++        }
++        if self.inline_requesting() {
++            return Some(Cow::Borrowed(t!("ai-inline-requesting")));
++        }
+         // 就地重命名期间显示确认与取消的按键，确认之后显示正在等待服务器应答。
+         if let Some(committed) = self.lsp_rename_state() {
+             return Some(Cow::Borrowed(match committed {
+diff --git a/crates/winc-app/src/app/lifecycle/startup.rs b/crates/winc-app/src/app/lifecycle/startup.rs
+index 514d126e6..e8994b58b 100644
+--- a/crates/winc-app/src/app/lifecycle/startup.rs
++++ b/crates/winc-app/src/app/lifecycle/startup.rs
+@@ -255,6 +255,7 @@ impl App {
+             setup: Default::default(),
+             settings: SettingsState::default(),
+             format: FormatState::new(formatter()),
++            ai: Default::default(),
+             http: Default::default(),
+             hex_copy: Default::default(),
+             git: {
+diff --git a/crates/winc-app/src/app/terminal.rs b/crates/winc-app/src/app/terminal.rs
+index c0948dfa8..257be16f2 100644
+--- a/crates/winc-app/src/app/terminal.rs
++++ b/crates/winc-app/src/app/terminal.rs
+@@ -14,6 +14,7 @@ mod editor;
+ mod find;
+ pub(crate) mod groups;
+ mod helper;
++pub(in crate::app) use helper::os_bytes;
+ pub(in crate::app) use helper::reported_path;
+ pub(crate) mod images;
+ mod keys;
+@@ -250,6 +251,9 @@ pub(crate) struct TerminalPanel {
+     want_names: Vec<String>,
+     /// `want` 里各标签的 shell，和 `want` 一一对应；`None` 或数量不足的部分用默认 shell。
+     pub want_shells: Vec<Option<String>>,
++    /// `want` 里各标签启动时额外的环境变量（在内置终端中打开 AI 会话时注入会话目录），和
++    /// `want` 一一对应；数量不足的部分没有额外的变量。
++    pub want_env: Vec<Vec<(Vec<u8>, Vec<u8>)>>,
+     /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
+     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
+     want_outputs: Vec<String>,
+@@ -675,6 +679,7 @@ impl App {
+         t.want.clear();
+         t.want_names.clear();
+         t.want_shells.clear();
++        t.want_env.clear();
+         t.want_outputs.clear();
+         t.want_into.clear();
+         t.want_editor.clear();
+@@ -840,6 +845,17 @@ impl App {
+ 
+     /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。
+     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
++        self.new_terminal_tab_env(cwd, shell, Vec::new());
++    }
++
++    /// 在 `cwd` 用 `shell` 新建一个终端标签，启动时带上额外的环境变量 `env`（`None` 的 shell 是
++    /// 默认 shell）。
++    pub(super) fn new_terminal_tab_env(
++        &mut self,
++        cwd: Vec<u8>,
++        shell: Option<String>,
++        env: Vec<(Vec<u8>, Vec<u8>)>,
++    ) {
+         // 辅助进程退出了：先恢复原有标签，否则新标签会被当作已退出的标签显示。
+         if self.terminal.crashed {
+             self.restart_terminal_tab();
+@@ -871,6 +887,8 @@ impl App {
+         t.want_editor.push(None);
+         t.want_groups.resize(t.want.len(), t.group_at);
+         t.want_groups.push(t.group_at);
++        t.want_env.resize(t.want.len(), Vec::new());
++        t.want_env.push(env);
+         t.want.push(cwd);
+         // 新建的这一个就是要看的，不再切回恢复时记着的那一个。
+         self.terminal.want_active = None;
+diff --git a/crates/winc-app/src/app/terminal/groups.rs b/crates/winc-app/src/app/terminal/groups.rs
+index 01221f685..f0bf75ad3 100644
+--- a/crates/winc-app/src/app/terminal/groups.rs
++++ b/crates/winc-app/src/app/terminal/groups.rs
+@@ -410,6 +410,9 @@ impl TerminalPanel {
+             if i < self.want_shells.len() {
+                 self.want_shells.remove(i);
+             }
++            if i < self.want_env.len() {
++                self.want_env.remove(i);
++            }
+             if i < self.want_outputs.len() {
+                 self.want_outputs.remove(i);
+             }
+diff --git a/crates/winc-app/src/app/terminal/helper.rs b/crates/winc-app/src/app/terminal/helper.rs
+index 556a299cc..12080cf52 100644
+--- a/crates/winc-app/src/app/terminal/helper.rs
++++ b/crates/winc-app/src/app/terminal/helper.rs
+@@ -5,9 +5,10 @@ pub(super) mod host_env;
+ mod launch;
+ 
+ pub(crate) use launch::TERMINAL_ENV;
++pub(in crate::app) use launch::os_bytes;
+ pub(super) use launch::{
+-    Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
+-    posix_dir, remote_command_launch,
++    Integration, Launch, bytes_path, default_shell_applies, environment, launch, posix_dir,
++    remote_command_launch,
+ };
+ use launch::{apply_agent, helper_path, integration_dir, local_cwd};
+ #[cfg(all(test, unix))]
+@@ -343,6 +344,7 @@ impl App {
+             t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
+             // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
+             t.want_outputs.clear();
++            t.want_env.clear();
+             t.want_into.clear();
+             t.want_editor.clear();
+             t.want_groups = if t.groups.is_empty() {
+@@ -646,6 +648,7 @@ impl App {
+         if let Some((cwd, shell, integration, python)) = spawn.filter(|_| t.error.is_none()) {
+             let names = std::mem::take(&mut t.want_names);
+             let shells = std::mem::take(&mut t.want_shells);
++            let envs = std::mem::take(&mut t.want_env);
+             let intos = std::mem::take(&mut t.want_into);
+             let editors = std::mem::take(&mut t.want_editor);
+             let columns = std::mem::take(&mut t.want_groups);
+@@ -716,6 +719,8 @@ impl App {
+                 });
+                 let mut env = environment(base.clone(), prompt, &python, git_editor);
+                 apply_agent(&mut env);
++                // 新建这个标签时指定的额外变量（在内置终端中打开 AI 会话的会话目录）。
++                env.extend(envs.get(i).cloned().unwrap_or_default());
+                 let spawn = ToHelper::Spawn {
+                     tab: id,
+                     program: launch.program,
+diff --git a/crates/winc-app/src/app/terminal/helper/launch.rs b/crates/winc-app/src/app/terminal/helper/launch.rs
+index c81ba3064..94f6e27dc 100644
+--- a/crates/winc-app/src/app/terminal/helper/launch.rs
++++ b/crates/winc-app/src/app/terminal/helper/launch.rs
+@@ -629,14 +629,14 @@ fn editor_command() -> Option<String> {
+ 
+ /// 路径、环境变量按原样的字节传给辅助进程（它们不一定是 UTF-8）。
+ #[cfg(unix)]
+-pub(in crate::app::terminal) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
++pub(in crate::app) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+     use std::os::unix::ffi::OsStrExt;
+     s.as_bytes().to_vec()
+ }
+ 
+ /// 路径、环境变量按原样的字节传给辅助进程；非 Unix 平台只能先按 UTF-8 有损转换。
+ #[cfg(not(unix))]
+-pub(in crate::app::terminal) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
++pub(in crate::app) fn os_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+     s.to_string_lossy().into_owned().into_bytes()
+ }
+ 
+diff --git a/crates/winc-app/src/view/overlays.rs b/crates/winc-app/src/view/overlays.rs
+index 201f2c143..b79dd86ea 100644
+--- a/crates/winc-app/src/view/overlays.rs
++++ b/crates/winc-app/src/view/overlays.rs
+@@ -74,6 +74,11 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
+             crate::app::PromptKind::VimSearch { .. } | crate::app::PromptKind::VimCommand => {
+                 ("", "", String::new())
+             }
++            crate::app::PromptKind::AiInline { .. } => (
++                t!("ai-inline-prompt-title"),
++                t!("ai-inline-prompt-placeholder"),
++                t!("ai-inline-prompt-hint").to_owned(),
++            ),
+         };
+         // 右侧的说明最多占一半宽度，保证输入框留有空间。
+         let (size, max) = (app.fonts.ui_small, bar.w / 2.0);
+diff --git a/crates/winc-editor/src/tools/ai.rs b/crates/winc-editor/src/tools/ai.rs
+index 4392525e1..925b1a01a 100644
+--- a/crates/winc-editor/src/tools/ai.rs
++++ b/crates/winc-editor/src/tools/ai.rs
+@@ -4,6 +4,7 @@
+ //! 请求头和正文以 `curl` 配置的形式从标准输入传入，密钥和正文不出现在进程的命令行参数中。
+ 
+ use std::collections::BTreeMap;
++use std::fmt::Write as _;
+ use std::process::{Command, Stdio};
+ use std::time::Duration;
+ 
+@@ -284,6 +285,239 @@ fn error_message(reply: &Json) -> Option<String> {
+     (!message.is_empty()).then(|| message.to_owned())
+ }
+ 
++/// 行内编辑发给模型的文件内容最多保留的字符数：文件不长于此时整篇发送。
++pub const INLINE_CONTENT_LIMIT: usize = 48 * 1024;
++
++/// 文件超过 [`INLINE_CONTENT_LIMIT`] 时，发送光标所在处附近合计这么多行的内容。
++pub const INLINE_WINDOW_LINES: usize = 200;
++
++/// 选区文字最多发送的字符数：更大的选区只发送开头这一段，并附一行说明。
++pub const INLINE_SELECTION_LIMIT: usize = 16 * 1024;
++
++/// 行内编辑的一条修改：把 `find` 换成 `replace`。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct InlineEdit {
++    /// 被替换的原文，必须在文件中恰好出现一次。
++    pub find: String,
++    /// 替换后的文字。
++    pub replace: String,
++}
++
++/// 行内编辑请求的上下文。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct InlineContext {
++    /// 文件的显示名。
++    pub name: String,
++    /// 文件的完整路径；未命名的文档为 `None`。
++    pub path: Option<String>,
++    /// 语言标识（如 `rust`）；识别不出语言时为空。
++    pub language: String,
++    /// 发给模型的文件内容：整篇，或 `excerpt` 行范围内的内容。
++    pub content: String,
++    /// `content` 在文件中的行范围（从 1 起，含两端）；发送整篇时为 `None`。
++    pub excerpt: Option<(usize, usize)>,
++    /// 文件的总行数。
++    pub total_lines: usize,
++    /// 选中的文字；没有选区时为空。
++    pub selection: String,
++    /// 选区覆盖的行（从 1 起，含两端）；没有选区时为 `None`。
++    pub selection_lines: Option<(usize, usize)>,
++    /// 光标所在的行（从 1 起）。
++    pub cursor_line: usize,
++    /// 光标所在的列（从 1 起）。
++    pub cursor_col: usize,
++    /// 用户的指示。
++    pub instruction: String,
++}
++
++/// 行内编辑的回答无法使用的原因。序号均从 1 起。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum InlineError {
++    /// 回答不是要求的 JSON 对象，或没有 `edits` 数组。
++    Format,
++    /// 第 n 条修改缺少 `find` 或 `replace`。
++    Missing(usize),
++    /// 第 n 条修改的 `find` 为空。
++    EmptyFind(usize),
++    /// 第 n 条修改的原文在文件中没有出现。
++    NotFound(usize),
++    /// 第 n 条修改的原文在文件中出现不止一次（附出现次数）。
++    Ambiguous(usize, usize),
++    /// 两处修改的原文范围重叠。
++    Overlap,
++}
++
++/// 行内编辑的系统指示：要求模型只回一个 JSON 对象，`edits` 中每项给出原文 `find` 和替换
++/// 文字 `replace`。
++const INLINE_INSTRUCTIONS: &str = "\
++You edit an existing source file in place according to the user's instruction.
++Reply with one JSON object and nothing else, without code fences or commentary:
++{\"edits\":[{\"find\":\"...\",\"replace\":\"...\"}]}
++
++Rules:
++- \"find\" must be an exact substring of the file content, copied verbatim (whitespace,
++  indentation and newlines included), and must occur exactly once in the whole file. Add enough
++  nearby lines to make it unique.
++- \"replace\" is the text that takes the place of \"find\".
++- Use several edits to change several places; their \"find\" ranges must not overlap. All edits
++  are applied to the original text.
++- Change only what the instruction asks for. Keep the file's indentation and line endings.
++- When no change is needed, reply {\"edits\":[]}.";
++
++/// 返回行内编辑请求的系统指示和用户内容。
++///
++/// 用户内容依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。
++pub fn inline_request(context: &InlineContext) -> (String, String) {
++    let mut input = String::new();
++    match &context.path {
++        Some(path) if !path.is_empty() => {
++            let _ = writeln!(input, "File: {} ({path})", context.name);
++        }
++        _ => {
++            let _ = writeln!(input, "File: {}", context.name);
++        }
++    }
++    if !context.language.is_empty() {
++        let _ = writeln!(input, "Language: {}", context.language);
++    }
++    match context.excerpt {
++        Some((first, last)) => {
++            let _ = writeln!(
++                input,
++                "The file has {} lines; only lines {first}-{last} are shown below.",
++                context.total_lines
++            );
++        }
++        None => {
++            let _ = writeln!(input, "Lines: {}", context.total_lines);
++        }
++    }
++    input.push('\n');
++    input.push_str("<content>\n");
++    input.push_str(&context.content);
++    if !context.content.ends_with('\n') {
++        input.push('\n');
++    }
++    input.push_str("</content>\n\n");
++    if !context.selection.is_empty() {
++        match context.selection_lines {
++            Some((first, last)) if first == last => {
++                let _ = writeln!(input, "Selected text (line {first}):");
++            }
++            Some((first, last)) => {
++                let _ = writeln!(input, "Selected text (lines {first}-{last}):");
++            }
++            None => input.push_str("Selected text:\n"),
++        }
++        input.push_str("<selection>\n");
++        input.push_str(&context.selection);
++        if !context.selection.ends_with('\n') {
++            input.push('\n');
++        }
++        input.push_str("</selection>\n\n");
++    } else {
++        input.push_str("No text is selected.\n\n");
++    }
++    let _ = writeln!(
++        input,
++        "Cursor: line {}, column {}",
++        context.cursor_line, context.cursor_col
++    );
++    input.push_str("\nInstruction:\n");
++    input.push_str(context.instruction.trim());
++    input.push('\n');
++    (INLINE_INSTRUCTIONS.to_owned(), input)
++}
++
++/// 解析行内编辑的回答：取出 `edits` 数组中的每一项。
++///
++/// 回答可以带代码块标记或几句说明：先按全文解析，不行再取第一个 `{` 到最后一个 `}` 之间的
++/// 内容。
++///
++/// # Errors
++///
++/// 不是要求的 JSON、缺少 `find`/`replace` 或 `find` 为空时返回 [`InlineError`]。
++pub fn parse_inline_edits(reply: &str) -> Result<Vec<InlineEdit>, InlineError> {
++    let text = strip_reply(reply);
++    let json = Json::parse(text).or_else(|| {
++        let start = text.find('{')?;
++        let end = text.rfind('}')?;
++        (end > start)
++            .then(|| Json::parse(&text[start..=end]))
++            .flatten()
++    });
++    let json = json.ok_or(InlineError::Format)?;
++    let items = json
++        .get("edits")
++        .and_then(Json::as_array)
++        .ok_or(InlineError::Format)?;
++    let mut edits = Vec::with_capacity(items.len());
++    for (i, item) in items.iter().enumerate() {
++        let n = i + 1;
++        let field = |name: &str| item.get(name).and_then(Json::as_str);
++        let find = field("find").ok_or(InlineError::Missing(n))?;
++        let replace = field("replace").ok_or(InlineError::Missing(n))?;
++        if find.is_empty() {
++            return Err(InlineError::EmptyFind(n));
++        }
++        edits.push(InlineEdit {
++            find: find.to_owned(),
++            replace: replace.to_owned(),
++        });
++    }
++    Ok(edits)
++}
++
++/// 去掉回答首尾的空白和包在外面的代码块标记。
++fn strip_reply(reply: &str) -> &str {
++    let mut text = reply.trim();
++    if let Some(rest) = text.strip_prefix("```") {
++        // 代码块的首行可能带有语言名，如 ```json。
++        if let Some((_, body)) = rest.split_once('\n') {
++            text = body.trim_end();
++            if let Some(body) = text.strip_suffix("```") {
++                text = body.trim();
++            }
++        }
++    }
++    text
++}
++
++/// 把 `edits` 依次应用到 `text`，返回新文本；按原文顺序替换，各处的范围不得重叠。
++///
++/// # Errors
++///
++/// 某条修改的原文没有出现、出现不止一次，或两处修改的范围重叠时返回 [`InlineError`]。
++pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, InlineError> {
++    let mut found: Vec<(usize, usize, &InlineEdit)> = Vec::with_capacity(edits.len());
++    for (i, edit) in edits.iter().enumerate() {
++        let n = i + 1;
++        let mut at = text.match_indices(edit.find.as_str());
++        let Some((start, _)) = at.next() else {
++            return Err(InlineError::NotFound(n));
++        };
++        if at.next().is_some() {
++            let count = text.match_indices(edit.find.as_str()).count();
++            return Err(InlineError::Ambiguous(n, count));
++        }
++        found.push((start, start + edit.find.len(), edit));
++    }
++    let mut order: Vec<usize> = (0..found.len()).collect();
++    order.sort_by_key(|&i| found[i].0);
++    for pair in order.windows(2) {
++        if found[pair[1]].0 < found[pair[0]].1 {
++            return Err(InlineError::Overlap);
++        }
++    }
++    // 从后往前替换，前面各处的偏移不受影响。
++    let mut out = text.to_owned();
++    for &i in order.iter().rev() {
++        let (start, end, edit) = found[i];
++        out.replace_range(start..end, &edit.replace);
++    }
++    Ok(out)
++}
++
+ /// 去掉推理模型写在正文开头的 `<think>…</think>` 段。
+ fn without_thinking(text: &str) -> &str {
+     let trimmed = text.trim_start();
+diff --git a/crates/winc-editor/src/tools/ai/tests.rs b/crates/winc-editor/src/tools/ai/tests.rs
+index ce744c7ba..6c1cea0d7 100644
+--- a/crates/winc-editor/src/tools/ai/tests.rs
++++ b/crates/winc-editor/src/tools/ai/tests.rs
+@@ -78,3 +78,117 @@ fn each_protocol_has_its_path_body_and_key_header() {
+     };
+     assert!(headers(&keyless).is_empty());
+ }
++
++/// 返回一条只含 `find` 和 `replace` 的修改。
++fn edit(find: &str, replace: &str) -> InlineEdit {
++    InlineEdit {
++        find: find.into(),
++        replace: replace.into(),
++    }
++}
++
++#[test]
++fn inline_request_carries_file_selection_cursor_and_instruction() {
++    let context = InlineContext {
++        name: "main.rs".into(),
++        path: Some("src/main.rs".into()),
++        language: "rust".into(),
++        content: "fn a() {}\nfn b() {}\n".into(),
++        excerpt: None,
++        total_lines: 2,
++        selection: "fn b() {}".into(),
++        selection_lines: Some((2, 2)),
++        cursor_line: 2,
++        cursor_col: 1,
++        instruction: "  rename b to c  ".into(),
++    };
++    let (system, input) = inline_request(&context);
++    assert!(system.contains("\"edits\"") && system.contains("exactly once"));
++    assert!(input.contains("File: main.rs (src/main.rs)"), "{input}");
++    assert!(input.contains("Language: rust"), "{input}");
++    assert!(input.contains("Lines: 2"), "{input}");
++    assert!(
++        input.contains("<content>\nfn a() {}\nfn b() {}\n</content>"),
++        "{input}"
++    );
++    assert!(input.contains("Selected text (line 2):"), "{input}");
++    assert!(
++        input.contains("<selection>\nfn b() {}\n</selection>"),
++        "{input}"
++    );
++    assert!(input.contains("Cursor: line 2, column 1"), "{input}");
++    assert!(input.contains("Instruction:\nrename b to c\n"), "{input}");
++
++    // 没有选区时写明未选中；发的是摘录时写明只显示了哪几行。
++    let excerpt = InlineContext {
++        path: None,
++        selection: String::new(),
++        selection_lines: None,
++        excerpt: Some((10, 20)),
++        total_lines: 99,
++        ..context
++    };
++    let (_, input) = inline_request(&excerpt);
++    assert!(input.contains("File: main.rs\n"), "{input}");
++    assert!(input.contains("only lines 10-20 are shown"), "{input}");
++    assert!(input.contains("No text is selected."), "{input}");
++}
++
++#[test]
++fn inline_reply_may_be_bare_json_or_fenced() {
++    let bare = r#"{"edits":[{"find":"a","replace":"b"},{"find":"c","replace":"d"}]}"#;
++    let edits = parse_inline_edits(bare).unwrap();
++    assert_eq!(edits, [edit("a", "b"), edit("c", "d")]);
++
++    let fenced =
++        "Here is the change:\n```json\n{\"edits\":[{\"find\":\"x\",\"replace\":\"\"}]}\n```\n";
++    assert_eq!(parse_inline_edits(fenced).unwrap(), [edit("x", "")]);
++    assert_eq!(parse_inline_edits(r#"{"edits":[]}"#).unwrap(), []);
++}
++
++#[test]
++fn inline_reply_errors_say_what_is_wrong() {
++    assert_eq!(parse_inline_edits("no json here"), Err(InlineError::Format));
++    assert_eq!(
++        parse_inline_edits(r#"{"edits":{}}"#),
++        Err(InlineError::Format)
++    );
++    assert_eq!(
++        parse_inline_edits(r#"{"edits":[{"find":"a"}]}"#),
++        Err(InlineError::Missing(1))
++    );
++    assert_eq!(
++        parse_inline_edits(r#"{"edits":[{"find":"","replace":"b"}]}"#),
++        Err(InlineError::EmptyFind(1))
++    );
++}
++
++#[test]
++fn inline_edits_apply_from_the_end_and_keep_other_text() {
++    let text = "one\ntwo\nthree\n";
++    let edits = [edit("one", "1"), edit("three", "3")];
++    assert_eq!(apply_inline_edits(text, &edits).unwrap(), "1\ntwo\n3\n");
++
++    // 替换出的新文字中又包含另一处的原文：都按原文的位置计算，不互相影响。
++    let edits = [edit("a", "b"), edit("b", "c")];
++    assert_eq!(apply_inline_edits("a b", &edits).unwrap(), "b c");
++    // 没有修改时原样返回。
++    assert_eq!(apply_inline_edits(text, &[]).unwrap(), text);
++}
++
++#[test]
++fn inline_edits_report_missing_ambiguous_and_overlapping_find() {
++    assert_eq!(
++        apply_inline_edits("a\nb\n", &[edit("a", "x"), edit("zz", "y")]),
++        Err(InlineError::NotFound(2))
++    );
++    assert_eq!(
++        apply_inline_edits("a\na\n", &[edit("a", "x")]),
++        Err(InlineError::Ambiguous(1, 2))
++    );
++    // 两处原文重叠（第二处的开头落在第一处的范围内）。
++    assert_eq!(
++        apply_inline_edits("abcdef", &[edit("abcd", "x"), edit("cdef", "y")]),
++        Err(InlineError::Overlap)
++    );
++}
+diff --git a/crates/winc-i18n/build.rs b/crates/winc-i18n/build.rs
+index 40b5de40d..88b13bf3a 100644
+--- a/crates/winc-i18n/build.rs
++++ b/crates/winc-i18n/build.rs
+@@ -19,6 +19,7 @@ const FILES: &[&str] = &[
+     "menu",
+     "lsp",
+     "debug",
++    "ai",
+ ];
+ 
+ fn main() {
+diff --git a/crates/winc-i18n/locales/en-US/ai.ftl b/crates/winc-i18n/locales/en-US/ai.ftl
+new file mode 100644
+index 000000000..40c8ce8e3
+--- /dev/null
++++ b/crates/winc-i18n/locales/en-US/ai.ftl
+@@ -0,0 +1,49 @@
++## Inline AI edit and running an AI session (pi) in the built-in terminal.
++
++## Prompt bar of the inline AI edit
++
++ai-inline-prompt-title = AI Edit
++ai-inline-prompt-placeholder = Describe the change…
++ai-inline-prompt-hint = Enter to send · Esc to cancel
++
++## Status bar and notices
++
++ai-inline-no-document = The active tab has no editable text
++ai-inline-readonly = Couldn’t edit with AI: { $reason }
++ai-inline-large = Couldn’t edit with AI: the file is too large
++ai-inline-unset = Enter a model on the AI page of Settings first
++ai-inline-need-instruction = Describe the change before sending
++ai-inline-requesting = AI is generating… (press Ctrl+I again to cancel)
++ai-inline-cancelled = Cancelled the AI request
++ai-inline-failed = Couldn’t generate the edit: { $error }
++ai-inline-bad-reply = The model’s reply could not be used: { $reason }
++ai-inline-empty-edits = The model proposed no edits
++ai-inline-empty-reply = The model returned no content
++ai-inline-busy = Another AI proposal is waiting for confirmation in Winc; handle it first
++ai-inline-not-open = The file to edit is not open in Winc
++ai-inline-no-change = The model’s edits do not change the text
++ai-inline-changed = The document changed while waiting; the AI edit was discarded
++ai-inline-review = AI suggestion: Enter to accept · Esc to reject
++ai-inline-applied = Applied the AI edit ({ $count } edits)
++ai-inline-rejected = Rejected the AI suggestion
++ai-inline-superseded = Replaced by a new AI request
++ai-inline-document-closed = The document to edit was closed
++
++## Why an edit could not be located or applied
++
++ai-inline-error-format = the reply is not the requested JSON
++ai-inline-error-missing = edit { $n } lacks find or replace
++ai-inline-error-empty-find = edit { $n } has an empty find
++ai-inline-error-not-found = edit { $n }: the original text was not found in the file (it may have changed)
++ai-inline-error-ambiguous = edit { $n }: the original text occurs { $count } times in the file
++ai-inline-error-overlap = the proposed edits overlap
++
++## Diff tab
++
++ai-inline-diff-title = AI Edit: { $name }
++ai-inline-side-before = Current
++ai-inline-side-after = AI Suggestion
++
++## Running pi in the built-in terminal
++
++ai-terminal-title = AI (pi)
+diff --git a/crates/winc-i18n/locales/en-US/commands.ftl b/crates/winc-i18n/locales/en-US/commands.ftl
+index 9f2a38e50..23f528c49 100644
+--- a/crates/winc-i18n/locales/en-US/commands.ftl
++++ b/crates/winc-i18n/locales/en-US/commands.ftl
+@@ -231,6 +231,7 @@ cmd-format-selection = Format Selection
+ cmd-fix = Fix Problems
+ cmd-compare-with-clipboard = Compare with Clipboard
+ cmd-compare-with-saved = Compare with Saved Version
++cmd-inline-ai = Inline AI Edit…
+ cmd-find = Find
+ cmd-replace = Replace
+ cmd-find-next = Find Next
+@@ -365,6 +366,7 @@ cmd-clear-terminal = Terminal: Clear
+ cmd-terminal-copy = Terminal: Copy
+ cmd-terminal-paste = Terminal: Paste
+ cmd-new-terminal = New Terminal
++cmd-open-ai-terminal = Open AI (pi) in Terminal
+ cmd-close-terminal = Terminal: Close Tab
+ cmd-next-terminal = Terminal: Next Tab
+ cmd-previous-terminal = Terminal: Previous Tab
+diff --git a/crates/winc-i18n/locales/zh-CN/ai.ftl b/crates/winc-i18n/locales/zh-CN/ai.ftl
+new file mode 100644
+index 000000000..eb5634fed
+--- /dev/null
++++ b/crates/winc-i18n/locales/zh-CN/ai.ftl
+@@ -0,0 +1,49 @@
++## 行内 AI 编辑与在终端中运行 AI 会话（pi）的文案。
++
++## 行内 AI 编辑的输入条
++
++ai-inline-prompt-title = AI 编辑
++ai-inline-prompt-placeholder = 说明要怎么改…
++ai-inline-prompt-hint = Enter 发送 · Esc 取消
++
++## 状态栏与提示条
++
++ai-inline-no-document = 当前标签没有可以编辑的文本
++ai-inline-readonly = 无法用 AI 编辑：{ $reason }
++ai-inline-large = 无法用 AI 编辑：文件太大
++ai-inline-unset = 请先在设置的「AI」页填写调用模型
++ai-inline-need-instruction = 先写下要怎么改再发送
++ai-inline-requesting = AI 正在生成…（再按 Ctrl+I 取消）
++ai-inline-cancelled = 已取消 AI 请求
++ai-inline-failed = 无法生成修改：{ $error }
++ai-inline-bad-reply = 模型的回答无法使用：{ $reason }
++ai-inline-empty-edits = 模型没有给出修改
++ai-inline-empty-reply = 模型未返回内容
++ai-inline-busy = Winc 还有一份 AI 提案在等待确认，请先处理它
++ai-inline-not-open = 要修改的文件没有在 Winc 中打开
++ai-inline-no-change = 模型给出的修改没有改变文本
++ai-inline-changed = 文档在请求期间被修改，AI 建议已放弃
++ai-inline-review = AI 建议：Enter 接受 · Esc 拒绝
++ai-inline-applied = 已应用 AI 的修改（{ $count } 处）
++ai-inline-rejected = 已拒绝 AI 建议
++ai-inline-superseded = 被新的 AI 请求替换
++ai-inline-document-closed = 要修改的文档已关闭
++
++## 修改无法定位或应用的原因
++
++ai-inline-error-format = 回答不是要求的 JSON
++ai-inline-error-missing = 第 { $n } 处修改缺少 find 或 replace
++ai-inline-error-empty-find = 第 { $n } 处修改的原文为空
++ai-inline-error-not-found = 第 { $n } 处修改的原文在文件中找不到（文档可能已改动）
++ai-inline-error-ambiguous = 第 { $n } 处修改的原文在文件中出现 { $count } 次，无法确定改哪一处
++ai-inline-error-overlap = 模型给出的修改范围互相重叠
++
++## 差异标签
++
++ai-inline-diff-title = AI 编辑：{ $name }
++ai-inline-side-before = 当前
++ai-inline-side-after = AI 建议
++
++## 在内置终端中运行 pi
++
++ai-terminal-title = AI (pi)
+diff --git a/crates/winc-i18n/locales/zh-CN/commands.ftl b/crates/winc-i18n/locales/zh-CN/commands.ftl
+index ebcb2f00e..7346e4ff7 100644
+--- a/crates/winc-i18n/locales/zh-CN/commands.ftl
++++ b/crates/winc-i18n/locales/zh-CN/commands.ftl
+@@ -231,6 +231,7 @@ cmd-format-selection = 格式化所选内容
+ cmd-fix = 修复问题
+ cmd-compare-with-clipboard = 与剪贴板比较
+ cmd-compare-with-saved = 与已保存的版本比较
++cmd-inline-ai = AI 行内编辑…
+ cmd-find = 查找
+ cmd-replace = 替换
+ cmd-find-next = 查找下一个
+@@ -365,6 +366,7 @@ cmd-clear-terminal = 终端：清除
+ cmd-terminal-copy = 终端：复制
+ cmd-terminal-paste = 终端：粘贴
+ cmd-new-terminal = 新建终端
++cmd-open-ai-terminal = 在内置终端中打开 AI（pi）
+ cmd-close-terminal = 终端：关闭标签页
+ cmd-next-terminal = 终端：下一个标签页
+ cmd-previous-terminal = 终端：上一个标签页
+diff --git a/crates/winc-keymap/src/action.rs b/crates/winc-keymap/src/action.rs
+index 19b7006c1..acfd9394c 100644
+--- a/crates/winc-keymap/src/action.rs
++++ b/crates/winc-keymap/src/action.rs
+@@ -325,6 +325,8 @@ pub enum Action {
+     CompareWithClipboard,
+     /// 把当前文档与磁盘上已保存的版本比较。
+     CompareWithSaved,
++    /// 用设置中的模型按指示修改当前文档（`Ctrl+I`）：显示差异，确认后应用。
++    InlineAi,
+ 
+     Find,
+     Replace,
+@@ -551,6 +553,8 @@ pub enum Action {
+     /// 把剪贴板粘贴到终端（见 `App::terminal_paste`）。
+     TerminalPaste,
+     NewTerminal,
++    /// 在内置终端的标签中运行 pi，并把当前窗口的上下文交给它（见 `App::open_ai_terminal`）。
++    OpenAiTerminal,
+     /// 在当前编辑器窗格新建终端，不打开终端面板（见 `App::new_editor_terminal`）。
+     NewEditorTerminal,
+     /// 选一台 SSH 主机，在其上新建终端，不打开远端目录（见 `App::open_terminal_host_picker`）。
+diff --git a/crates/winc-keymap/src/action/english.rs b/crates/winc-keymap/src/action/english.rs
+index bbc0326ed..2d48cd0d8 100644
+--- a/crates/winc-keymap/src/action/english.rs
++++ b/crates/winc-keymap/src/action/english.rs
+@@ -232,6 +232,7 @@ impl Action {
+             Fix => "Fix All Problems",
+             CompareWithClipboard => "Compare with Clipboard",
+             CompareWithSaved => "Compare with Saved Version",
++            InlineAi => "Inline AI Edit",
+             Find => "Find",
+             Replace => "Replace",
+             FindNext => "Find Next",
+@@ -364,6 +365,7 @@ impl Action {
+             TerminalCopy => "Terminal: Copy",
+             TerminalPaste => "Terminal: Paste",
+             NewTerminal => "New Terminal",
++            OpenAiTerminal => "Open AI Terminal (pi)",
+             CloseTerminal => "Terminal: Close Tab",
+             NextTerminal => "Terminal: Next Tab",
+             PreviousTerminal => "Terminal: Previous Tab",
+diff --git a/crates/winc-keymap/src/action/group.rs b/crates/winc-keymap/src/action/group.rs
+index 6a61f660c..2582ef6eb 100644
+--- a/crates/winc-keymap/src/action/group.rs
++++ b/crates/winc-keymap/src/action/group.rs
+@@ -220,7 +220,8 @@ impl Action {
+             | FormatSelection
+             | Fix
+             | CompareWithClipboard
+-            | CompareWithSaved => Group::Edit,
++            | CompareWithSaved
++            | InlineAi => Group::Edit,
+             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
+             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
+             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles
+@@ -349,6 +350,7 @@ impl Action {
+             | TerminalCopy
+             | TerminalPaste
+             | NewTerminal
++            | OpenAiTerminal
+             | NewEditorTerminal
+             | NewSshTerminal
+             | CloseTerminal
+@@ -456,6 +458,7 @@ impl Action {
+             | Action::TerminalCopy
+             | Action::TerminalPaste
+             | Action::NewTerminal
++            | Action::OpenAiTerminal
+             | Action::NewEditorTerminal
+             | Action::NewSshTerminal
+             | Action::CloseTerminal
+diff --git a/crates/winc-keymap/src/action/list.rs b/crates/winc-keymap/src/action/list.rs
+index 7a84c04e4..2cccc7cdb 100644
+--- a/crates/winc-keymap/src/action/list.rs
++++ b/crates/winc-keymap/src/action/list.rs
+@@ -43,6 +43,7 @@ pub const ACTIONS: &[Action] = {
+         Fix,
+         CompareWithClipboard,
+         CompareWithSaved,
++        InlineAi,
+         Find,
+         Replace,
+         FindNext,
+@@ -354,6 +355,7 @@ pub const ACTIONS: &[Action] = {
+         ShowDebugPanel,
+         SendHttpRequest,
+         NewTerminal,
++        OpenAiTerminal,
+         ClearTerminal,
+         TerminalCopy,
+         TerminalPaste,
+diff --git a/crates/winc-keymap/src/action/title.rs b/crates/winc-keymap/src/action/title.rs
+index 5b4907e86..0eb21a1e2 100644
+--- a/crates/winc-keymap/src/action/title.rs
++++ b/crates/winc-keymap/src/action/title.rs
+@@ -246,6 +246,7 @@ impl Action {
+             Fix => t!("cmd-fix"),
+             CompareWithClipboard => t!("cmd-compare-with-clipboard"),
+             CompareWithSaved => t!("cmd-compare-with-saved"),
++            InlineAi => t!("cmd-inline-ai"),
+             Find => t!("cmd-find"),
+             Replace => t!("cmd-replace"),
+             FindNext => t!("cmd-find-next"),
+@@ -378,6 +379,7 @@ impl Action {
+             TerminalCopy => t!("cmd-terminal-copy"),
+             TerminalPaste => t!("cmd-terminal-paste"),
+             NewTerminal => t!("cmd-new-terminal"),
++            OpenAiTerminal => t!("cmd-open-ai-terminal"),
+             NewEditorTerminal => t!("cmd-new-editor-terminal"),
+             NewSshTerminal => t!("cmd-new-ssh-terminal"),
+             CloseTerminal => t!("cmd-close-terminal"),
+diff --git a/crates/winc-keymap/src/presets.rs b/crates/winc-keymap/src/presets.rs
+index 0873a98d1..c00a8a618 100644
+--- a/crates/winc-keymap/src/presets.rs
++++ b/crates/winc-keymap/src/presets.rs
+@@ -161,6 +161,8 @@ use When::*;
+ /// 不少键盘布局用 `AltGr` 加数字输入 `~`、`^` 等字符。
+ pub(super) const COMMON: &[PresetRow] = &[
+     row(ShowPreviewSource, Editor, &["alt+cmd+1"], &["shift+alt+1"]),
++    // `⌃I` / `⌘I` 在所有方案中用于 AI 行内编辑（原先的补全和 Markdown 斜体让出这个键）。
++    row(InlineAi, Editor, &["cmd+i"], &["ctrl+i"]),
+     row(ShowPreviewSplit, Editor, &["alt+cmd+2"], &["shift+alt+2"]),
+     row(ShowPreviewOnly, Editor, &["alt+cmd+3"], &["shift+alt+3"]),
+     row(NewTerminal, Terminal, &["cmd+t"], &["ctrl+shift+t"]),
+@@ -319,7 +321,6 @@ pub(super) const COMMON_LINUX: &[PresetRow] = &[
+ pub(super) const IDEA: &[PresetRow] = &[
+     row(MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]),
+     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
+-    row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
+     row(MarkdownCode, Markdown, &["shift+cmd+c"], &["ctrl+shift+c"]),
+     row(
+         MarkdownStrikethrough,
+@@ -486,12 +487,7 @@ pub(super) const IDEA: &[PresetRow] = &[
+     ),
+     row(HighlightWord, Editor, &["shift+cmd+f7"], &["ctrl+shift+f7"]),
+     row(LspHover, Editor, &["f1", "ctrl+j"], &["ctrl+q"]),
+-    row(
+-        LspComplete,
+-        Editor,
+-        &["ctrl+space", "cmd+i"],
+-        &["ctrl+space", "ctrl+i"],
+-    ),
++    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
+     // 排在下一处差异之前：程序停下时 F7 单步进入，其余时候转到下一处差异。
+     row(StepInto, Global, &["f7"], &["f7"]),
+     row(NextDifference, Editor, &["f7"], &["f7"]),
+@@ -828,7 +824,6 @@ pub(super) const VSCODE: &[PresetRow] = &[
+     row(RevealInFinder, NotEditor, &["alt+cmd+r"], &["shift+alt+r"]),
+     // 与侧栏开关同键：没有选区时让给侧栏开关。
+     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
+-    row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
+     row(CopyActivePath, Global, &["cmd+k p"], &["ctrl+k p"]),
+     row(RevealActiveFile, Global, &["cmd+k r"], &["ctrl+k r"]),
+     row(OpenInTerminal, Global, &["shift+cmd+c"], &["ctrl+shift+c"]),
+@@ -942,12 +937,7 @@ pub(super) const VSCODE: &[PresetRow] = &[
+     row(LspNextProblem, Editor, &["f8"], &["f8"]),
+     row(LspPreviousProblem, Editor, &["shift+f8"], &["shift+f8"]),
+     row(LspHover, Editor, &["cmd+k cmd+i"], &["ctrl+k ctrl+i"]),
+-    row(
+-        LspComplete,
+-        Editor,
+-        &["ctrl+space", "cmd+i"],
+-        &["ctrl+space", "ctrl+i"],
+-    ),
++    row(LspComplete, Editor, &["ctrl+space"], &["ctrl+space"]),
+     row(NextDifference, Editor, &["f7", "alt+f5"], &["f7", "alt+f5"]),
+     row(
+         PreviousDifference,
+diff --git a/crates/winc-keymap/src/tests.rs b/crates/winc-keymap/src/tests.rs
+index 70311ca04..b56694323 100644
+--- a/crates/winc-keymap/src/tests.rs
++++ b/crates/winc-keymap/src/tests.rs
+@@ -297,3 +297,27 @@ fn narrower_scope_coexists_with_global_while_same_scope_yields() {
+         vec![When::Editor]
+     );
+ }
++
++#[test]
++fn ctrl_i_runs_inline_ai_in_every_preset_and_never_completion() {
++    for preset in Preset::ALL {
++        for os in [Os::Mac, Os::Windows, Os::Linux] {
++            let table = Custom::default().apply(preset, os);
++            let spec = if os == Os::Mac { "cmd+i" } else { "ctrl+i" };
++            let (first, second) = parse_spec(spec).unwrap();
++            match lookup(&table, first, second, Context::Editor) {
++                Lookup::Run(actions) => {
++                    assert!(
++                        actions.contains(&Action::InlineAi),
++                        "{preset:?} {os:?}: {actions:?}"
++                    );
++                    assert!(
++                        !actions.contains(&Action::LspComplete),
++                        "ctrl+i 不应再触发补全：{preset:?} {os:?}"
++                    );
++                }
++                other => panic!("{preset:?} {os:?}: {other:?}"),
++            }
++        }
++    }
++}
+diff --git a/crates/winc-pty/src/helper.rs b/crates/winc-pty/src/helper.rs
+index 78b686d36..e0bbaadfb 100644
+--- a/crates/winc-pty/src/helper.rs
++++ b/crates/winc-pty/src/helper.rs
+@@ -1302,6 +1302,8 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+     const SCRIPT_VARS: &[&[u8]] = &[b"WINC_PROMPT", b"WINC_PYTHON", b"WINC_PYTHON_ENV"];
+     // 开出终端的应用的地址，终端中的 `winc --wait` 据此交给它打开。
+     const OWNER: &[u8] = b"WINC_TERMINAL";
++    // 内置终端的 AI 会话读取的变量（会话目录、项目根），只对本应用建的会话有意义。
++    const AI_PREFIX: &[u8] = b"WINC_AI_";
+     // 调试适配器为在终端中启动的 Node.js 程序指定的变量，程序据此连接适配器。
+     const INSPECTOR: &[u8] = b"VSCODE_INSPECTOR_OPTIONS";
+     const REPLACED: &[&[u8]] = &[
+@@ -1317,7 +1319,10 @@ fn environment(env: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+             !REPLACED.contains(&&key[..])
+                 && !SESSION.contains(&&key[..])
+                 && (!SESSION_PREFIXES.iter().any(|p| key.starts_with(p)) || key == INSPECTOR)
+-                && (!key.starts_with(b"WINC_") || SCRIPT_VARS.contains(&&key[..]) || key == OWNER)
++                && (!key.starts_with(b"WINC_")
++                    || SCRIPT_VARS.contains(&&key[..])
++                    || key == OWNER
++                    || key.starts_with(AI_PREFIX))
+         })
+         .collect();
+     // 只声明编码的区域名：macOS 上是 `UTF-8`，其他系统上是 `C.UTF-8`。
+diff --git a/crates/winc-pty/src/helper/tests.rs b/crates/winc-pty/src/helper/tests.rs
+index c3965a4ae..9957aa7e7 100644
+--- a/crates/winc-pty/src/helper/tests.rs
++++ b/crates/winc-pty/src/helper/tests.rs
+@@ -99,6 +99,9 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
+         pair("WINC_NONCE", "x"),
+         pair("WINC_PROMPT", "0"),
+         pair("WINC_TERMINAL", "/tmp/winc-app.sock"),
++        // 内置终端的 AI 会话变量（会话目录、项目根）单独放行。
++        pair("WINC_AI_DIR", "/tmp/winc-ai/session"),
++        pair("WINC_AI_ROOT", "/tmp/project"),
+         pair("SSH_AUTH_SOCK", "/tmp/agent"),
+     ]);
+     let get = |key: &str| lookup(&env, key.as_bytes());
+@@ -116,6 +119,9 @@ fn the_shell_environment_drops_the_outer_session_and_declares_utf8() {
+     assert_eq!(get("SSH_AUTH_SOCK"), Some(&b"/tmp/agent"[..]));
+     assert_eq!(get("WINC_PROMPT"), Some(&b"0"[..]));
+     assert_eq!(get("WINC_TERMINAL"), Some(&b"/tmp/winc-app.sock"[..]));
++    // `WINC_AI_` 前缀留给 AI 终端会话，但其他 `WINC_*` 仍不传给 shell（见 `WINC_NONCE`）。
++    assert_eq!(get("WINC_AI_DIR"), Some(&b"/tmp/winc-ai/session"[..]));
++    assert_eq!(get("WINC_AI_ROOT"), Some(&b"/tmp/project"[..]));
+     assert_eq!(get("TERM"), Some(&b"xterm-256color"[..]));
+     // Windows 上也补。
+     let utf8: &[u8] = if cfg!(target_os = "macos") {

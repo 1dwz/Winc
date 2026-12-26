@@ -1,0 +1,109 @@
+From 783ed313851b2d4d3d3bb9f202c4ef32a97d1da4 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:48:33 +0800
+Subject: [PATCH 18/27] fix(ai): return to the edited tab when a proposal
+ finishes
+
+---
+ FORK.md                             |  1 +
+ crates/winc-app/src/app/ai.rs       |  5 +--
+ crates/winc-app/src/app/ai/tests.rs | 52 +++++++++++++++++++++++++++++
+ 3 files changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index f4792fa31..9295d9926 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -30,6 +30,7 @@
+ | `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
+ | `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
+ | `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
++| `fix(ai): return to the edited tab when a proposal finishes` | 接受/拒绝/丢弃提案后切回被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签、不切换活动标签（多标签时关闭排在最后的差异标签会把活动标签留在相邻文档上），改用 `activate_tab` | `crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/tests.rs` |
+ 
+ 
+ ## AI：行内编辑与内置终端中的 pi
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+index f1f89e48c..9b25a03d2 100644
+--- a/crates/winc-app/src/app/ai.rs
++++ b/crates/winc-app/src/app/ai.rs
+@@ -478,14 +478,15 @@ impl App {
+     /// 关闭提案的差异标签，回到要修改的文档；来自终端会话的提案把结果写回结果文件。
+     fn finish_proposal(&mut self, proposal: &Proposal, verdict: Rejection) {
+         self.close_inline_view(proposal);
+-        // 回到被修改的文档（差异标签通常开在它旁边，不一定是关闭后的活动标签）。
++        // 回到被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签（返回标签序号），不切换
++        // 活动标签；平着关闭排在最后的差异标签时，活动标签会先落到相邻的标签上。
+         if let Some(index) = self
+             .editor
+             .documents
+             .iter()
+             .position(|doc| doc.id == proposal.doc)
+         {
+-            self.editor.bring(index);
++            self.activate_tab(index);
+         }
+         self.report_bridge(proposal, verdict);
+         self.relayout();
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+index 24f82c9f3..2b6070fa0 100644
+--- a/crates/winc-app/src/app/ai/tests.rs
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -109,6 +109,58 @@ fn proposal_opens_a_diff_tab_and_accept_applies_every_edit_at_once() {
+     );
+ }
+ 
++/// 多标签时接受提案后应回到被修改的标签：差异标签排在最后，关闭它时活动标签会先落到相邻的
++/// 标签上，不能把它留在那里。
++#[test]
++fn accepting_a_proposal_returns_to_the_edited_tab_among_others() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.editor.open_untitled_with("other.rs", "fn other() {}\n");
++    app.editor.open_untitled_with("third.rs", "fn third() {}\n");
++    // 用户回到要编辑的标签（第一个）再按 Ctrl+I。
++    let target = app
++        .editor
++        .documents
++        .iter()
++        .position(|doc| doc.id == id)
++        .unwrap();
++    app.activate_tab(target);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    assert!(app.inline_proposal_active());
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
++    assert_eq!(
++        app.editor.active().map(|doc| doc.id),
++        Some(id),
++        "接受后应回到被修改的文档"
++    );
++}
++
++/// 拒绝提案同样回到被修改的标签。
++#[test]
++fn rejecting_a_proposal_returns_to_the_edited_tab_among_others() {
++    let (mut app, id) = app_with("main.rs", TWO_LINES);
++    app.editor.open_untitled_with("other.rs", "fn other() {}\n");
++    let target = app
++        .editor
++        .documents
++        .iter()
++        .position(|doc| doc.id == id)
++        .unwrap();
++    app.activate_tab(target);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    app.reject_inline_ai();
++    assert_eq!(text(&app, id), TWO_LINES);
++    assert_eq!(app.editor.active().map(|doc| doc.id), Some(id));
++}
++
+ #[test]
+ fn acceptance_is_a_single_undoable_edit() {
+     use winc_editor::Command;

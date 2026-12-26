@@ -1,0 +1,150 @@
+From d5830f2556a2292ed73bc477c56fdd3e520948f7 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:57:35 +0800
+Subject: [PATCH 22/27] docs: document the patch-set workflow
+
+---
+ FORK.md | 108 +++++++++++++++++++++++++++++++-------------------------
+ 1 file changed, 60 insertions(+), 48 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index f90bd124b..e9992ec0b 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -1,38 +1,50 @@
+-# 自定义分支：AutoHotkey 支持（fork 工作流）
++# 补丁集：AutoHotkey 支持（fork 工作流）
+ 
+-本仓库是 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc) 的 fork。自定义改动只放在 `ahk-support`
+-分支上，**只通过 rebase 跟随上游**（不 merge 上游，历史保持线性，方便直接向上游提 PR）。
++本仓库是 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc) 的 fork。自定义改动以**补丁集**维护：
++`patches/` 是有序的 `git format-patch` 序列（唯一的真源），`upstream-src/` 是上游最新源码加上这套补丁
++的工作树。跟随上游不再是 rebase 分支，而是把补丁集重放到上游最新的提交上（见「跟随上游」）。
+ 
+-## 分支与 remote
++## 两个目录
+ 
+-| remote | 指向 | 用途 |
+-| --- | --- | --- |
+-| `upstream` | `https://github.com/DEEIX-AI/Winc.git` | 上游，只读：拉 `dev`、`main` |
+-| `origin` | 自己的 fork | 推 `ahk-support`，在 fork 上跑 GitHub Actions 构建 |
++| 目录 / 文件 | 内容 |
++| --- | --- |
++| `patches/*.patch` | 补丁集，按文件名 `0001`… 顺序应用；一个补丁 = 一个提交 |
++| `upstream-src/` | 自己的 git 仓库，**不进版本库**：分支 `upstream` = 上游最新 `dev`，分支 `patched` = `upstream` + 逐个 `git am --3way` 打上的补丁，工作树检出在 `patched` |
++| `scripts/sync-upstream.ps1` | 拉上游最新 → 重建 `upstream-src/`（`upstream` 与 `patched` 分支）→ 按序打补丁 |
++| `scripts/export-patches.ps1` | 把 `upstream-src/patched` 超出 `upstream` 的提交导出回 `patches/` |
+ 
+-- 基线分支是上游的 `dev`（上游的发布流向是 `dev` → `main`，功能都先进 `dev`）。
+-- `ahk-support` 上的每个提交都只做一件事，便于 rebase 时单独取舍或改写。
++- 基线是上游的 `dev`（上游发布流向 `dev` → `main`，功能都先进 `dev`）。
++- remote：`upstream` = `https://github.com/DEEIX-AI/Winc.git`（只读），`origin` = 自己的 fork（推 `ahk-support`、跑云端构建）。
++- `ahk-support` 分支只承载 `patches/`、`scripts/` 与本文件；分支早先的 19 个源码提交保留作历史，
++  之后的源码以 `upstream-src/patched` 为准。
+ 
+-## 自定义提交
++## 补丁
+ 
+-| 提交 | 内容 | 主要文件 |
++| 补丁 | 内容 | 主要文件 |
+ | --- | --- | --- |
+-| `feat(syntax): add AutoHotkey language highlighting` | 新增 `autohotkey` 语言（`.ahk` / `.ah2` / `.ahk2`）、limn `ahk` 着色、图标与高亮快照 | `crates/winc-syntax/languages/autohotkey.syntax`、`languages/order.txt`、`src/lang/generated*`、`languages/tests/autohotkey/`、`crates/winc-theme/src/kinds.rs` |
+-| `feat(lsp): add AutoHotkey v2 language server support` | 接入 thqby/vscode-autohotkey2-lsp：补全、诊断（语法检查）、悬停等；找不到时的安装提示 | `crates/winc-lsp/src/{server,lib}.rs`、`crates/winc-editor/src/tools/shell/lsp.rs`、`.../lsp/autohotkey.rs`、`crates/winc-config/src/files.rs`、`locales/*/lsp.ftl` |
+-| `feat: remove the in-app update mechanism` | 删掉应用自更新（检查、下载、安装、Sparkle、状态栏提示、设置页、`update.autoCheck` 配置项）；插件更新保留 | `crates/winc-app/src/updates*`（删除）、`macos/updates.rs`（删除）、`winc-app` 的设置/状态栏/winc.rs、`winc-layout/src/settings/*`、`winc-config/src/config*`、`locales/*/{settings,workspace}.ftl` |
+-| `build: add the cloud build workflow` | GitHub Actions 云端编译 Windows 可执行文件 | `.github/workflows/ahk-build.yml` |
+-| `build: package NSIS and MSI installers in the cloud build` | 云端同时产出未签名的 NSIS 安装包与 MSI | `.github/workflows/ahk-build.yml` |
+-| `docs: document the fork workflow` | 本文件与 rebase 脚本 | `FORK.md`、`scripts/upstream-rebase.ps1` |
+-| `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
+-| `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
+-| `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
+-| `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
+-| `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
+-| `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
+-| `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
+-| `fix(ai): return to the edited tab when a proposal finishes` | 接受/拒绝/丢弃提案后切回被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签、不切换活动标签（多标签时关闭排在最后的差异标签会把活动标签留在相邻文档上），改用 `activate_tab` | `crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/tests.rs` |
+-| `fix(ai): give every terminal tab the bridge environment` | 内置终端的每个标签都带 `WINC_AI_DIR` / `WINC_AI_ROOT`（此前只有 `openAiTerminal` 打开的标签带，普通终端里启动的 pi 拿不到上下文）：`bridge_env` 在 `new_terminal_tab_with` 里统一注入，`openAiTerminal` 只负责自动输入 `pi` 回车 | `crates/winc-app/src/app/ai/bridge.rs`、`crates/winc-app/src/app/terminal.rs`、`crates/winc-app/src/app/ai/tests.rs` |
+-
++| 0001 `feat(syntax): add AutoHotkey language highlighting` | 新增 `autohotkey` 语言（`.ahk` / `.ah2` / `.ahk2`）、limn `ahk` 着色、图标与高亮快照 | `crates/winc-syntax/languages/autohotkey.syntax`、`languages/order.txt`、`src/lang/generated*`、`languages/tests/autohotkey/`、`crates/winc-theme/src/kinds.rs` |
++| 0002 `feat(lsp): add AutoHotkey v2 language server support` | 接入 thqby/vscode-autohotkey2-lsp：补全、诊断（语法检查）、悬停等；找不到时的安装提示 | `crates/winc-lsp/src/{server,lib}.rs`、`crates/winc-editor/src/tools/shell/lsp.rs`、`.../lsp/autohotkey.rs`、`crates/winc-config/src/files.rs`、`locales/*/lsp.ftl` |
++| 0003 `feat: remove the in-app update mechanism` | 删掉应用自更新（检查、下载、安装、Sparkle、状态栏提示、设置页、`update.autoCheck` 配置项）；插件更新保留 | `crates/winc-app/src/updates*`（删除）、`macos/updates.rs`（删除）、`winc-app` 的设置/状态栏/winc.rs、`winc-layout/src/settings/*`、`winc-config/src/config*`、`locales/*/{settings,workspace}.ftl` |
++| 0004 `build: add the cloud build workflow` | GitHub Actions 云端编译 Windows 可执行文件 | `.github/workflows/ahk-build.yml` |
++| 0005 `docs: document the fork workflow` | 本文件与脚本 | `FORK.md`、`scripts/*.ps1` |
++| 0006 `build: package NSIS and MSI installers in the cloud build` | 云端同时产出未签名的 NSIS 安装包与 MSI | `.github/workflows/ahk-build.yml` |
++| 0007 `docs: describe the installer artifacts and how to install them` | 安装包产物与安装/回滚说明 | `FORK.md` |
++| 0008 `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
++| 0009 `docs: note the AutoHotkey language server memory profile` | 记录语言服务器的内存实测 | `FORK.md` |
++| 0010 `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
++| 0011 `docs: build and install the AutoHotkey language server from the fork` | 语言服务器 fork 的构建/安装步骤 | `FORK.md` |
++| 0012 `docs: mention how the AutoHotkey language-server fork follows upstream` | 语言服务器 fork 的跟进方式 | `FORK.md` |
++| 0013 `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
++| 0014 `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
++| 0015 `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
++| 0016 `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
++| 0017 `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
++| 0018 `fix(ai): return to the edited tab when a proposal finishes` | 接受/拒绝/丢弃提案后切回被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签、不切换活动标签（多标签时关闭排在最后的差异标签会把活动标签留在相邻文档上），改用 `activate_tab` | `crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/tests.rs` |
++| 0019 `fix(ai): give every terminal tab the bridge environment` | 内置终端的每个标签都带 `WINC_AI_DIR` / `WINC_AI_ROOT`（此前只有 `openAiTerminal` 打开的标签带，普通终端里启动的 pi 拿不到上下文）：`bridge_env` 在 `new_terminal_tab_with` 里统一注入，`openAiTerminal` 只负责自动输入 `pi` 回车 | `crates/winc-app/src/app/ai/bridge.rs`、`crates/winc-app/src/app/terminal.rs`、`crates/winc-app/src/app/ai/tests.rs` |
++| 0020 `fix(keymap): give the inline AI actions their pinyin labels` | 上游新增的 `pinyin.rs` 命令拼音表按穷举 match 检查，要列出新增的 `InlineAi` / `OpenAiTerminal`，否则 `winc-keymap` 编译不过 | `crates/winc-keymap/src/action/pinyin.rs` |
++
++移植过的冲突（已折进对应补丁）：0003 在新上游的状态栏 / 启动器代码上重新摘掉更新按钮与 `UpdateTick`；
++0013 保留上游新增的 `page_key` 入口；0017 保留钥匙串读取那一行；0020 给上游新增的 `pinyin.rs` 补两个动作。
+ 
+ ## AI：行内编辑与内置终端中的 pi
+ 
+@@ -59,37 +71,37 @@
+ ## 跟随上游
+ 
+ ```powershell
+-# 在仓库根目录：fetch upstream、记录备份分支、rebase 到 upstream/dev
+-pwsh -File scripts/upstream-rebase.ps1
++# 在仓库根目录：fetch 上游 → 重建 upstream-src → 按序打补丁
++pwsh -File scripts/sync-upstream.ps1
+ 
+-# rebase 干净且要推回 fork 时加 -Push（force-with-lease）
+-pwsh -File scripts/upstream-rebase.ps1 -Push
++# 在 upstream-src/ 里改了代码（或解完冲突）之后：导出回 patches/
++pwsh -File scripts/export-patches.ps1
+ ```
+ 
+-手工等价命令：
+-
+-```powershell
+-git fetch upstream
+-git branch backup/ahk-support-<时间>          # 出问题时可 git reset --hard 回去
+-git rebase upstream/dev
+-git push --force-with-lease origin ahk-support
+-```
++`sync-upstream.ps1` 会把 `upstream-src/` 的 `patched` 分支重置为「上游最新 + `patches/` 全量重放」，
++所以要保留 `upstream-src/` 里的改动，先 `git -C upstream-src add -A && git -C upstream-src commit`，
++再 `export-patches.ps1`，然后才重跑。`upstream-src/` 有未提交改动时脚本会拒绝覆盖。
++（机器上 git 的系统配置是 `core.autocrlf=true`，脚本在 `upstream-src/` 里设了 `core.autocrlf false`，工作树保持 LF。）
+ 
+ ### 冲突时
+ 
+-仓库已开启 `rerere`（`rerere.enabled`、`rerere.autoupdate`）、`merge.conflictStyle=zdiff3`、
+-`pull.rebase=true`，同一种冲突解决一次之后会被记住。
++补丁和上游改了同一处时，`git am` 停下并把冲突标记留在 `upstream-src/` 里：
+ 
+-1. `git status` 看冲突文件 → 编辑 → `git add <文件>` → `git rebase --continue`。
+-2. 想放弃：`git rebase --abort`，再 `git reset --hard backup/ahk-support-<时间>`。
+-3. 预计容易冲突的是「移除更新机制」那个提交：上游若改了同一批设置页 / 状态栏 / i18n 文件，
+-   通常取上游新逻辑再删掉更新相关部分即可。语法、LSP、workflow、本文档这几处上游很少碰。
++1. 在 `upstream-src/` 里解决冲突（文件里是普通冲突标记）。
++2. `git -C upstream-src add -A && git -C upstream-src am --continue`（`git am` 的会话只剩这一个补丁；
++   后面的补丁还没打）。
++3. `pwsh -File scripts/export-patches.ps1`：把解完的提交写回 `patches/`，该补丁被更新。
++4. 重跑 `pwsh -File scripts/sync-upstream.ps1`，剩余补丁接着打，直到全绿。
+ 
+-rebase 完成后在云端验证（见下）：`Format` 与 `Build` 两个 job 就是回归测试。
++预计容易冲突的是 0003（移除更新机制）：上游若改了同一批设置页 / 状态栏 / 启动器文件，取上游新逻辑
++再摘掉更新相关部分即可；语法、LSP、workflow、本文档这几处上游很少碰。
+ 
++验证：云端 `Format` 与 `Build` 两个 job 就是回归测试（见下，它们构建的是上游最新 + 补丁集）。本地没有
++MSVC 链接器，可用 `cargo +stable-x86_64-pc-windows-gnu check -p winc-app --all-targets`
++（MinGW 在 `C:\mingw64\bin`，`PATH` 里带上它；只做类型检查，不产出安装包）。
+ ## 云端编译（GitHub Actions）
+ 
+-本机不编译，用 fork（`1dwz/Winc`）上的 `.github/workflows/ahk-build.yml`（`workflow_dispatch` 手动触发）：
++本机不编译，用 fork（`1dwz/Winc`）上的 `.github/workflows/ahk-build.yml`（`workflow_dispatch` 手动触发）。两个 job 在 checkout 之后都会先拉上游最新的 `dev`、检出它、再把 `patches/*.patch` 逐个 `git am` 上去——云端构建的永远是「上游最新 + 补丁集」，补丁冲突时构建在开头那一步停下并报出是哪个补丁：
+ 
+ ```powershell
+ $env:GH_TOKEN = $env:GITHUB_PAT

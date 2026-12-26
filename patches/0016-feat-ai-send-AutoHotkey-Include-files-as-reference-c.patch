@@ -1,0 +1,832 @@
+From de14b77e69a25c01283f9c6b10703254c44ac15e Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:52:01 +0800
+Subject: [PATCH 16/27] feat(ai): send AutoHotkey #Include files as reference
+ context
+
+---
+ FORK.md                                  |   3 +
+ crates/winc-app/src/app/ai.rs            |  22 ++-
+ crates/winc-app/src/app/ai/bridge.rs     |  16 +-
+ crates/winc-app/src/app/ai/includes.rs   | 225 +++++++++++++++++++++++
+ crates/winc-app/src/app/ai/tests.rs      |  99 ++++++++++
+ crates/winc-editor/src/tools/ai.rs       | 153 ++++++++++++++-
+ crates/winc-editor/src/tools/ai/tests.rs | 100 ++++++++++
+ 7 files changed, 607 insertions(+), 11 deletions(-)
+ create mode 100644 crates/winc-app/src/app/ai/includes.rs
+
+diff --git a/FORK.md b/FORK.md
+index b8d15084b..edbd48e54 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -28,6 +28,7 @@
+ | `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
+ | `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
+ | `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
++| `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
+ 
+ 
+ ## AI：行内编辑与内置终端中的 pi
+@@ -39,6 +40,8 @@
+ - 回答格式：一个 JSON 对象 `{"edits":[{"find":"…","replace":"…"}]}`（允许代码块包装）。每处 `find` 必须在当前全文里**恰好出现一次**，范围不得重叠；`winc_editor::ai::parse_inline_edits` / `apply_inline_edits` 负责解析与应用，失败给出第几处、找不到 / 重复出现 / 重叠的中文原因。一次回答可改多处，全部写进**一个** `Transaction`（一次撤销回退全部修改）。
+ - 收到回答后以当前文档为准生成提案：在只读差异标签（标题「AI 编辑：文件名」）里展示「当前 / AI 建议」。状态栏提示「Enter 接受 · Esc 拒绝」。Enter 应用并回到原文档；Esc 丢弃。关闭差异标签、文档在等待确认时被改过（revision 变了）、或再次按 `Ctrl+I`，都会丢弃提案且不动文档。请求进行中再按 `Ctrl+I` 取消。
+ - 实现：`crates/winc-editor/src/tools/ai.rs`（上下文、解析、应用，纯函数 + 测试）、`crates/winc-app/src/app/ai.rs`（状态机、请求、确认）、`app/ai/bridge.rs`（下节）。
++- AutoHotkey 上下文增强（`crates/winc-app/src/app/ai/includes.rs`）：当前文档是 `autohotkey` 且有磁盘路径时，解析正文的 `#Include` / `#IncludeAgain`（跳过 `;` 行注释与 `/* */` 块注释，去掉行尾注释；支持 `*i` 可选、`<库名>` 在 `Lib/` 下找；展开 `%A_ScriptDir%` / `%A_LineFile%` / `%A_MyDocuments%` 与环境变量），递归读取（最多 4 层、16 个文件、合计 192 Ki 字符，超出截断并注 `[rest of this file omitted]`），去重（规范化路径），读不到的文件跳过。内容以 `<included_file name="…" path="…">` 形式放在**系统指示**的规则后面（只读参考、不得修改它们）；同一文件反复请求时这一段逐字节不变，服务端的上下文前缀缓存可命中。读取按（大小, 修改时间）缓存，文件变了才重新读盘；不依赖工作区，未命名文档自然没有引用。OpenAI 系协议自动缓存前缀；Anthropic（Messages）协议的 `system` 达到 2048 字符时发成带 `cache_control: {"type":"ephemeral"}` 的内容块。
++- `context.json` 的 `active` 多了 `includes`：当前 AHK 文件 `#Include` 的路径原文（其他语言为空数组），pi 插件在上下文文字里列出这些文件，需要时自行读取。
+ - 键位变动：三个预设（IDEA / VS Code / Eclipse）里 `Ctrl+I` / `⌘I` 都改为 `inlineAi`。原先占用它的 `LspComplete` 只保留 `Ctrl+Space`，`MarkdownItalic` 的默认键被移除（仍可在命令面板或自定义键位里绑定）。`winc-keymap` 测试 `ctrl_i_runs_inline_ai_in_every_preset_and_never_completion` 验证 3 预设 × 3 系统。
+ 
+ ### 在终端中运行 pi（`openAiTerminal` 命令）
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+index 094886d32..fc6c20bb1 100644
+--- a/crates/winc-app/src/app/ai.rs
++++ b/crates/winc-app/src/app/ai.rs
+@@ -2,8 +2,9 @@
+ //! 差异标签里预览，`Enter` 接受、`Esc` 拒绝。
+ //!
+ //! 上下文只发送当前文档：文件名、路径、语言、整篇内容（长文件则发送光标附近的窗口）、选中
+-//! 的文字和光标位置。没有打开工作区或文档未命名时同样可用。同一时间只保留一个请求或一份
+-//! 提案；文档在等待确认时被修改过则放弃提案，不把差异里没看到的改动写进文档。
++//! 的文字和光标位置。AutoHotkey 文件还附带它 `#Include` 的库文件内容（只读参考，另有缓存）。
++//! 没有打开工作区或文档未命名时同样可用。同一时间只保留一个请求或一份提案；文档在等待确认时
++//! 被修改过则放弃提案，不把差异里没看到的改动写进文档。
+ 
+ use std::sync::mpsc::{Receiver, Sender, channel};
+ 
+@@ -21,6 +22,7 @@ use super::editor::PromptKind;
+ use super::{App, Focus, NoticeAction, NoticeKind, UserEvent};
+ 
+ pub(super) mod bridge;
++mod includes;
+ 
+ /// 行内 AI 编辑与终端 AI 会话的状态。
+ pub(crate) struct AiState {
+@@ -32,6 +34,8 @@ pub(crate) struct AiState {
+     results: (Sender<Outcome>, Receiver<Outcome>),
+     /// 与在内置终端中运行的 pi 交换上下文（见 `ai/bridge.rs`）。
+     pub(super) bridge: bridge::Bridge,
++    /// 引用文件（AutoHotkey 的 `#Include`）内容的缓存。
++    includes: includes::Includes,
+ }
+ 
+ impl Default for AiState {
+@@ -41,6 +45,7 @@ impl Default for AiState {
+             inline: None,
+             results: channel(),
+             bridge: Default::default(),
++            includes: Default::default(),
+         }
+     }
+ }
+@@ -183,7 +188,7 @@ impl App {
+     }
+ 
+     /// 收集本次行内编辑发给模型的上下文；文档已关闭、只读或文件太大时返回 `None`。
+-    fn inline_context(&self, doc: DocumentId, instruction: &str) -> Option<InlineContext> {
++    fn inline_context(&mut self, doc: DocumentId, instruction: &str) -> Option<InlineContext> {
+         let document = self.editor.document(doc)?;
+         if document.readonly_reason().is_some() || document.text().rope().is_none() {
+             return None;
+@@ -230,13 +235,21 @@ impl App {
+                 Some((first + 1, last)),
+             )
+         };
++        let language = document.highlighter.language().id.to_owned();
++        // AutoHotkey 文件：把 `#Include` 的库文件连同内容一起发送，模型才能按真实 API 修改。
++        let references = match (language.as_str(), document.path.as_deref()) {
++            ("autohotkey", Some(path)) if !winc_backend::is_remote(path) => {
++                self.ai.includes.collect(path, &text.substring(0, end))
++            }
++            _ => Vec::new(),
++        };
+         Some(InlineContext {
+             name: document.name().into_owned(),
+             path: document
+                 .path
+                 .as_ref()
+                 .map(|path| path.display().to_string()),
+-            language: document.highlighter.language().id.to_owned(),
++            language,
+             content,
+             excerpt,
+             total_lines,
+@@ -245,6 +258,7 @@ impl App {
+             cursor_line: cursor_line + 1,
+             cursor_col: cursor_col + 1,
+             instruction: instruction.to_owned(),
++            references,
+         })
+     }
+ 
+diff --git a/crates/winc-app/src/app/ai/bridge.rs b/crates/winc-app/src/app/ai/bridge.rs
+index db178c683..fb790ba01 100644
+--- a/crates/winc-app/src/app/ai/bridge.rs
++++ b/crates/winc-app/src/app/ai/bridge.rs
+@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ use winc_config::Json;
+ use winc_core::Lines;
+ use winc_editor::Document;
++use winc_editor::ai;
+ use winc_i18n::t;
+ 
+ use super::super::terminal::os_bytes;
+@@ -281,6 +282,15 @@ impl App {
+         } else {
+             Json::Null
+         };
++        let language = doc.highlighter.language().id;
++        // AutoHotkey 的 `#Include` 指令：原样的路径，pi 需要时自己读取。
++        let includes: Vec<Json> = match language == "autohotkey" {
++            true => ai::ahk_includes(&text.substring(0, text.end_pos()))
++                .into_iter()
++                .map(|include| Json::String(include.path))
++                .collect(),
++            false => Vec::new(),
++        };
+         Json::object([
+             (
+                 "path",
+@@ -289,10 +299,7 @@ impl App {
+                     .map_or(Json::Null, |p| Json::String(p.display().to_string())),
+             ),
+             ("name", Json::String(doc.name().into_owned())),
+-            (
+-                "language",
+-                Json::String(doc.highlighter.language().id.to_owned()),
+-            ),
++            ("language", Json::String(language.to_owned())),
+             ("dirty", Json::Bool(doc.is_dirty())),
+             ("revision", Json::Number(doc.revision as f64)),
+             (
+@@ -303,6 +310,7 @@ impl App {
+                 ]),
+             ),
+             ("selection", selection),
++            ("includes", Json::Array(includes)),
+         ])
+     }
+ 
+diff --git a/crates/winc-app/src/app/ai/includes.rs b/crates/winc-app/src/app/ai/includes.rs
+new file mode 100644
+index 000000000..1b6b6f358
+--- /dev/null
++++ b/crates/winc-app/src/app/ai/includes.rs
+@@ -0,0 +1,225 @@
++//! 行内编辑的引用文件：AutoHotkey 脚本 `#Include` 的库文件连同内容一起发给模型。
++//!
++//! AutoHotkey 脚本通过 `#Include` 引入函数库（如 `json.ahk`、`exec.ahk`），模型只看到当前
++//! 文件时只能猜库函数的签名和用法。这里从当前文件出发解析 `#Include`（包括被引用文件自己的
++//! `#Include`），读取内容并放进系统指示（见 `winc_editor::ai::inline_request`）。
++//!
++//! 读到的内容有缓存：文件的大小与修改时间都没变时不再读盘。
++
++use std::collections::{HashMap, VecDeque};
++use std::path::{Component, Path, PathBuf};
++
++use winc_backend::fs;
++use winc_editor::ai::{self, InlineReference};
++
++/// 引用文件内容合计最多发送的字符数；用完后不再添加其余文件，最后一个可能被截断。
++pub(super) const REFERENCES_LIMIT: usize = 192 * 1024;
++
++/// 最多展开的层数：当前文件直接引用的是第 1 层。
++const MAX_DEPTH: usize = 4;
++
++/// 最多发送的引用文件数。
++const MAX_FILES: usize = 16;
++
++/// 引用文件内容的缓存（每个窗口一份，见 [`crate::app::ai::AiState`]）。
++#[derive(Default)]
++pub(super) struct Includes {
++    /// 已读过的文件：路径 → 读取时的文件戳与内容。
++    files: HashMap<PathBuf, Cached>,
++}
++
++/// 缓存的一份文件内容。
++struct Cached {
++    /// 文件的大小与修改时间；与读取时不同就重新读取。
++    stamp: (u64, Option<fs::Stamp>),
++    /// 文件内容：去掉 BOM，换行统一为 LF。
++    text: String,
++}
++
++impl Includes {
++    /// 返回文档 `path`（内容为 `text`）引用的其他文件及内容，按引用顺序、含它们自己的引用。
++    ///
++    /// 相对路径按含指令的文件所在目录解析；读不到的文件（`*i` 可选的、找不到的库、目录）
++    /// 跳过。合计超过 [`REFERENCES_LIMIT`] 字符或 [`MAX_FILES`] 个文件后停止。
++    pub(super) fn collect(&mut self, path: &Path, text: &str) -> Vec<InlineReference> {
++        let Some(script_dir) = path.parent() else {
++            return Vec::new();
++        };
++        let mut seen: Vec<PathBuf> = vec![identify(path)];
++        // 待展开的文件：（内容，文件路径，距当前文件的层数）。先当前文件，再它引用的文件。
++        let mut pending: VecDeque<(String, PathBuf, usize)> =
++            VecDeque::from([(text.to_owned(), path.to_path_buf(), 0)]);
++        let mut out: Vec<InlineReference> = Vec::new();
++        let mut budget = REFERENCES_LIMIT;
++        while let Some((source, file, depth)) = pending.pop_front() {
++            if depth >= MAX_DEPTH {
++                continue;
++            }
++            let Some(line_dir) = file.parent().map(Path::to_path_buf) else {
++                continue;
++            };
++            for spec in ai::ahk_includes(&source) {
++                if out.len() >= MAX_FILES || budget == 0 {
++                    return out;
++                }
++                let Some(resolved) = resolve(&spec, &file, &line_dir, script_dir) else {
++                    continue;
++                };
++                let resolved = identify(&resolved);
++                if seen.contains(&resolved) {
++                    continue;
++                }
++                seen.push(resolved.clone());
++                let Some(content) = self.read(&resolved) else {
++                    continue;
++                };
++                let chars = content.chars().count();
++                let (shown, truncated) = if chars <= budget {
++                    budget -= chars;
++                    (content.clone(), false)
++                } else {
++                    let shown: String = content.chars().take(budget).collect();
++                    budget = 0;
++                    (shown, true)
++                };
++                out.push(InlineReference {
++                    name: file_name(&resolved),
++                    path: resolved.display().to_string(),
++                    content: shown,
++                    truncated,
++                });
++                if depth + 1 < MAX_DEPTH && budget > 0 {
++                    pending.push_back((content, resolved, depth + 1));
++                }
++            }
++        }
++        out
++    }
++
++    /// 读取 `path` 的内容（去掉 BOM、换行统一为 LF）；文件戳没变时用缓存的内容。
++    fn read(&mut self, path: &Path) -> Option<String> {
++        let meta = fs::metadata(path).ok()?;
++        if !meta.is_file() {
++            return None;
++        }
++        let stamp = (meta.len, meta.modified);
++        if let Some(cached) = self.files.get(path)
++            && cached.stamp == stamp
++        {
++            return Some(cached.text.clone());
++        }
++        let raw = fs::read_to_string(path).ok()?;
++        let text = raw
++            .strip_prefix('\u{feff}')
++            .unwrap_or(&raw)
++            .replace("\r\n", "\n");
++        self.files.insert(
++            path.to_path_buf(),
++            Cached {
++                stamp,
++                text: text.clone(),
++            },
++        );
++        Some(text)
++    }
++}
++
++/// 把一条 `#Include` 指令解析成磁盘上存在的文件路径。
++///
++/// 不是 `<库名>` 时先展开 `%A_...%` 变量，绝对路径直接用，相对路径先按含指令的文件所在目录、
++/// 再按主脚本目录找；`<库名>` 在主脚本目录与含指令的文件所在目录的 `Lib` 下找。
++/// 找不到文件时返回 `None`。
++fn resolve(
++    spec: &ai::AhkInclude,
++    line_file: &Path,
++    line_dir: &Path,
++    script_dir: &Path,
++) -> Option<PathBuf> {
++    if spec.library {
++        let name = &spec.path;
++        for dir in [script_dir, line_dir] {
++            let lib = dir.join("Lib");
++            for candidate in [
++                lib.join(format!("{name}.ahk")),
++                lib.join(name).join(format!("{name}.ahk")),
++            ] {
++                if fs::is_file(&candidate) {
++                    return Some(candidate);
++                }
++            }
++        }
++        return None;
++    }
++    let expanded = expand_vars(&spec.path, line_file, script_dir);
++    let path = Path::new(&expanded);
++    let candidates = match path.is_absolute() {
++        true => vec![path.to_path_buf()],
++        false => vec![line_dir.join(path), script_dir.join(path)],
++    };
++    candidates
++        .into_iter()
++        .map(|candidate| identify(&candidate))
++        .find(|candidate| fs::is_file(candidate))
++}
++
++/// 展开 `#Include` 路径里的 `%A_...%` 变量：`A_LineFile`、`A_ScriptDir`、`A_MyDocuments`
++/// 按含义取值，其余 `%名字%` 取环境变量；认不出的变量原样保留。
++fn expand_vars(spec: &str, line_file: &Path, script_dir: &Path) -> String {
++    let mut out = String::with_capacity(spec.len());
++    let mut rest = spec;
++    while let Some(start) = rest.find('%') {
++        out.push_str(&rest[..start]);
++        let after = &rest[start + 1..];
++        let Some(end) = after.find('%') else {
++            out.push_str(&rest[start..]);
++            return out;
++        };
++        let name = &after[..end];
++        let value = match name.to_ascii_lowercase().as_str() {
++            "a_scriptdir" => Some(script_dir.display().to_string()),
++            "a_linefile" => Some(line_file.display().to_string()),
++            "a_mydocuments" => std::env::var("USERPROFILE")
++                .ok()
++                .map(|home| Path::new(&home).join("Documents").display().to_string()),
++            _ => std::env::var(name).ok(),
++        };
++        match value {
++            Some(value) => out.push_str(&value),
++            None => {
++                out.push('%');
++                out.push_str(name);
++                out.push('%');
++            }
++        }
++        rest = &after[end + 1..];
++    }
++    out.push_str(rest);
++    out
++}
++
++/// 返回去掉 `.` 与 `..` 的路径（不访问文件系统）。
++fn clean(path: &Path) -> PathBuf {
++    let mut out = PathBuf::new();
++    for component in path.components() {
++        match component {
++            Component::CurDir => {}
++            Component::ParentDir => {
++                out.pop();
++            }
++            other => out.push(other.as_os_str()),
++        }
++    }
++    out
++}
++
++/// 返回去重比较用的路径：能规范化时用规范化后的绝对路径（解开符号链接、统一大小写），否则
++/// 用去掉 `.` 与 `..` 的写法。
++fn identify(path: &Path) -> PathBuf {
++    winc_config::files::canonicalize(path).unwrap_or_else(|_| clean(path))
++}
++
++/// 返回路径的文件名部分。
++fn file_name(path: &Path) -> String {
++    path.file_name()
++        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
++}
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+index 21cf7ba26..24f82c9f3 100644
+--- a/crates/winc-app/src/app/ai/tests.rs
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -61,6 +61,7 @@ fn context_sends_the_whole_small_file_with_selection_and_cursor() {
+     assert_eq!(context.selection_lines, Some((2, 2)));
+     assert_eq!((context.cursor_line, context.cursor_col), (2, 11));
+     assert_eq!(context.instruction, "  rename b  ");
++    assert!(context.references.is_empty());
+     let (system, input) = ai::inline_request(&context);
+     assert!(system.contains("\"edits\""), "{system}");
+     assert!(
+@@ -414,6 +415,7 @@ fn context_json_wire_shape_matches_the_pi_extension() {
+         "\"open\": [",
+         "\"active\": true",
+         "\"version\": 1",
++        "\"includes\": []",
+     ] {
+         assert!(text.contains(expected), "{expected} 不在 {text} 中");
+     }
+@@ -748,6 +750,103 @@ fn unusable_reply_is_retried_once_with_the_reason() {
+     assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
+ }
+ 
++/// 在临时目录 `files` 里建一个项目，打开其中的 `main.ahk`；返回目录、文档编号与应用。
++fn ahk_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, DocumentId, App) {
++    let dir = std::env::temp_dir().join(format!("winc-ai-includes-{name}-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir).unwrap();
++    for (file, text) in files {
++        std::fs::write(dir.join(file), text).unwrap();
++    }
++    let mut editor = Editor::default();
++    editor.open_folder(&dir).unwrap();
++    let index = editor.open(&dir.join("main.ahk"));
++    let id = editor.documents[index].id;
++    (dir, id, App::for_test(editor, Config::default()))
++}
++
++/// AutoHotkey 文件：`#Include` 的库文件内容随系统指示一起发送；库文件在磁盘上变了，下一次
++/// 请求发送新内容（缓存按文件戳失效）。
++#[test]
++fn ahk_document_sends_the_included_library_content_in_the_system_prompt() {
++    let (dir, id, mut app) = ahk_project(
++        "basic",
++        &[
++            ("lib.ahk", "class Json {\n  static Doc(text) => text\n}\n"),
++            (
++                "main.ahk",
++                "#Include *i lib.ahk\n#Include missing.ahk\nMsgBox Json.Doc('x')\n",
++            ),
++        ],
++    );
++    let context = app.inline_context(id, "x").unwrap();
++    assert_eq!(context.language, "autohotkey");
++    assert_eq!(context.references.len(), 1, "{:?}", context.references);
++    assert_eq!(context.references[0].name, "lib.ahk");
++    assert!(context.references[0].path.ends_with("lib.ahk"));
++    assert_eq!(
++        context.references[0].content,
++        "class Json {\n  static Doc(text) => text\n}\n"
++    );
++    let (system, _) = ai::inline_request(&context);
++    assert!(
++        system.contains("<included_file name=\"lib.ahk\""),
++        "{system}"
++    );
++    assert!(system.contains("static Doc(text) => text"), "{system}");
++
++    // 改了库文件（长度也变，不依赖修改时间的精度）：下一次请求发送新内容。
++    std::fs::write(
++        dir.join("lib.ahk"),
++        "class Json {\n  static Doc(text) => text\n  static Parse() => 1\n}\n",
++    )
++    .unwrap();
++    let context = app.inline_context(id, "x").unwrap();
++    assert!(
++        context.references[0].content.contains("static Parse"),
++        "{:?}",
++        context.references[0].content
++    );
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++/// 引用文件自己的 `#Include` 也展开；循环引用不重复、不死循环，同一文件只发送一次。
++#[test]
++fn ahk_includes_are_followed_recursively_and_once() {
++    let (dir, id, mut app) = ahk_project(
++        "recursive",
++        &[
++            ("a.ahk", "#Include b.ahk\nexec_a()\n"),
++            ("b.ahk", "#Include a.ahk\n#Include c.ahk\nexec_b()\n"),
++            ("c.ahk", "exec_c()\n"),
++            ("main.ahk", "#Include a.ahk\n#Include c.ahk\nmain()\n"),
++        ],
++    );
++    let context = app.inline_context(id, "x").unwrap();
++    let names: Vec<&str> = context
++        .references
++        .iter()
++        .map(|file| file.name.as_str())
++        .collect();
++    assert_eq!(names, ["a.ahk", "c.ahk", "b.ahk"], "{names:?}");
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
++/// 非 AutoHotkey 文件不会因为正文里有 `#Include` 字样就去读那些文件。
++#[test]
++fn non_ahk_documents_do_not_resolve_includes() {
++    let (dir, id, mut app) = ahk_project("other", &[("main.ahk", "x\n"), ("lib.ahk", "y\n")]);
++    // 同一个目录里打开一个 .rs 文件，正文写着 `#Include lib.ahk`。
++    std::fs::write(dir.join("other.rs"), "#Include lib.ahk\n").unwrap();
++    let index = app.editor.open(&dir.join("other.rs"));
++    let rust = app.editor.documents[index].id;
++    let _ = id;
++    let context = app.inline_context(rust, "x").unwrap();
++    assert_eq!(context.language, "rust");
++    assert!(context.references.is_empty());
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
+ /// 有路径的文件：绘制差异时每帧都会调用 `sync_diff_source`，右侧是提案快照，不能被当成工作区
+ /// 文件换成当前内容（否则界面显示「无差异」，确认后却真地改了文档）。
+ #[test]
+diff --git a/crates/winc-editor/src/tools/ai.rs b/crates/winc-editor/src/tools/ai.rs
+index 4ed4a2b9d..e10e3a05b 100644
+--- a/crates/winc-editor/src/tools/ai.rs
++++ b/crates/winc-editor/src/tools/ai.rs
+@@ -199,7 +199,9 @@ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Jso
+             ("/responses", Json::object(fields))
+         }
+         AiProtocol::Messages => {
+-            let system = instructed.then(|| ("system", text(system)));
++            // Anthropic 协议不自动缓存前缀：长的系统指示（行内编辑附带的引用文件）标成可
++            // 缓存，同一文件的后续请求命中前缀缓存；短的系统指示保持字符串不变。
++            let system = instructed.then(|| ("system", system_field(system)));
+             let fields = [
+                 model,
+                 ("max_tokens", Json::Number(MAX_TOKENS)),
+@@ -219,6 +221,24 @@ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Jso
+     }
+ }
+ 
++/// Messages 协议的 `system` 字段达到这么多字符时发送成带 `cache_control` 的内容块：只有长的
++/// 稳定前缀（行内编辑附带的引用文件）值得缓存，短提示保持字符串不变。
++const CACHE_MIN_CHARS: usize = 2048;
++
++/// 返回 Messages 协议的 `system` 字段：达到 [`CACHE_MIN_CHARS`] 字符时为一个标了
++/// `cache_control` 的内容块，否则为字符串。
++fn system_field(system: &str) -> Json {
++    let text = |s: &str| Json::String(s.to_owned());
++    if system.chars().count() < CACHE_MIN_CHARS {
++        return text(system);
++    }
++    Json::Array(vec![Json::object([
++        ("type", text("text")),
++        ("text", text(system)),
++        ("cache_control", Json::object([("type", text("ephemeral"))])),
++    ])])
++}
++
+ /// 返回随协议而定的请求头；没有密钥时不包含认证请求头。
+ fn headers(endpoint: &Endpoint) -> Vec<(&'static str, String)> {
+     let key = endpoint.api_key.clone().filter(|key| !key.is_empty());
+@@ -328,6 +348,106 @@ pub struct InlineContext {
+     pub cursor_col: usize,
+     /// 用户的指示。
+     pub instruction: String,
++    /// 当前文件引用的其他文件（AutoHotkey 的 `#Include`），连同内容一起发给模型作为只读
++    /// 参考；没有时为空。放在系统指示中：同一文件的多次请求前缀不变，可命中模型服务的上下文
++    /// 缓存。
++    pub references: Vec<InlineReference>,
++}
++
++/// 行内编辑的引用文件：只供模型查阅其 API，不提出修改。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct InlineReference {
++    /// 文件的显示名。
++    pub name: String,
++    /// 文件的完整路径。
++    pub path: String,
++    /// 文件内容（LF 换行）；超过总预算时只含开头部分。
++    pub content: String,
++    /// `content` 是否被截断。
++    pub truncated: bool,
++}
++
++/// `AutoHotkey` 源码中的一条 `#Include`（或 `#IncludeAgain`）指令。
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct AhkInclude {
++    /// 指令给出的路径，可能含有 `%A_ScriptDir%` 这类变量；`<库名>` 形式时为库名。
++    pub path: String,
++    /// 是 `<库名>` 形式：从 `Lib` 目录加载。
++    pub library: bool,
++    /// 带 `*i`：文件不存在时不报错。
++    pub optional: bool,
++}
++
++/// 返回 `AutoHotkey` 源码中的 `#Include` / `#IncludeAgain` 指令，按出现顺序。
++///
++/// 只取不在 `;` 行注释和 `/* */` 块注释里的指令行；路径后面同一行的 `;` 注释去掉。
++pub fn ahk_includes(text: &str) -> Vec<AhkInclude> {
++    let mut includes = Vec::new();
++    let mut in_block = false;
++    for line in text.lines() {
++        let trimmed = line.trim();
++        if in_block {
++            in_block = !trimmed.contains("*/");
++            continue;
++        }
++        if trimmed.starts_with("/*") {
++            in_block = !trimmed.contains("*/");
++            continue;
++        }
++        let Some(rest) =
++            directive_arg(trimmed, "#includeagain").or_else(|| directive_arg(trimmed, "#include"))
++        else {
++            continue;
++        };
++        let arg = strip_comment(rest).trim();
++        let (optional, arg) = match arg.strip_prefix("*i") {
++            Some(rest) if rest.chars().next().is_some_and(char::is_whitespace) => {
++                (true, rest.trim_start())
++            }
++            _ => (false, arg),
++        };
++        let arg = arg.trim_matches('"').trim();
++        if arg.is_empty() {
++            continue;
++        }
++        let (path, library) = match arg.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
++            Some(name) => (name.trim().to_owned(), true),
++            None => (arg.to_owned(), false),
++        };
++        includes.push(AhkInclude {
++            path,
++            library,
++            optional,
++        });
++    }
++    includes
++}
++
++/// 返回 `line` 以 `keyword`（不分大小写）开头且后面跟着空白时的参数部分。
++fn directive_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
++    let head = line.get(..keyword.len())?;
++    if !head.eq_ignore_ascii_case(keyword) {
++        return None;
++    }
++    let rest = &line[keyword.len()..];
++    rest.starts_with(char::is_whitespace)
++        .then(|| rest.trim_start())
++}
++
++/// 去掉行尾注释：从行首或跟在空白之后的第一个 `;` 起是注释。
++fn strip_comment(arg: &str) -> &str {
++    for (i, c) in arg.char_indices() {
++        if c == ';'
++            && (i == 0
++                || arg[..i]
++                    .chars()
++                    .next_back()
++                    .is_some_and(char::is_whitespace))
++        {
++            return &arg[..i];
++        }
++    }
++    arg
+ }
+ 
+ /// 行内编辑的回答无法使用的原因。序号均从 1 起。
+@@ -364,10 +484,37 @@ Rules:
+ - Change only what the instruction asks for. Keep the file's indentation and line endings.
+ - When no change is needed, reply {\"edits\":[]}.";
+ 
++/// 系统指示中引用文件的说明：出现在各引用文件之前。
++const REFERENCES_NOTE: &str = "\
++The current file includes the files below (read-only reference). Use the functions and classes
++they define exactly as declared; do not propose edits to these files.";
++
+ /// 返回行内编辑请求的系统指示和用户内容。
+ ///
+-/// 用户内容依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。
++/// 系统指示为固定的规则，加上当前文件引用的其他文件（如 `AutoHotkey` 的 `#Include`）；用户内容
++/// 依次给出文件（整篇，或长文件的一段摘录）、选中的文字、光标位置和用户的指示。引用文件放在
++/// 系统指示里，同一文件的多次请求前缀相同，便于模型服务命中上下文缓存。
+ pub fn inline_request(context: &InlineContext) -> (String, String) {
++    let mut system = INLINE_INSTRUCTIONS.to_owned();
++    if !context.references.is_empty() {
++        system.push_str("\n\n");
++        system.push_str(REFERENCES_NOTE);
++        for reference in &context.references {
++            let _ = write!(
++                system,
++                "\n\n<included_file name=\"{}\" path=\"{}\">\n",
++                reference.name, reference.path
++            );
++            system.push_str(&reference.content);
++            if !reference.content.ends_with('\n') {
++                system.push('\n');
++            }
++            if reference.truncated {
++                system.push_str("[rest of this file omitted]\n");
++            }
++            system.push_str("</included_file>");
++        }
++    }
+     let mut input = String::new();
+     match &context.path {
+         Some(path) if !path.is_empty() => {
+@@ -426,7 +573,7 @@ pub fn inline_request(context: &InlineContext) -> (String, String) {
+     input.push_str("\nInstruction:\n");
+     input.push_str(context.instruction.trim());
+     input.push('\n');
+-    (INLINE_INSTRUCTIONS.to_owned(), input)
++    (system, input)
+ }
+ 
+ /// 解析行内编辑的回答：取出 `edits` 数组中的每一项。
+diff --git a/crates/winc-editor/src/tools/ai/tests.rs b/crates/winc-editor/src/tools/ai/tests.rs
+index 8b6fa7498..65c656d4f 100644
+--- a/crates/winc-editor/src/tools/ai/tests.rs
++++ b/crates/winc-editor/src/tools/ai/tests.rs
+@@ -101,6 +101,7 @@ fn inline_request_carries_file_selection_cursor_and_instruction() {
+         cursor_line: 2,
+         cursor_col: 1,
+         instruction: "  rename b to c  ".into(),
++        references: Vec::new(),
+     };
+     let (system, input) = inline_request(&context);
+     assert!(system.contains("\"edits\"") && system.contains("exactly once"));
+@@ -250,3 +251,102 @@ fn repair_input_appends_the_rejected_reply_and_reason() {
+         "{out}"
+     );
+ }
++
++#[test]
++fn inline_request_puts_referenced_files_in_the_system_prompt() {
++    let context = InlineContext {
++        name: "main.ahk".into(),
++        path: Some("C:\\Scripts\\main.ahk".into()),
++        language: "autohotkey".into(),
++        content: "#Include json.ahk\n".into(),
++        excerpt: None,
++        total_lines: 1,
++        selection: String::new(),
++        selection_lines: None,
++        cursor_line: 1,
++        cursor_col: 1,
++        instruction: "x".into(),
++        references: vec![
++            InlineReference {
++                name: "json.ahk".into(),
++                path: "C:\\Scripts\\json.ahk".into(),
++                content: "class Json {\n}\n".into(),
++                truncated: false,
++            },
++            InlineReference {
++                name: "big.ahk".into(),
++                path: "C:\\Scripts\\big.ahk".into(),
++                content: "part".into(),
++                truncated: true,
++            },
++        ],
++    };
++    let (system, input) = inline_request(&context);
++    assert!(
++        system.contains(
++            "<included_file name=\"json.ahk\" path=\"C:\\Scripts\\json.ahk\">\nclass Json {\n}\n</included_file>"
++        ),
++        "{system}"
++    );
++    assert!(
++        system.contains("part\n[rest of this file omitted]\n</included_file>"),
++        "{system}"
++    );
++    // 引用文件只在系统指示里，用户消息只讲当前文件。
++    assert!(!input.contains("class Json"), "{input}");
++    // 没有引用文件时系统指示就是规则本身。
++    let plain = InlineContext {
++        references: Vec::new(),
++        ..context
++    };
++    assert_eq!(inline_request(&plain).0, INLINE_INSTRUCTIONS);
++}
++
++#[test]
++fn ahk_includes_reads_the_directive_forms_and_skips_comments() {
++    let script = "\
++; #Include in-comment.ahk
++#Requires AutoHotkey v2.0
++#Include json.ahk   ; 行尾注释
++#include *i optional\\lib.ahk
++#IncludeAgain \"quoted.ahk\"
++#Include <Array>
++/*
++#Include in-block.ahk
++*/
++#Includefake fake.ahk
++";
++    let include = |path: &str, library: bool, optional: bool| AhkInclude {
++        path: path.into(),
++        library,
++        optional,
++    };
++    assert_eq!(
++        ahk_includes(script),
++        [
++            include("json.ahk", false, false),
++            include("optional\\lib.ahk", false, true),
++            include("quoted.ahk", false, false),
++            include("Array", true, false),
++        ]
++    );
++}
++
++#[test]
++fn messages_protocol_caches_a_long_system_prompt() {
++    let long = "r".repeat(CACHE_MIN_CHARS);
++    let body = request(&endpoint(AiProtocol::Messages), &long, "U")
++        .1
++        .compact();
++    assert!(body.contains("\"system\":[{"), "{body}");
++    assert!(
++        body.contains("\"cache_control\":{\"type\":\"ephemeral\"}"),
++        "{body}"
++    );
++    assert!(body.contains("\"type\":\"text\""), "{body}");
++    // 短的系统指示保持原来的字符串形式。
++    let short = request(&endpoint(AiProtocol::Messages), "S", "U")
++        .1
++        .compact();
++    assert!(short.contains("\"system\":\"S\""), "{short}");
++}

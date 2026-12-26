@@ -1,0 +1,366 @@
+From e9c44c1b5ca5e361dac5237b932ffc32b72ea473 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:01:00 +0800
+Subject: [PATCH 02/27] feat(lsp): add AutoHotkey v2 language server support
+
+Resolves thqby's vscode-autohotkey2-lsp (a Node.js server) from the Winc config directory or the VS Code extension folders and runs it with the node on PATH, giving completion and diagnostics for AutoHotkey documents.
+---
+ .../winc-app/src/app/plugins/contributions.rs |   1 +
+ .../src/app/plugins/contributions/tools.rs    |   6 +
+ crates/winc-config/src/files.rs               |   2 +-
+ crates/winc-config/src/plugin.rs              |   4 +-
+ crates/winc-config/src/plugin/server.rs       |  34 ++++
+ crates/winc-editor/src/tools/shell/lsp.rs     |   6 +
+ .../src/tools/shell/lsp/autohotkey.rs         | 175 ++++++++++++++++++
+ crates/winc-i18n/locales/en-US/lsp.ftl        |   2 +
+ crates/winc-i18n/locales/zh-CN/lsp.ftl        |   2 +
+ crates/winc-lsp/src/server.rs                 |   2 +
+ 10 files changed, 231 insertions(+), 3 deletions(-)
+ create mode 100644 crates/winc-editor/src/tools/shell/lsp/autohotkey.rs
+
+diff --git a/crates/winc-app/src/app/plugins/contributions.rs b/crates/winc-app/src/app/plugins/contributions.rs
+index f373e59b6..ded46d52e 100644
+--- a/crates/winc-app/src/app/plugins/contributions.rs
++++ b/crates/winc-app/src/app/plugins/contributions.rs
+@@ -711,6 +711,7 @@ impl Contributions {
+                 &mut notes[index],
+             );
+         }
++        servers.add_builtin();
+         out.servers = Arc::new(servers.finish());
+         out.reads_selection = out.commands.iter().any(|command| command.needs_selection);
+         out.snippets.finish();
+diff --git a/crates/winc-app/src/app/plugins/contributions/tools.rs b/crates/winc-app/src/app/plugins/contributions/tools.rs
+index 0b8b14abb..68d0f8c3c 100644
+--- a/crates/winc-app/src/app/plugins/contributions/tools.rs
++++ b/crates/winc-app/src/app/plugins/contributions/tools.rs
+@@ -67,6 +67,12 @@ impl ServerLists {
+         self.other.append(&mut self.official);
+         plugin::Servers::new(self.other)
+     }
++
++    /// 加入不由插件提供的内置服务器（见 [`plugin::builtin_servers`]，目前只有 AutoHotkey v2 的
++    /// Node.js 脚本服务器）。它们与官方插件的条目一样参与自动选择。
++    pub(super) fn add_builtin(&mut self) {
++        self.official.extend(plugin::builtin_servers());
++    }
+ }
+ 
+ /// 一个插件的语言服务器声明加入的列表。
+diff --git a/crates/winc-config/src/files.rs b/crates/winc-config/src/files.rs
+index 04eea0014..cdd15fa97 100644
+--- a/crates/winc-config/src/files.rs
++++ b/crates/winc-config/src/files.rs
+@@ -67,7 +67,7 @@ pub(crate) fn import_missing(into: &Path, sources: [(Option<PathBuf>, &str); 2])
+ 
+ /// 返回 winc 的配置目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的配置
+ /// 目录，规则与 [`config_path`](crate::config_path) 相同；无法确定用户目录时返回 `None`。
+-pub(crate) fn config_dir() -> Option<PathBuf> {
++pub fn config_dir() -> Option<PathBuf> {
+     portable_dir().or_else(user_config_dir)
+ }
+ 
+diff --git a/crates/winc-config/src/plugin.rs b/crates/winc-config/src/plugin.rs
+index d642d3a8b..72d4b0db0 100644
+--- a/crates/winc-config/src/plugin.rs
++++ b/crates/winc-config/src/plugin.rs
+@@ -83,8 +83,8 @@ pub use requires::{
+     MAX_REQUIREMENT_MESSAGE_CHARS, MAX_REQUIREMENTS, Requirement, Wanted, merged, setting_program,
+ };
+ pub use server::{
+-    Companion, Loads, NpmPackage, PROJECT_PYTHON, Peer, RootMarkers, RootPick, SERVER_PACKAGE,
+-    Server, ServerInstall, Servers, fill, server_name,
++    AHK2_SERVER, Companion, Loads, NpmPackage, PROJECT_PYTHON, Peer, RootMarkers, RootPick, SERVER_PACKAGE,
++    Server, ServerInstall, Servers, builtin_servers, fill, server_name,
+ };
+ pub(crate) use settings::valid_key;
+ pub use settings::{Setting, SettingType, expand_home, setting_text};
+diff --git a/crates/winc-config/src/plugin/server.rs b/crates/winc-config/src/plugin/server.rs
+index fd7464178..da58aa615 100644
+--- a/crates/winc-config/src/plugin/server.rs
++++ b/crates/winc-config/src/plugin/server.rs
+@@ -383,6 +383,40 @@ impl Servers {
+     }
+ }
+ 
++/// AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp）的名称。
++///
++/// 服务器是 Node.js 脚本（安装目录下的 `server/dist/server.js`），由 `node` 运行，不由 `PATH` 中的
++/// 同名程序提供：程序与参数由 `winc_editor` 的语言服务器查找解析。
++pub const AHK2_SERVER: &str = "autohotkey2-lsp";
++
++/// 不由插件提供的内置语言服务器。
++///
++/// 只有 AutoHotkey v2 的 Node.js 脚本服务器：它随 Winc 自带，不属于任何插件，在服务器表中与
++/// 官方插件的条目一样参与自动选择（见 [`Servers::automatic`]）。
++pub fn builtin_servers() -> Vec<Arc<Server>> {
++    vec![Arc::new(Server {
++        name: AHK2_SERVER.to_owned(),
++        line: AHK2_SERVER.to_owned(),
++        args: Vec::new(),
++        env: Vec::new(),
++        languages: vec!["autohotkey".to_owned()],
++        platforms: Platforms::ALL,
++        auto: true,
++        official: true,
++        // 实际程序是 node；`--version` 可用来确认它能运行。
++        version: Some(vec!["--version".to_owned()]),
++        section: Some("AutoHotkey2".to_owned()),
++        root_markers: Vec::new(),
++        install: Vec::new(),
++        initialization_options: None,
++        settings: None,
++        switches_header: false,
++        tools: Vec::new(),
++        package: None,
++        companion: None,
++    })]
++}
++
+ /// 解析一项语言服务器条目，每种语言得到一个工具，共用同一份声明。
+ pub(super) fn parse(
+     item: &Json,
+diff --git a/crates/winc-editor/src/tools/shell/lsp.rs b/crates/winc-editor/src/tools/shell/lsp.rs
+index 7ead4b31e..7a09ed3a3 100644
+--- a/crates/winc-editor/src/tools/shell/lsp.rs
++++ b/crates/winc-editor/src/tools/shell/lsp.rs
+@@ -13,6 +13,7 @@ use std::time::Duration;
+ use winc_config::plugin::{Server, Servers};
+ use winc_i18n::t;
+ 
++mod autohotkey;
+ mod npm;
+ mod place;
+ mod remote_files;
+@@ -308,6 +309,11 @@ impl Shell {
+     ) -> std::io::Result<Resolved> {
+         let (mut unusable, mut first_failed) = (None, None);
+         for server in servers.automatic(language) {
++            // AutoHotkey v2 的服务器是 Node.js 脚本（见 [`autohotkey`]），程序与参数按安装位置
++            // 解析，不按程序名在 PATH 中查找。
++            if server.name == winc_config::plugin::AHK2_SERVER {
++                return autohotkey::resolve(self, server);
++            }
+             let package = server.package.as_ref();
+             let program = match package.and_then(|p| Some((p, p.without.as_deref()?))) {
+                 Some((package, without)) => npm::find_lacking(self, root, server, package, without),
+diff --git a/crates/winc-editor/src/tools/shell/lsp/autohotkey.rs b/crates/winc-editor/src/tools/shell/lsp/autohotkey.rs
+new file mode 100644
+index 000000000..db736d569
+--- /dev/null
++++ b/crates/winc-editor/src/tools/shell/lsp/autohotkey.rs
+@@ -0,0 +1,175 @@
++//! AutoHotkey v2 语言服务器（thqby 的 vscode-autohotkey2-lsp）：服务器是 Node.js 脚本。
++//!
++//! 用 `PATH` 中的 `node` 运行安装目录下的 `server/dist/server.js`，经标准输入输出通信。安装目录
++//! 依次取 Winc 配置目录中的 `lsp/vscode-autohotkey2-lsp`，以及 VS Code 扩展目录（`.vscode`、
++//! `.vscode-insiders`）中安装的扩展包，版本号高的优先。
++//!
++//! 安装方式：在目标目录运行 thqby 的安装脚本，或把扩展包解出的 `server/`、`syntaxes/` 放进
++//! 目标目录。
++
++use std::io::{Error, ErrorKind};
++use std::path::{Path, PathBuf};
++use std::sync::Arc;
++
++use winc_backend::fs;
++use winc_config::plugin::Server;
++use winc_i18n::t;
++
++use super::Resolved;
++use crate::tools::shell::Shell;
++
++/// thqby/vscode-autohotkey2-lsp 的仓库，供安装说明使用。
++pub(super) const GUIDE: &str = "https://github.com/thqby/vscode-autohotkey2-lsp";
++/// 安装包解出的目录名（`<winc 配置目录>/lsp/vscode-autohotkey2-lsp`）。
++const PACKAGE: &str = "vscode-autohotkey2-lsp";
++/// 服务器脚本在安装目录中的位置。
++const SCRIPT: &str = "server/dist/server.js";
++/// VS Code 扩展目录中扩展包目录名的前缀。
++const EXTENSION_PREFIX: &str = "thqby.vscode-autohotkey2-lsp-";
++
++/// 返回在 Winc 配置目录中安装服务器时应放到的目录；目录不一定已经存在。
++pub(super) fn install_dir() -> Option<PathBuf> {
++    winc_config::files::config_dir().map(|dir| dir.join("lsp").join(PACKAGE))
++}
++
++/// 返回服务器脚本的路径：先看 Winc 配置目录中的安装，再看 VS Code 扩展目录中的扩展包。
++fn script() -> Option<PathBuf> {
++    let home = std::env::home_dir();
++    script_in(install_dir().as_deref(), home.as_deref())
++}
++
++/// 在 Winc 的 `install` 目录与用户目录 `home` 的 VS Code 扩展目录中查找服务器脚本。
++fn script_in(install: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
++    if let Some(script) = install
++        .map(|dir| dir.join(SCRIPT))
++        .filter(|path| fs::is_file(path))
++    {
++        return Some(script);
++    }
++    let home = home?;
++    for editor in [".vscode", ".vscode-insiders"] {
++        let extensions = home.join(editor).join("extensions");
++        let Ok(entries) = std::fs::read_dir(&extensions) else {
++            continue;
++        };
++        let mut names: Vec<String> = entries
++            .flatten()
++            .filter(|entry| fs::is_dir(entry.path()))
++            .filter_map(|entry| entry.file_name().into_string().ok())
++            .filter(|name| name.starts_with(EXTENSION_PREFIX))
++            .collect();
++        // 目录名以版本号结尾：倒序取第一个带服务器脚本的。
++        names.sort_unstable_by(|a, b| b.cmp(a));
++        if let Some(found) = names
++            .into_iter()
++            .map(|name| extensions.join(name).join(SCRIPT))
++            .find(|script| fs::is_file(script))
++        {
++            return Some(found);
++        }
++    }
++    None
++}
++
++/// 解析 AutoHotkey v2 语言服务器的命令：程序为 `PATH` 中的 `node`，参数为服务器脚本与 `--stdio`。
++pub(super) fn resolve(shell: &Shell, server: &Arc<Server>) -> std::io::Result<Resolved> {
++    let Some(script) = script() else {
++        let dir = install_dir().map_or_else(String::new, |dir| dir.display().to_string());
++        return Err(Error::new(
++            ErrorKind::NotFound,
++            t!("lsp-autohotkey-missing", dir = dir, url = GUIDE),
++        ));
++    };
++    let Some(node) = shell.find("node") else {
++        return Err(Error::new(
++            ErrorKind::NotFound,
++            t!("lsp-autohotkey-node", url = GUIDE),
++        ));
++    };
++    Ok(Resolved {
++        program: node,
++        args: vec![script.display().to_string(), "--stdio".to_owned()],
++        server: Some(Arc::clone(server)),
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// 在临时目录中创建服务器脚本，返回其路径。
++    fn write_script(dir: &Path) -> PathBuf {
++        let script = dir.join(SCRIPT);
++        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
++        std::fs::write(&script, b"// server").unwrap();
++        script
++    }
++
++    #[test]
++    fn script_is_found_in_the_winc_install_and_vscode_extensions() {
++        let root = std::env::temp_dir().join(format!("winc-ahk2-lsp-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let install = root.join("winc-lsp").join(PACKAGE);
++        let home = root.join("home");
++
++        let installed = write_script(&install);
++        assert_eq!(
++            script_in(Some(&install), Some(&home)),
++            Some(installed.clone())
++        );
++        // Winc 配置目录中的安装优先于 VS Code 扩展。
++        let extension = write_script(
++            &home
++                .join(".vscode")
++                .join("extensions")
++                .join("thqby.vscode-autohotkey2-lsp-3.2.0"),
++        );
++        assert_eq!(script_in(Some(&install), Some(&home)), Some(installed));
++        // 未安装到配置目录时用 VS Code 扩展，版本号高的优先。
++        assert_eq!(script_in(None, Some(&home)), Some(extension.clone()));
++        write_script(
++            &home
++                .join(".vscode")
++                .join("extensions")
++                .join("thqby.vscode-autohotkey2-lsp-3.10.0"),
++        );
++        assert_eq!(script_in(None, Some(&home)), Some(extension));
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn script_is_missing_without_an_install() {
++        let root = std::env::temp_dir().join(format!("winc-ahk2-none-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        std::fs::create_dir_all(&root).unwrap();
++        assert_eq!(script_in(Some(&root), Some(&root)), None);
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
++    /// `lsp_command` 把 AutoHotkey v2 解析为：`PATH` 中的 `node` 运行安装目录下的服务器脚本，
++    /// 参数以 `--stdio` 结尾。本机没有安装服务器时跳过。
++    #[test]
++    fn lsp_command_runs_the_installed_script_with_node() {
++        let Some(script) = script() else {
++            return;
++        };
++        let root = std::env::temp_dir().join(format!("winc-ahk2-node-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let bin = root.join("bin");
++        std::fs::create_dir_all(&bin).unwrap();
++        let node = bin.join(if cfg!(windows) { "node.exe" } else { "node" });
++        winc_backend::testing::write_script(&node, "#!/bin/sh\nexit 0\n");
++        let shell = Shell::with_vars(vec![("PATH".into(), bin.into_os_string())]);
++        let servers = winc_config::plugin::Servers::new(winc_config::plugin::builtin_servers());
++        let command = shell
++            .lsp_command(&servers, "autohotkey", &root, None)
++            .unwrap();
++        assert_eq!(command.get_program(), node);
++        let args: Vec<_> = command
++            .get_args()
++            .map(|arg| arg.to_string_lossy().into_owned())
++            .collect();
++        assert_eq!(args, [script.display().to_string(), "--stdio".to_owned()]);
++        std::fs::remove_dir_all(root).unwrap();
++    }
++}
+diff --git a/crates/winc-i18n/locales/en-US/lsp.ftl b/crates/winc-i18n/locales/en-US/lsp.ftl
+index 7f1a7d1a2..8a13bd197 100644
+--- a/crates/winc-i18n/locales/en-US/lsp.ftl
++++ b/crates/winc-i18n/locales/en-US/lsp.ftl
+@@ -88,6 +88,8 @@ lsp-rename-unavailable = The language server can’t rename the symbol at this p
+ lsp-edit-failed = Could not apply the edits from the language server
+ 
+ lsp-missing-local = Not found on this machine’s login PATH · { $servers }
++lsp-autohotkey-missing = The AutoHotkey v2 language server was not found. Install it into { $dir } (see { $url }), or set a server command for autohotkey in lsp.commands.
++lsp-autohotkey-node = The AutoHotkey v2 language server runs on Node.js, but node was not found on PATH (see { $url }).
+ lsp-missing-wsl = Not found in WSL distribution “{ $distro }” · { $servers }
+ lsp-missing-ssh = Not found on SSH host “{ $host }” · { $servers }
+ lsp-status-crashed = { $server } · Stopped
+diff --git a/crates/winc-i18n/locales/zh-CN/lsp.ftl b/crates/winc-i18n/locales/zh-CN/lsp.ftl
+index 940761966..bb90b31e5 100644
+--- a/crates/winc-i18n/locales/zh-CN/lsp.ftl
++++ b/crates/winc-i18n/locales/zh-CN/lsp.ftl
+@@ -79,6 +79,8 @@ lsp-rename-unavailable = 语言服务器无法重命名此位置的符号
+ lsp-edit-failed = 无法应用语言服务器返回的修改
+ 
+ lsp-missing-local = 在本机登录环境的 PATH 中未找到 { $servers }
++lsp-autohotkey-missing = 未找到 AutoHotkey v2 语言服务器。请把它安装到 { $dir }（见 { $url }），或在 lsp.commands 中为 autohotkey 写出服务器命令。
++lsp-autohotkey-node = AutoHotkey v2 语言服务器由 Node.js 运行：未在 PATH 中找到 node（见 { $url }）。
+ lsp-missing-wsl = 在 WSL 发行版「{ $distro }」中未找到 { $servers }
+ lsp-missing-ssh = 在 SSH 主机「{ $host }」上未找到 { $servers }
+ lsp-status-crashed = { $server } · 已停止
+diff --git a/crates/winc-lsp/src/server.rs b/crates/winc-lsp/src/server.rs
+index d3b13bc6c..a52fe234b 100644
+--- a/crates/winc-lsp/src/server.rs
++++ b/crates/winc-lsp/src/server.rs
+@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
+ pub fn language_id<'a>(language: &'a str, file: &Path) -> &'a str {
+     match language {
+         "tsx" => "typescriptreact",
++        // thqby 的 AutoHotkey v2 服务器以 `ahk2` 标识这种语言的文档。
++        "autohotkey" => "ahk2",
+         "javascript"
+             if file
+                 .extension()

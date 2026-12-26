@@ -1,0 +1,187 @@
+From 41b197500776b2bc75ff265d14697095685cb3a4 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:07:00 +0800
+Subject: [PATCH 19/27] fix(ai): give every terminal tab the bridge environment
+
+---
+ FORK.md                              |  5 ++--
+ crates/winc-app/src/app/ai/bridge.rs | 25 +++++++++++-----
+ crates/winc-app/src/app/ai/tests.rs  | 45 +++++++++++++---------------
+ crates/winc-app/src/app/terminal.rs  |  6 ++--
+ 4 files changed, 45 insertions(+), 36 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index 9295d9926..f90bd124b 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -31,6 +31,7 @@
+ | `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
+ | `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
+ | `fix(ai): return to the edited tab when a proposal finishes` | 接受/拒绝/丢弃提案后切回被修改的文档：`Editor::bring` 只把文档放进前台窗格的标签、不切换活动标签（多标签时关闭排在最后的差异标签会把活动标签留在相邻文档上），改用 `activate_tab` | `crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/tests.rs` |
++| `fix(ai): give every terminal tab the bridge environment` | 内置终端的每个标签都带 `WINC_AI_DIR` / `WINC_AI_ROOT`（此前只有 `openAiTerminal` 打开的标签带，普通终端里启动的 pi 拿不到上下文）：`bridge_env` 在 `new_terminal_tab_with` 里统一注入，`openAiTerminal` 只负责自动输入 `pi` 回车 | `crates/winc-app/src/app/ai/bridge.rs`、`crates/winc-app/src/app/terminal.rs`、`crates/winc-app/src/app/ai/tests.rs` |
+ 
+ 
+ ## AI：行内编辑与内置终端中的 pi
+@@ -49,10 +50,10 @@
+ 
+ ### 在终端中运行 pi（`openAiTerminal` 命令）
+ 
+-- 命令面板执行「在内置终端中打开 AI（pi）」（`openAiTerminal`；无默认快捷键）。在新终端标签里按回车键运行 `pi`，标签带着环境变量 `WINC_AI_DIR`（会话目录）与 `WINC_AI_ROOT`（工作区根，若存在）。`winc-pty` 的白名单放行 `WINC_AI_*` 前缀（其余 `WINC_*` 仍过滤）。
++- 内置终端的**每个**标签都带环境变量 `WINC_AI_DIR`（本窗口的会话目录）与 `WINC_AI_ROOT`（工作区根，若存在），所以在任意内置终端里启动的 `pi` 都能读到上下文。命令面板的「在内置终端中打开 AI（pi）」（`openAiTerminal`；无默认快捷键）只是额外在新标签里自动输入 `pi` 回车（工作目录取工作区根或当前文件目录）。`winc-pty` 的白名单放行 `WINC_AI_*` 前缀（其余 `WINC_*` 仍过滤）。
+ - 会话目录：`%TEMP%/winc-ai/<pid>-<序号>/`（每个窗口一个）。Winc 在后台每 ≥200ms 检查一次上下文指纹，变化时写 `context.json`（临时文件 + 改名）：`workspace`（无目录时为 `null`）、`folders`、`active`（`path` / `name` / `language` / `dirty` / `revision` / `cursor{line,column}` / `selection{text,start,end}|null`，都从 1 起）、`open`（打开的文本文件 / 未命名标签，含 `dirty`、`active`）。
+ - 提案通道：pi 插件往 `proposals/<id>.json` 写 `{"id":…, "file":"可选，绝对路径或相对工作区根", "edits":[{"find","replace"}]}`；Winc 扫描（≥200ms 一次）后走与行内编辑**同一条**确认流程（`file` 省略则用当前文档，未打开的文档报错），并把结果写入 `results/<id>.json`：`previewing` → `applied` / `rejected` / `error`（含说明）。同一时刻只允许一份提案，冲突时报 `ai-inline-busy`。
+-- pi 端插件在 `~/.pi/agent/extensions/winc-bridge.ts`（全局扩展；由 pi 的会话插件机制加载）。**没有 `WINC_AI_DIR` 时不注册任何东西**，普通终端里的 pi 行为不变。功能：`before_agent_start` 把上下文快照附到系统提示，并提供 `winc_context`（实时读 `context.json`）与 `winc_propose_edits`（写提案并等待确认结果，最长等 60 秒）两个工具，以及 `/winc` 命令显示上下文。
++- pi 端插件在 `~/.pi/agent/extensions/winc-bridge.ts`（全局扩展；由 pi 的会话插件机制加载）。**没有 `WINC_AI_DIR` 时不注册任何东西**（Winc 之外的终端里的 pi 行为不变）。功能：`before_agent_start` 把上下文快照附到系统提示，并提供 `winc_context`（实时读 `context.json`）与 `winc_propose_edits`（写提案并等待确认结果，最长等 60 秒）两个工具，以及 `/winc` 命令显示上下文。
+ - 边界情况：没有打开工作区（`workspace: null`，终端 cwd 取当前文件所在目录，否则主目录）；未命名文档（`path: null`）；目录外的单个文件照常工作；远端主机上的目录不做 AI 终端的 cwd（回退到本机目录）。
+ 
+ ## 跟随上游
+diff --git a/crates/winc-app/src/app/ai/bridge.rs b/crates/winc-app/src/app/ai/bridge.rs
+index fb790ba01..731a68f6f 100644
+--- a/crates/winc-app/src/app/ai/bridge.rs
++++ b/crates/winc-app/src/app/ai/bridge.rs
+@@ -54,16 +54,30 @@ pub(in crate::app) struct Bridge {
+ }
+ 
+ impl App {
+-    /// 打开内置终端并运行 pi：新标签带着会话目录的环境变量，起来以后输入 `pi` 回车。
++    /// 打开内置终端并运行 pi：在新标签里自动输入 `pi` 回车。
+     ///
+-    /// 没有打开目录时在新标签的默认目录中运行；有当前文件时以它所在的目录为工作目录。
++    /// 会话目录的环境变量由每个终端标签都带上（见 [`App::bridge_env`]），这个命令只是额外
++    /// 把 `pi` 敲进去。没有打开目录时在新标签的默认目录中运行；有当前文件时以它所在的目录
++    /// 为工作目录。
+     pub(in crate::app) fn open_ai_terminal(&mut self) {
+         if !self.terminal_enabled() {
+             self.flash(t!("terminal-module-disabled"));
+             return;
+         }
+         let dir = self.bridge_dir();
+-        self.ai.bridge.dir = Some(dir.clone());
++        let cwd = self.ai_terminal_cwd(&dir);
++        // 标签起来以后先写给它的输入：运行 `pi` 并回车。
++        self.terminal.pending_input = Some(b"pi\r".to_vec());
++        self.new_terminal_tab_in(os_bytes(cwd.as_os_str()));
++    }
++
++    /// 返回新终端标签要带的会话环境变量：确保窗口的会话目录存在，并设好 `WINC_AI_DIR`（打开的
++    /// 目录在本机时还有 `WINC_AI_ROOT`）。
++    ///
++    /// 每个内置终端标签都带上它：无论在哪个终端里启动 pi，扩展都能读到上下文并提出修改；
++    /// 没有运行 pi 的终端只是多了两个环境变量。
++    pub(in crate::app) fn bridge_env(&mut self) -> Vec<(Vec<u8>, Vec<u8>)> {
++        let dir = self.bridge_dir();
+         self.write_bridge_context();
+         let mut env = vec![(b"WINC_AI_DIR".to_vec(), os_bytes(dir.as_os_str()))];
+         if let Some(root) = self
+@@ -73,10 +87,7 @@ impl App {
+         {
+             env.push((b"WINC_AI_ROOT".to_vec(), os_bytes(root.as_os_str())));
+         }
+-        let cwd = self.ai_terminal_cwd(&dir);
+-        // 标签起来以后先写给它的输入：运行 `pi` 并回车。
+-        self.terminal.pending_input = Some(b"pi\r".to_vec());
+-        self.new_terminal_tab_env(os_bytes(cwd.as_os_str()), None, env);
++        env
+     }
+ 
+     /// 返回窗口的会话目录，没有时创建（连同 `proposals/` 与 `results/`）。
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+index 2b6070fa0..801354177 100644
+--- a/crates/winc-app/src/app/ai/tests.rs
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -605,11 +605,11 @@ fn pi_extension() -> Option<(PathBuf, PathBuf)> {
+     (extension.is_file() && loader.is_file()).then_some((extension, loader))
+ }
+ 
+-/// 在内置终端中打开 AI 会话：`want_env` 与 `want` 一一对应，只有 AI 那个标签的位置带
+-/// `WINC_AI_DIR` / `WINC_AI_ROOT`，并且它起来以后先输入 `pi` 回车；先前排队或之后新建的普通
+-/// 标签都没有这些变量（注入只作用于这一个标签）。
++/// 每个新建的终端标签都带会话目录的环境变量（`WINC_AI_DIR`，有本地工作区时还有
++/// `WINC_AI_ROOT`），所以在任意内置终端里启动的 pi 都能读到上下文；「在内置终端中打开 AI（pi）」
++/// 只是额外把 `pi` 敲进去。先前已经排队的标签不改。
+ #[test]
+-fn ai_terminal_env_is_queued_for_its_own_tab_only() {
++fn every_terminal_tab_carries_the_bridge_environment() {
+     // 有工作区时：终端进入工作区根，并注入 WINC_AI_ROOT。
+     let dir = std::env::temp_dir().join(format!("winc-ai-terminal-{}", std::process::id()));
+     let _ = std::fs::remove_dir_all(&dir);
+@@ -626,25 +626,23 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
+     // 先有一个普通的待建标签（例如恢复现场时排队的）。
+     app.terminal.want.push(Vec::new());
+ 
++    let env_of = |env: &[(Vec<u8>, Vec<u8>)], key: &[u8]| -> Option<String> {
++        env.iter()
++            .find(|(k, _)| k == key)
++            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
++    };
++
+     app.open_ai_terminal();
+-    let has = |env: &[(Vec<u8>, Vec<u8>)], key: &[u8]| env.iter().any(|(k, _)| k == key);
+     {
+         let t = &app.terminal;
+         assert_eq!(t.want.len(), 2);
+         assert_eq!(t.want_env.len(), 2, "want_env 与 want 一一对应");
+-        assert!(t.want_env[0].is_empty(), "先排队的普通标签没有 AI 变量");
+-        let env = &t.want_env[1];
+-        let dir = env
+-            .iter()
+-            .find(|(k, _)| k == b"WINC_AI_DIR")
+-            .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+-            .expect("AI 标签应带 WINC_AI_DIR");
++        assert!(t.want_env[0].is_empty(), "先前排队的标签不改");
++        let dir = env_of(&t.want_env[1], b"WINC_AI_DIR").expect("终端标签应带 WINC_AI_DIR");
+         assert!(dir.contains("winc-ai"), "{dir}");
+         assert_eq!(
+-            env.iter()
+-                .find(|(k, _)| k == b"WINC_AI_ROOT")
+-                .map(|(_, v)| v.clone()),
+-            Some(root.to_str().unwrap().as_bytes().to_vec()),
++            env_of(&t.want_env[1], b"WINC_AI_ROOT"),
++            Some(root.to_str().unwrap().to_owned()),
+             "WINC_AI_ROOT 应是工作区根"
+         );
+         assert_eq!(
+@@ -655,19 +653,16 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
+         assert_eq!(t.pending_input.as_deref(), Some(&b"pi\r"[..]));
+     }
+ 
+-    // 再新建一个普通标签：want_env 补空，AI 变量仍只在第 2 个位置。
++    // 普通的终端标签（按 Ctrl+`、拆分终端等）也带同样的环境变量。
+     app.new_terminal_tab();
+     let t = &app.terminal;
+     assert_eq!(t.want_env.len(), 3);
+-    assert!(t.want_env[2].is_empty(), "之后新建的普通标签没有 AI 变量");
+-    assert!(has(&t.want_env[1], b"WINC_AI_DIR"));
+-    assert!(
+-        t.want_env
+-            .iter()
+-            .filter(|env| has(env, b"WINC_AI_DIR"))
+-            .count()
+-            == 1
++    assert_eq!(
++        env_of(&t.want_env[2], b"WINC_AI_DIR"),
++        env_of(&t.want_env[1], b"WINC_AI_DIR"),
++        "普通标签与 AI 标签用同一个会话目录"
+     );
++    assert!(env_of(&t.want_env[2], b"WINC_AI_ROOT").is_some());
+     let _ = std::fs::remove_dir_all(&dir);
+ }
+ 
+diff --git a/crates/winc-app/src/app/terminal.rs b/crates/winc-app/src/app/terminal.rs
+index 257be16f2..2f650cb97 100644
+--- a/crates/winc-app/src/app/terminal.rs
++++ b/crates/winc-app/src/app/terminal.rs
+@@ -843,9 +843,11 @@ impl App {
+         self.new_terminal_tab_with(cwd, None);
+     }
+ 
+-    /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。
++    /// 在 `cwd` 用 `shell` 新建一个终端标签（`None` 是默认 shell）。标签带上窗口的会话环境
++    /// 变量（见 [`App::bridge_env`]），在里面启动的 pi 能读到 Winc 的上下文。
+     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
+-        self.new_terminal_tab_env(cwd, shell, Vec::new());
++        let env = self.bridge_env();
++        self.new_terminal_tab_env(cwd, shell, env);
+     }
+ 
+     /// 在 `cwd` 用 `shell` 新建一个终端标签，启动时带上额外的环境变量 `env`（`None` 的 shell 是

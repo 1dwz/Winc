@@ -1,0 +1,81 @@
+From 9ac22badf13229261b60a72bdd29a4bb93a8cb3c Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:50:05 +0800
+Subject: [PATCH 07/27] docs: describe the installer artifacts and how to
+ install them
+
+---
+ FORK.md | 45 +++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 39 insertions(+), 6 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index ac0cac09b..b8ccc97d2 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -21,6 +21,7 @@
+ | `feat(lsp): add AutoHotkey v2 language server support` | 接入 thqby/vscode-autohotkey2-lsp：补全、诊断（语法检查）、悬停等；找不到时的安装提示 | `crates/winc-lsp/src/{server,lib}.rs`、`crates/winc-editor/src/tools/shell/lsp.rs`、`.../lsp/autohotkey.rs`、`crates/winc-config/src/files.rs`、`locales/*/lsp.ftl` |
+ | `feat: remove the in-app update mechanism` | 删掉应用自更新（检查、下载、安装、Sparkle、状态栏提示、设置页、`update.autoCheck` 配置项）；插件更新保留 | `crates/winc-app/src/updates*`（删除）、`macos/updates.rs`（删除）、`winc-app` 的设置/状态栏/winc.rs、`winc-layout/src/settings/*`、`winc-config/src/config*`、`locales/*/{settings,workspace}.ftl` |
+ | `build: add the cloud build workflow` | GitHub Actions 云端编译 Windows 可执行文件 | `.github/workflows/ahk-build.yml` |
++| `build: package NSIS and MSI installers in the cloud build` | 云端同时产出未签名的 NSIS 安装包与 MSI | `.github/workflows/ahk-build.yml` |
+ | `docs: document the fork workflow` | 本文件与 rebase 脚本 | `FORK.md`、`scripts/upstream-rebase.ps1` |
+ 
+ ## 跟随上游
+@@ -56,20 +57,52 @@ rebase 完成后在云端验证（见下）：`Format` 与 `Build` 两个 job 
+ 
+ ## 云端编译（GitHub Actions）
+ 
+-本机不编译，用 fork 上的 `.github/workflows/ahk-build.yml`（`workflow_dispatch` 手动触发）：
++本机不编译，用 fork（`1dwz/Winc`）上的 `.github/workflows/ahk-build.yml`（`workflow_dispatch` 手动触发）：
+ 
+ ```powershell
+ $env:GH_TOKEN = $env:GITHUB_PAT
+-gh workflow run ahk-build.yml -R <owner>/Winc --ref ahk-support -f profile=release
+-gh run watch -R <owner>/Winc <run-id> --exit-status
+-gh run download -R <owner>/Winc <run-id> -n winc-windows-x64-release -D ..\cloudbuild-downloads\winc
++gh workflow run ahk-build.yml -R 1dwz/Winc --ref ahk-support -f profile=release
++gh run watch -R 1dwz/Winc <run-id> --exit-status
++gh run download -R 1dwz/Winc <run-id> -n winc-windows-x64-release -D ..\cloudbuild-downloads\winc-installer
+ ```
+ 
+-产物：`winc.exe`、`winc-pty.exe`（`debug` 配置产物带 `-debug` 后缀的 artifact 名）。
++产物（`profile=release` 时）：
++
++| 文件 | 说明 |
++| --- | --- |
++| `Winc-<版本>-windows-x64-setup.exe` | NSIS 安装包（与上游同名，**未签名**） |
++| `Winc-<版本>-windows-x64.msi` | MSI（未签名） |
++| `winc.exe`、`winc-pty.exe` | 未打包的可执行文件 |
++
++`profile=debug` 只出 `winc.exe`/`winc-pty.exe`（artifact 名 `winc-windows-x64-debug`）。
++版本号沿用上游 `VERSION`（当前 0.3.1030，与上游同名，区分靠哈希）：云端产物 `winc.exe` 的 SHA-256
++在 run 日志里（`Stage the artifacts` 步）。
++
++### 安装 / 替换已装的原版
++
++安装包与上游原版同一套 NSIS 脚本，默认目录就是上游的 `%LOCALAPPDATA%\Programs\winc`（读
++`HKCU\Software\DEEIX\winc\InstallDir`），静默安装会直接覆盖原有文件并保留用户之前选择的
++右键菜单 / 文件类型选项，并写入 `winc-installation` = `nsis`：
++
++```powershell
++# 装前先关掉正在运行的 winc；确认要覆盖的"原版"已备份（可选）
++Start-Process .\Winc-0.3.1030-windows-x64-setup.exe -ArgumentList '/S' -Wait -PassThru   # ExitCode 0
++Get-FileHash "$env:LOCALAPPDATA\Programs\winc\winc.exe" -Algorithm SHA256   # 应等于 dist/winc.exe 的哈希
++```
++
++- 未签名：双击会有 SmartScreen 提示（“仍要运行”），静默 `/S` 不受影响；官方签名版与官方更新源
++  与此 fork 无关。
++- 回滚：备份原安装目录（例如 `cloudbuild-downloads/winc-original-0.3.1030`）后覆盖回去，或直接重装
++  上游 `Winc-0.3.1030-windows-x64-setup.exe`（运行 `uninstall.exe /S` 可卸载）。
++
++### 说明
+ 
+ - 工具链由 `rust-toolchain.toml` 决定（`rustup toolchain install` 安装）；依赖缓存由
+   `Swatinem/rust-cache@v2` 恢复，第二次跑明显更快。
+-- 不需要上游的 release 密钥：不上传发布包、不签名，只出可执行文件。
++- 打包直接跑上游 `release/windows/package.ps1 -Phase installers`：没有配置签名证书，`sign.ps1`
++  直接返回（所以未签名）；WSL 离线支持用的 `winc-server-Linux-x86_64` 取自上游同版本（未发布时取
++  latest）release 资产；`conpty.dll`/`OpenConsole.exe` 由 `release/windows/conpty.ps1` 从 NuGet 取；
++  `build-config.json` 只写 `version`/`msiVersion`（上游 `config.mjs` 还要求更新签名私钥，fork 没有也不需要）。
+ - 不要把上游的 `ci.yml` / `release*.yml` 当成本 fork 的构建入口：前者只在 `dev`/PR 触发，
+   后者依赖 release environment 的私钥。
+ - **fork 的 `dev` 上多一个只含 `ahk-build.yml` 的提交**：`workflow_dispatch` 只认默认分支上已注册的

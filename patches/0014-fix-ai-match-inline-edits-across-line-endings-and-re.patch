@@ -1,0 +1,512 @@
+From ad2cbb717171edd918fe2fb6759b7859f4c73775 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:04:39 +0800
+Subject: [PATCH 14/27] fix(ai): match inline edits across line endings and
+ retry unusable replies
+
+---
+ FORK.md                                  |   1 +
+ crates/winc-app/src/app/ai.rs            |  54 +++++++--
+ crates/winc-app/src/app/ai/tests.rs      | 133 +++++++++++++++++++++++
+ crates/winc-editor/src/tools/ai.rs       |  91 ++++++++++++++--
+ crates/winc-editor/src/tools/ai/tests.rs |  58 ++++++++++
+ crates/winc-i18n/locales/en-US/ai.ftl    |   2 +-
+ crates/winc-i18n/locales/zh-CN/ai.ftl    |   2 +-
+ 7 files changed, 320 insertions(+), 21 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index 189be4293..1086eaf49 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -26,6 +26,7 @@
+ | `perf(lsp): cap the AutoHotkey server's V8 young generation` | 给 `node` 加 `--max-semi-space-size=1`，AHK 服务器进程 82MB → 69MB | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs` |
+ | `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
+ | `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
++| `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
+ 
+ ## AI：行内编辑与内置终端中的 pi
+ 
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+index 2fd2f6919..2a35cedfb 100644
+--- a/crates/winc-app/src/app/ai.rs
++++ b/crates/winc-app/src/app/ai.rs
+@@ -55,6 +55,10 @@ enum Inline {
+         doc: DocumentId,
+         /// 取消正在运行的 `curl`。
+         cancel: Cancel,
++        /// 用户提交的指示；回答不能用时要带回去让模型重答。
++        instruction: String,
++        /// 是第几次尝试（从 0 起）：第一次的回答不能用时带拒因重答一次。
++        attempt: u8,
+     },
+     /// 已有提案，差异标签打开着等待确认。
+     Proposal(Proposal),
+@@ -128,6 +132,20 @@ impl App {
+             self.flash(t!("ai-inline-need-instruction"));
+             return;
+         }
++        self.begin_inline_request(doc, instruction, None, 0);
++    }
++
++    /// 向模型发送一次行内编辑请求（`attempt` 为第几次尝试）。
++    ///
++    /// `repair` 是上一次回答及其不能用的原因：附在输入后面让模型重答一次。未设置模型、文档
++    /// 已不可编辑或文档已关闭时说明原因并返回。
++    fn begin_inline_request(
++        &mut self,
++        doc: DocumentId,
++        instruction: &str,
++        repair: Option<(&str, &str)>,
++        attempt: u8,
++    ) {
+         let Some(endpoint) = Endpoint::from_config(&self.config) else {
+             let action = NoticeAction::ShowSetting(Setting::AiModel);
+             self.notify_with(NoticeKind::Warning, t!("ai-inline-unset"), action);
+@@ -136,7 +154,10 @@ impl App {
+         let Some(context) = self.inline_context(doc, instruction) else {
+             return;
+         };
+-        let (system, input) = ai::inline_request(&context);
++        let (system, mut input) = ai::inline_request(&context);
++        if let Some((reply, reason)) = repair {
++            input = ai::inline_repair(&input, reply, reason);
++        }
+         let id = self.ai.next;
+         self.ai.next += 1;
+         let cancel = Cancel::default();
+@@ -144,6 +165,8 @@ impl App {
+             id,
+             doc,
+             cancel: cancel.clone(),
++            instruction: instruction.to_owned(),
++            attempt,
+         });
+         let sender = self.ai.results.0.clone();
+         self.spawn_blocking_then(UserEvent::AiInline, move || {
+@@ -176,7 +199,8 @@ impl App {
+             if take < to - from {
+                 text.push_str("\n[selection truncated]");
+             }
+-            text
++            // 发给模型的文字统一用 LF：模型在 JSON 里通常只写 `\n`。
++            text.replace("\r\n", "\n")
+         } else {
+             String::new()
+         };
+@@ -185,8 +209,9 @@ impl App {
+             let (last, _) = text.pos_to_line_col(to.saturating_sub(1).max(from));
+             (first + 1, last + 1)
+         });
++        let normalize = |text: String| text.replace("\r\n", "\n");
+         let (content, excerpt) = if end <= ai::INLINE_CONTENT_LIMIT {
+-            (text.substring(0, end), None)
++            (normalize(text.substring(0, end)), None)
+         } else {
+             // 长文件只发送选区起点或光标附近的窗口。
+             let anchor = selection_lines.map_or(cursor_line, |(first, _)| first - 1);
+@@ -200,7 +225,10 @@ impl App {
+             } else {
+                 text.line_start(last)
+             };
+-            (text.substring(start, stop), Some((first + 1, last)))
++            (
++                normalize(text.substring(start, stop)),
++                Some((first + 1, last)),
++            )
+         };
+         Some(InlineContext {
+             name: document.name().into_owned(),
+@@ -229,12 +257,17 @@ impl App {
+         }
+     }
+ 
+-    /// 处理第 `id` 次请求的回答：已取消或已有新请求时丢弃；否则打开差异标签等待确认。
++    /// 处理第 `id` 次请求的回答：已取消或已有新请求时丢弃；回答不能用时带拒因重答一次；
++    /// 否则打开差异标签等待确认。
+     fn inline_replied(&mut self, id: u64, result: Result<String, (String, bool)>) {
+-        let doc = match &self.ai.inline {
++        let (doc, instruction, attempt) = match &self.ai.inline {
+             Some(Inline::Requesting {
+-                id: current, doc, ..
+-            }) if *current == id => *doc,
++                id: current,
++                doc,
++                instruction,
++                attempt,
++                ..
++            }) if *current == id => (*doc, instruction.clone(), *attempt),
+             _ => return,
+         };
+         self.ai.inline = None;
+@@ -255,6 +288,11 @@ impl App {
+         };
+         match self.propose_inline(doc, &reply) {
+             Ok(()) => {}
++            // 第一次的回答不能用：把回答和拒因告诉模型，让它重答一次。
++            Err(message) if attempt == 0 => {
++                self.begin_inline_request(doc, &instruction, Some((&reply, &message)), 1);
++                return;
++            }
+             Err(message) => self.notify(NoticeKind::Warning, message),
+         }
+         self.relayout();
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+index ba915cb23..f3660900d 100644
+--- a/crates/winc-app/src/app/ai/tests.rs
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -39,6 +39,8 @@ fn reply(app: &mut App, doc: DocumentId, reply: &str) {
+         id,
+         doc,
+         cancel: Cancel::default(),
++        instruction: "test".into(),
++        attempt: 0,
+     });
+     app.inline_replied(id, Ok(reply.to_owned()));
+ }
+@@ -614,3 +616,134 @@ fn ai_terminal_env_is_queued_for_its_own_tab_only() {
+     );
+     let _ = std::fs::remove_dir_all(&dir);
+ }
++
++/// 文件是 CRLF、模型在 JSON 里写 LF（最常见的失败）：照样找到并应用，文档保持 CRLF；
++/// 发给模型的上下文统一是 LF。
++#[test]
++fn crlf_document_accepts_lf_find_and_keeps_its_line_endings() {
++    const CRLF: &str = "let a = 1;\r\nlet b = 2;\r\n";
++    let (mut app, id) = app_with("main.rs", CRLF);
++    let context = app.inline_context(id, "x").unwrap();
++    assert!(!context.content.contains('\r'), "{:?}", context.content);
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;\nlet b = 2;","replace":"let a = 10;\nlet b = 20;"}]}"#,
++    );
++    assert!(app.inline_proposal_active());
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\r\nlet b = 20;\r\n");
++}
++
++/// 用本地假的 Chat Completions 服务器跑完整请求：第一次回答的原文找不到，Winc 把被拒的回答
++/// 与拒因带回让模型重答一次，第二次可用的修改进入差异确认。
++#[test]
++fn unusable_reply_is_retried_once_with_the_reason() {
++    use std::io::{BufRead, BufReader, Read, Write};
++    use std::net::TcpListener;
++    use std::time::{Duration, Instant};
++
++    use winc_config::AiProtocol;
++
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    listener.set_nonblocking(true).unwrap();
++    let port = listener.local_addr().unwrap().port();
++    let replies = [
++        r#"{"edits":[{"find":"NOT IN THE FILE","replace":"x"}]}"#,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    ];
++    let server = std::thread::spawn(move || {
++        let mut requests: Vec<String> = Vec::new();
++        for reply in replies {
++            let deadline = Instant::now() + Duration::from_secs(20);
++            let stream = loop {
++                match listener.accept() {
++                    Ok((stream, _)) => break Some(stream),
++                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
++                        if Instant::now() >= deadline {
++                            break None;
++                        }
++                        std::thread::sleep(Duration::from_millis(20));
++                    }
++                    Err(_) => break None,
++                }
++            };
++            let Some(mut stream) = stream else { break };
++            stream.set_nonblocking(false).unwrap();
++            let mut reader = BufReader::new(stream.try_clone().unwrap());
++            let mut length = 0usize;
++            let mut expect = false;
++            let mut line = String::new();
++            loop {
++                line.clear();
++                reader.read_line(&mut line).unwrap();
++                if line.trim().is_empty() {
++                    break;
++                }
++                let lower = line.to_ascii_lowercase();
++                if let Some(value) = lower.strip_prefix("content-length:") {
++                    length = value.trim().parse().unwrap_or(0);
++                }
++                if lower.starts_with("expect:") {
++                    expect = true;
++                }
++            }
++            if expect {
++                stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
++                stream.flush().unwrap();
++            }
++            let mut body = vec![0u8; length];
++            reader.read_exact(&mut body).unwrap();
++            requests.push(String::from_utf8_lossy(&body).into_owned());
++            let payload = Json::object([(
++                "choices",
++                Json::Array(vec![Json::object([(
++                    "message",
++                    Json::object([("content", Json::String(reply.to_owned()))]),
++                )])]),
++            )])
++            .compact();
++            let response = format!(
++                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
++                payload.len(),
++                payload
++            );
++            stream.write_all(response.as_bytes()).unwrap();
++            stream.flush().unwrap();
++        }
++        requests
++    });
++
++    let config = Config {
++        ai_protocol: Some(AiProtocol::ChatCompletions),
++        ai_base_url: Some(format!("http://127.0.0.1:{port}")),
++        ai_model: Some("m".into()),
++        ai_timeout: Some(10),
++        ..Config::default()
++    };
++    let mut editor = Editor::default();
++    let index = editor.open_untitled_with("main.rs", TWO_LINES);
++    let id = editor.documents[index].id;
++    let mut app = App::for_test(editor, config);
++
++    // 测试里后台任务同步执行：重答完成后提案已经打开。
++    app.start_inline_ai(id, "rename a");
++    assert!(app.inline_proposal_active(), "重答成功后应打开差异标签");
++    let requests = server.join().unwrap();
++    assert_eq!(requests.len(), 2, "应发出两次请求");
++    assert!(
++        !requests[0].contains("rejected and NOT applied"),
++        "第一次是原始请求：{}",
++        requests[0]
++    );
++    assert!(
++        requests[1].contains("rejected and NOT applied")
++            && requests[1].contains("Reason: ")
++            && requests[1].contains("NOT IN THE FILE"),
++        "第二次应带上被拒的回答和拒因：{}",
++        requests[1]
++    );
++
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
++}
+diff --git a/crates/winc-editor/src/tools/ai.rs b/crates/winc-editor/src/tools/ai.rs
+index 925b1a01a..4ed4a2b9d 100644
+--- a/crates/winc-editor/src/tools/ai.rs
++++ b/crates/winc-editor/src/tools/ai.rs
+@@ -485,22 +485,23 @@ fn strip_reply(reply: &str) -> &str {
+ 
+ /// 把 `edits` 依次应用到 `text`，返回新文本；按原文顺序替换，各处的范围不得重叠。
+ ///
++/// 原文 `find` 里的换行先按原样找，找不到或找到多处时再试另一种换行（模型常把文件里的
++/// CRLF 写成 LF，反之亦然）；替换文字里的换行改成与实际匹配的文字一致的风格。
++///
+ /// # Errors
+ ///
+ /// 某条修改的原文没有出现、出现不止一次，或两处修改的范围重叠时返回 [`InlineError`]。
+ pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, InlineError> {
+-    let mut found: Vec<(usize, usize, &InlineEdit)> = Vec::with_capacity(edits.len());
++    let mut found: Vec<(usize, usize, String)> = Vec::with_capacity(edits.len());
+     for (i, edit) in edits.iter().enumerate() {
+         let n = i + 1;
+-        let mut at = text.match_indices(edit.find.as_str());
+-        let Some((start, _)) = at.next() else {
+-            return Err(InlineError::NotFound(n));
++        let (start, end) = match locate(text, &edit.find) {
++            Location::Unique(start, end) => (start, end),
++            Location::Several(count) => return Err(InlineError::Ambiguous(n, count)),
++            Location::None => return Err(InlineError::NotFound(n)),
+         };
+-        if at.next().is_some() {
+-            let count = text.match_indices(edit.find.as_str()).count();
+-            return Err(InlineError::Ambiguous(n, count));
+-        }
+-        found.push((start, start + edit.find.len(), edit));
++        let inserted = with_ending(&text[start..end], &edit.replace, text);
++        found.push((start, end, inserted));
+     }
+     let mut order: Vec<usize> = (0..found.len()).collect();
+     order.sort_by_key(|&i| found[i].0);
+@@ -512,12 +513,80 @@ pub fn apply_inline_edits(text: &str, edits: &[InlineEdit]) -> Result<String, In
+     // 从后往前替换，前面各处的偏移不受影响。
+     let mut out = text.to_owned();
+     for &i in order.iter().rev() {
+-        let (start, end, edit) = found[i];
+-        out.replace_range(start..end, &edit.replace);
++        let (start, end, inserted) = &found[i];
++        out.replace_range(*start..*end, inserted);
+     }
+     Ok(out)
+ }
+ 
++/// [`locate`] 的结果。
++enum Location {
++    /// 只出现一次：起止字节偏移。
++    Unique(usize, usize),
++    /// 出现不止一次（附次数）。
++    Several(usize),
++    /// 一种换行写法都找不到。
++    None,
++}
++
++/// 在 `text` 中定位 `find`：依次尝试原样、把 CRLF 换成 LF、把 LF 换成 CRLF 的写法，取第一个
++/// 恰好出现一次的；都没有恰好一次时，有出现多处的报多处的次数，否则是找不到。
++fn locate(text: &str, find: &str) -> Location {
++    let mut several = None;
++    let lf = find.replace("\r\n", "\n");
++    let crlf = lf.replace('\n', "\r\n");
++    let mut candidates: Vec<&str> = vec![find];
++    for candidate in [lf.as_str(), crlf.as_str()] {
++        if !candidates.contains(&candidate) {
++            candidates.push(candidate);
++        }
++    }
++    for candidate in candidates {
++        let count = text.match_indices(candidate).count();
++        if count == 1
++            && let Some(start) = text.find(candidate)
++        {
++            return Location::Unique(start, start + candidate.len());
++        }
++        if count > 1 && several.is_none() {
++            several = Some(count);
++        }
++    }
++    match several {
++        Some(count) => Location::Several(count),
++        None => Location::None,
++    }
++}
++
++/// 返回把 `replace` 插入到 `matched` 位置时该用的文字：换行换成与 `matched` 一致的风格；
++/// `matched` 没有换行时按整篇文档的主要换行风格（`text` 里哪一种多就用哪一种）。
++fn with_ending(matched: &str, replace: &str, text: &str) -> String {
++    let crlf = if matched.contains("\r\n") {
++        true
++    } else if matched.contains('\n') {
++        false
++    } else {
++        let lf = text.matches('\n').count();
++        let crlf = text.matches("\r\n").count();
++        crlf > 0 && crlf * 2 >= lf
++    };
++    let lf = replace.replace("\r\n", "\n");
++    match crlf {
++        true => lf.replace('\n', "\r\n"),
++        false => lf,
++    }
++}
++
++/// 返回让模型重答一次的输入：原输入后附上被拒的回答和拒因，要求给出改正后的 JSON。
++pub fn inline_repair(input: &str, reply: &str, reason: &str) -> String {
++    format!(
++        "{}\n\n---\nYour previous reply was rejected and NOT applied:\n{}\n\nReason: {}\nReply again with one corrected JSON object following the rules above.",
++        input.trim_end(),
++        reply.trim(),
++        reason.trim()
++    )
++}
++
+ /// 去掉推理模型写在正文开头的 `<think>…</think>` 段。
+ fn without_thinking(text: &str) -> &str {
+     let trimmed = text.trim_start();
+diff --git a/crates/winc-editor/src/tools/ai/tests.rs b/crates/winc-editor/src/tools/ai/tests.rs
+index 6c1cea0d7..8b6fa7498 100644
+--- a/crates/winc-editor/src/tools/ai/tests.rs
++++ b/crates/winc-editor/src/tools/ai/tests.rs
+@@ -192,3 +192,61 @@ fn inline_edits_report_missing_ambiguous_and_overlapping_find() {
+         Err(InlineError::Overlap)
+     );
+ }
++
++#[test]
++fn inline_edits_match_across_line_ending_styles() {
++    // 文件是 CRLF，模型在 JSON 里写的是 LF（常见）：仍然找到，并把替换文字写成 CRLF。
++    let crlf = "let a = 1;\r\nlet b = 2;\r\n";
++    let edits = [edit("let a = 1;\nlet b = 2;", "let a = 10;\nlet b = 20;")];
++    assert_eq!(
++        apply_inline_edits(crlf, &edits).unwrap(),
++        "let a = 10;\r\nlet b = 20;\r\n"
++    );
++
++    // 反过来：文件是 LF，模型写的是 CRLF。
++    let lf = "let a = 1;\nlet b = 2;\n";
++    let edits = [edit(
++        "let a = 1;\r\nlet b = 2;",
++        "let a = 10;\r\nlet b = 20;",
++    )];
++    assert_eq!(
++        apply_inline_edits(lf, &edits).unwrap(),
++        "let a = 10;\nlet b = 20;\n"
++    );
++
++    // 原文不跨行、文档是 CRLF：插入的多行文字按文档风格补成 CRLF。
++    let edits = [edit("let b = 2;", "let b = 2;\r\nlet c = 3;")];
++    assert_eq!(
++        apply_inline_edits(crlf, &edits).unwrap(),
++        "let a = 1;\r\nlet b = 2;\r\nlet c = 3;\r\n"
++    );
++
++    // 换行风格转换以后仍出现多处：报出现次数。
++    let twice = "a\r\na\r\na\r\na\r\n";
++    assert_eq!(
++        apply_inline_edits(twice, &[edit("a\na", "b")]),
++        Err(InlineError::Ambiguous(1, 2))
++    );
++}
++
++#[test]
++fn repair_input_appends_the_rejected_reply_and_reason() {
++    let out = inline_repair(
++        "<content>x</content>\nInstruction:\nfix\n",
++        " {\"edits\":[]} ",
++        "edit 1: not found",
++    );
++    assert!(
++        out.starts_with("<content>x</content>\nInstruction:\nfix"),
++        "{out}"
++    );
++    assert!(
++        out.contains("Your previous reply was rejected and NOT applied:\n{\"edits\":[]}"),
++        "{out}"
++    );
++    assert!(out.contains("Reason: edit 1: not found"), "{out}");
++    assert!(
++        out.ends_with("Reply again with one corrected JSON object following the rules above."),
++        "{out}"
++    );
++}
+diff --git a/crates/winc-i18n/locales/en-US/ai.ftl b/crates/winc-i18n/locales/en-US/ai.ftl
+index 40c8ce8e3..d3d765598 100644
+--- a/crates/winc-i18n/locales/en-US/ai.ftl
++++ b/crates/winc-i18n/locales/en-US/ai.ftl
+@@ -34,7 +34,7 @@ ai-inline-document-closed = The document to edit was closed
+ ai-inline-error-format = the reply is not the requested JSON
+ ai-inline-error-missing = edit { $n } lacks find or replace
+ ai-inline-error-empty-find = edit { $n } has an empty find
+-ai-inline-error-not-found = edit { $n }: the original text was not found in the file (it may have changed)
++ai-inline-error-not-found = edit { $n }: the original text was not found in the file (the text the model quoted does not match)
+ ai-inline-error-ambiguous = edit { $n }: the original text occurs { $count } times in the file
+ ai-inline-error-overlap = the proposed edits overlap
+ 
+diff --git a/crates/winc-i18n/locales/zh-CN/ai.ftl b/crates/winc-i18n/locales/zh-CN/ai.ftl
+index eb5634fed..803fa9a23 100644
+--- a/crates/winc-i18n/locales/zh-CN/ai.ftl
++++ b/crates/winc-i18n/locales/zh-CN/ai.ftl
+@@ -34,7 +34,7 @@ ai-inline-document-closed = 要修改的文档已关闭
+ ai-inline-error-format = 回答不是要求的 JSON
+ ai-inline-error-missing = 第 { $n } 处修改缺少 find 或 replace
+ ai-inline-error-empty-find = 第 { $n } 处修改的原文为空
+-ai-inline-error-not-found = 第 { $n } 处修改的原文在文件中找不到（文档可能已改动）
++ai-inline-error-not-found = 第 { $n } 处修改的原文在文件中找不到（模型引用的文字与文件不一致）
+ ai-inline-error-ambiguous = 第 { $n } 处修改的原文在文件中出现 { $count } 次，无法确定改哪一处
+ ai-inline-error-overlap = 模型给出的修改范围互相重叠
+ 

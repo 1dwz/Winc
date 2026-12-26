@@ -1,0 +1,24 @@
+From 80a9a7ed074fdb71f403dad7317b955d4c4d5f88 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:00:19 +0800
+Subject: [PATCH 24/27] docs: say what the branch tree is now
+
+---
+ FORK.md | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index e9992ec0b..b4744fc6a 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -15,8 +15,8 @@
+ 
+ - 基线是上游的 `dev`（上游发布流向 `dev` → `main`，功能都先进 `dev`）。
+ - remote：`upstream` = `https://github.com/DEEIX-AI/Winc.git`（只读），`origin` = 自己的 fork（推 `ahk-support`、跑云端构建）。
+-- `ahk-support` 分支只承载 `patches/`、`scripts/` 与本文件；分支早先的 19 个源码提交保留作历史，
+-  之后的源码以 `upstream-src/patched` 为准。
++- `ahk-support` 分支的树与 `upstream-src/patched` 相同（上游最新 + 补丁），只多 `patches/` 这一个目录；
++  分支早先的 19 个源码提交保留在历史里。
+ 
+ ## 补丁
+ 

@@ -1,0 +1,21 @@
+From 31a97a05deb559003010dc0e7ecc3632fded0aea Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:01:45 +0800
+Subject: [PATCH 25/27] style: cargo fmt
+
+---
+ crates/winc-app/src/view/status.rs | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/crates/winc-app/src/view/status.rs b/crates/winc-app/src/view/status.rs
+index 6d88a3c05..7b20ba763 100644
+--- a/crates/winc-app/src/view/status.rs
++++ b/crates/winc-app/src/view/status.rs
+@@ -583,7 +583,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+     // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
+     right -= CRUMB_PAD;
+ 
+-
+     // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
+     // 提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡入淡出
+     // （`App::track_modules`），消失途中用最后绘制的分支名。排在文档信息右侧：光标位置、选区和字数

@@ -1,0 +1,191 @@
+From 1fa7b45d8cc57a5b36672a2afc2828e60790fa30 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:18:36 +0800
+Subject: [PATCH 17/27] feat(ai): send a stable session-id header so the
+ context cache can hit
+
+---
+ FORK.md                                       |  2 ++
+ crates/winc-app/src/app/ai.rs                 |  5 ++-
+ .../winc-app/src/app/git/commit/generate.rs   |  4 ++-
+ crates/winc-editor/src/tools/ai.rs            | 35 +++++++++++++++++--
+ crates/winc-editor/src/tools/ai/tests.rs      | 33 +++++++++++++++++
+ 5 files changed, 75 insertions(+), 4 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index edbd48e54..f4792fa31 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -29,6 +29,7 @@
+ | `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
+ | `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
+ | `feat(ai): send AutoHotkey #Include files as reference context` | 行内 AI 编辑对 `.ahk` 文件自动解析 `#Include`（递归、去重、变量展开），把库文件完整内容放在系统提示里；读到的内容按文件戳缓存；长系统提示在 Messages（Anthropic）协议下标记 `cache_control`，其余协议靠稳定前缀自动命中缓存；`context.json` 的 `active` 多了 `includes` 路径列表 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/ai/includes.rs`（新）、`crates/winc-app/src/app/ai/bridge.rs` |
++| `feat(ai): send a stable session-id header so the context cache can hit` | 行内编辑与提交信息的请求都带 `session-id` 请求头（`winc-` + FNV-1a(接口地址, 模型, 会话作用域, 系统指示) 的 16 位十六进制）；行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；`winc_editor::ai::session_id` 单独成函数可测；`ai.headers` 同名头优先 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-editor/src/tools/ai/tests.rs`、`crates/winc-app/src/app/ai.rs`、`crates/winc-app/src/app/git/commit/generate.rs` |
+ 
+ 
+ ## AI：行内编辑与内置终端中的 pi
+@@ -40,6 +41,7 @@
+ - 回答格式：一个 JSON 对象 `{"edits":[{"find":"…","replace":"…"}]}`（允许代码块包装）。每处 `find` 必须在当前全文里**恰好出现一次**，范围不得重叠；`winc_editor::ai::parse_inline_edits` / `apply_inline_edits` 负责解析与应用，失败给出第几处、找不到 / 重复出现 / 重叠的中文原因。一次回答可改多处，全部写进**一个** `Transaction`（一次撤销回退全部修改）。
+ - 收到回答后以当前文档为准生成提案：在只读差异标签（标题「AI 编辑：文件名」）里展示「当前 / AI 建议」。状态栏提示「Enter 接受 · Esc 拒绝」。Enter 应用并回到原文档；Esc 丢弃。关闭差异标签、文档在等待确认时被改过（revision 变了）、或再次按 `Ctrl+I`，都会丢弃提案且不动文档。请求进行中再按 `Ctrl+I` 取消。
+ - 实现：`crates/winc-editor/src/tools/ai.rs`（上下文、解析、应用，纯函数 + 测试）、`crates/winc-app/src/app/ai.rs`（状态机、请求、确认）、`app/ai/bridge.rs`（下节）。
++- 请求头 `session-id`（命中上游缓存用）：每次请求按 `winc-` + FNV-1a（接口地址、模型、会话作用域、系统指示）的 16 位十六进制算一个会话标识（`winc_editor::ai::session_id`）。行内编辑的作用域是文档完整路径（未命名用名字），提交信息是仓库根；同一文件改正文、换选区、换指示都不改变它。网关（manifold 透传、sensenova-gateway 的 `resolveSessionID` 认这个头）据此把请求粘到同一个上游账号，而上游的上下文缓存以（账号, 会话）为作用域，所以稳定前缀（规则 + `#Include` 的库文件全文）能命中。`ai.headers` 里配了同名头则以配置的为准。
+ - AutoHotkey 上下文增强（`crates/winc-app/src/app/ai/includes.rs`）：当前文档是 `autohotkey` 且有磁盘路径时，解析正文的 `#Include` / `#IncludeAgain`（跳过 `;` 行注释与 `/* */` 块注释，去掉行尾注释；支持 `*i` 可选、`<库名>` 在 `Lib/` 下找；展开 `%A_ScriptDir%` / `%A_LineFile%` / `%A_MyDocuments%` 与环境变量），递归读取（最多 4 层、16 个文件、合计 192 Ki 字符，超出截断并注 `[rest of this file omitted]`），去重（规范化路径），读不到的文件跳过。内容以 `<included_file name="…" path="…">` 形式放在**系统指示**的规则后面（只读参考、不得修改它们）；同一文件反复请求时这一段逐字节不变，服务端的上下文前缀缓存可命中。读取按（大小, 修改时间）缓存，文件变了才重新读盘；不依赖工作区，未命名文档自然没有引用。OpenAI 系协议自动缓存前缀；Anthropic（Messages）协议的 `system` 达到 2048 字符时发成带 `cache_control: {"type":"ephemeral"}` 的内容块。
+ - `context.json` 的 `active` 多了 `includes`：当前 AHK 文件 `#Include` 的路径原文（其他语言为空数组），pi 插件在上下文文字里列出这些文件，需要时自行读取。
+ - 键位变动：三个预设（IDEA / VS Code / Eclipse）里 `Ctrl+I` / `⌘I` 都改为 `inlineAi`。原先占用它的 `LspComplete` 只保留 `Ctrl+Space`，`MarkdownItalic` 的默认键被移除（仍可在命令面板或自定义键位里绑定）。`winc-keymap` 测试 `ctrl_i_runs_inline_ai_in_every_preset_and_never_completion` 验证 3 预设 × 3 系统。
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+index fc6c20bb1..f1f89e48c 100644
+--- a/crates/winc-app/src/app/ai.rs
++++ b/crates/winc-app/src/app/ai.rs
+@@ -174,12 +174,15 @@ impl App {
+             attempt,
+         });
+         let sender = self.ai.results.0.clone();
++        // 会话标识用文档的完整路径（未命名文档用名字）：同一文件的稳定前缀（规则 + `#Include`
++        // 的库文件）不变，标识也不变，网关按它把请求粘到同一个上游账号，上游缓存才能命中。
++        let scope = context.path.clone().unwrap_or_else(|| context.name.clone());
+         self.spawn_blocking_then(UserEvent::AiInline, move || {
+             // 以本应用的名称和版本表明客户端；`ai.headers` 中的同名请求头优先。
+             let mut curl = crate::web::ai_curl();
+             curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
+             let empty = t!("ai-inline-empty-reply").to_owned();
+-            let result = ai::complete(&endpoint, &system, &input, curl, &cancel)
++            let result = ai::complete(&endpoint, &system, &input, &scope, curl, &cancel)
+                 .map_err(|error| describe(error, endpoint.verify_certificate, &empty));
+             let _ = sender.send(Outcome::Inline(id, result));
+         });
+diff --git a/crates/winc-app/src/app/git/commit/generate.rs b/crates/winc-app/src/app/git/commit/generate.rs
+index d1be402dd..c6b1910dc 100644
+--- a/crates/winc-app/src/app/git/commit/generate.rs
++++ b/crates/winc-app/src/app/git/commit/generate.rs
+@@ -215,7 +215,9 @@ impl App {
+                 curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
+                 // 可能等待用户解锁钥匙串，只在这个后台线程中读取。
+                 endpoint.api_key = ai_key::effective(endpoint.api_key.take());
+-                let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
++                // 会话标识用仓库根：同一仓库的指令与系统指示不变时标识不变，缓存才能命中。
++                let scope = root.display().to_string();
++                let reply = ai::complete(&endpoint, &system, &input, &scope, curl, &cancel);
+                 let empty = t!("git-generate-empty").to_owned();
+                 reply.map_err(|error| {
+                     crate::app::ai::describe(error, endpoint.verify_certificate, &empty)
+diff --git a/crates/winc-editor/src/tools/ai.rs b/crates/winc-editor/src/tools/ai.rs
+index e10e3a05b..919d62990 100644
+--- a/crates/winc-editor/src/tools/ai.rs
++++ b/crates/winc-editor/src/tools/ai.rs
+@@ -86,6 +86,8 @@ pub enum AiError {
+ /// 以 `system` 为指示、`input` 为用户消息请求一次回答，返回生成的文本，去掉首尾空白和推理
+ /// 模型写在正文开头的 `<think>` 段。
+ ///
++/// `scope` 是会话作用域的标识（行内编辑用文档的完整路径，提交信息用仓库根）：它和接口地址、
++/// 模型、`system` 一起算出发给服务端的 `session-id` 请求头（见 [`session_id`]）。
+ /// `curl` 是已设好代理等选项的命令。会等待网络，应在后台线程调用，最长等待
+ /// [`Endpoint::timeout`] 秒，可经 `cancel` 取消。
+ ///
+@@ -96,10 +98,11 @@ pub fn complete(
+     endpoint: &Endpoint,
+     system: &str,
+     input: &str,
++    scope: &str,
+     mut curl: Command,
+     cancel: &Cancel,
+ ) -> Result<String, AiError> {
+-    let config = curl_config(endpoint, system, input);
++    let config = curl_config(endpoint, system, input, scope);
+ 
+     curl.args(RESPONSE_ARGS)
+         .args(["--max-time", &endpoint.timeout.to_string()])
+@@ -140,7 +143,7 @@ pub fn complete(
+ }
+ 
+ /// 构造经标准输入传给 `curl` 的请求选项。配置的请求头代替同名（不分大小写）的内置请求头。
+-fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
++fn curl_config(endpoint: &Endpoint, system: &str, input: &str, scope: &str) -> String {
+     let (path, body) = request(endpoint, system, input);
+     let mut config = String::new();
+     if !endpoint.verify_certificate {
+@@ -153,9 +156,11 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
+             .keys()
+             .any(|n| n.eq_ignore_ascii_case(name))
+     };
++    let session = ("session-id", session_id(endpoint, scope, system));
+     let builtin = [("Content-Type", "application/json".to_owned())]
+         .into_iter()
+         .chain(headers(endpoint))
++        .chain([session])
+         .filter(|(name, _)| !configured(name));
+     let custom = (endpoint.headers.iter()).map(|(name, value)| (name.as_str(), value.clone()));
+     for (name, value) in builtin.chain(custom) {
+@@ -165,6 +170,32 @@ fn curl_config(endpoint: &Endpoint, system: &str, input: &str) -> String {
+     config
+ }
+ 
++/// 返回一次请求的会话标识：`winc-` 加 16 位十六进制的 FNV-1a 哈希，只取决于接口地址、模型、
++/// 会话作用域 `scope`（如文档的完整路径）与系统指示 `system`（行内编辑里是规则和 `#Include`
++/// 的库文件内容）。
++///
++/// 作为 `session-id` 请求头发给网关：网关按它把同一会话的请求粘到同一个上游账号并透传给上游，
++/// 而上游的上下文缓存以（账号, 会话）为作用域——同一文件被编辑、选区或指示变了都不影响这个
++/// 标识，稳定前缀（规则 + 库文件）就能命中缓存。`ai.headers` 里配置了同名请求头时以配置的为准。
++pub fn session_id(endpoint: &Endpoint, scope: &str, system: &str) -> String {
++    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
++    for part in [
++        endpoint.base_url.as_str(),
++        endpoint.model.as_str(),
++        scope,
++        system,
++    ] {
++        for &byte in part.as_bytes() {
++            hash ^= u64::from(byte);
++            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++        }
++        // 段之间的分隔，避免两段拼接后相同时哈希也相同。
++        hash ^= 0xff;
++        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++    }
++    format!("winc-{hash:016x}")
++}
++
+ /// 返回请求的路径（接在接口地址之后）和正文；`system` 为空时不带系统指示。
+ fn request(endpoint: &Endpoint, system: &str, input: &str) -> (&'static str, Json) {
+     let text = |s: &str| Json::String(s.to_owned());
+diff --git a/crates/winc-editor/src/tools/ai/tests.rs b/crates/winc-editor/src/tools/ai/tests.rs
+index 65c656d4f..f0657419b 100644
+--- a/crates/winc-editor/src/tools/ai/tests.rs
++++ b/crates/winc-editor/src/tools/ai/tests.rs
+@@ -350,3 +350,36 @@ fn messages_protocol_caches_a_long_system_prompt() {
+         .compact();
+     assert!(short.contains("\"system\":\"S\""), "{short}");
+ }
++
++#[test]
++fn session_id_is_stable_for_the_same_stable_prefix() {
++    let base = endpoint(AiProtocol::ChatCompletions);
++    let scope = "C:\\Scripts\\main.ahk";
++    let system = "规则 + 库文件内容";
++    let id = session_id(&base, scope, system);
++    assert!(id.starts_with("winc-") && id.len() == 21, "{id}");
++    // 接口、模型、文档标识与系统指示都相同：标识不变（改当前文件、换选区、换指示不影响它）。
++    assert_eq!(id, session_id(&base, scope, system));
++    // 换了文档、模型、接口或系统指示（如库文件内容变了）：标识跟着变。
++    assert_ne!(id, session_id(&base, "C:\\Scripts\\other.ahk", system));
++    assert_ne!(id, session_id(&base, scope, "规则 + 新的库文件内容"));
++    let other_model = Endpoint {
++        model: "m2".into(),
++        ..endpoint(AiProtocol::ChatCompletions)
++    };
++    assert_ne!(id, session_id(&other_model, scope, system));
++
++    // 请求头里带上这个标识；配置了同名请求头时以配置的为准。
++    let config = curl_config(&base, system, "U", scope);
++    assert!(
++        config.contains(&format!("header = \"session-id: {id}\"\n")),
++        "{config}"
++    );
++    let custom = Endpoint {
++        headers: BTreeMap::from([("Session-Id".to_owned(), "mine".to_owned())]),
++        ..endpoint(AiProtocol::ChatCompletions)
++    };
++    let config = curl_config(&custom, system, "U", scope);
++    assert!(config.contains("header = \"Session-Id: mine\""), "{config}");
++    assert!(!config.contains("header = \"session-id: winc-"), "{config}");
++}

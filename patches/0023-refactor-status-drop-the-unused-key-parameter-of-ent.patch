@@ -1,0 +1,40 @@
+From 0f85e429b3a8d0cdd61402daa742980789e777f1 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:58:13 +0800
+Subject: [PATCH 23/27] refactor(status): drop the unused key parameter of
+ entry_width
+
+---
+ crates/winc-app/src/view/status.rs | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/crates/winc-app/src/view/status.rs b/crates/winc-app/src/view/status.rs
+index 3629c8c72..6d88a3c05 100644
+--- a/crates/winc-app/src/view/status.rs
++++ b/crates/winc-app/src/view/status.rs
+@@ -87,7 +87,7 @@ fn group_reserve(
+     let widest = widest_digit(frame, size);
+     entries
+         .iter()
+-        .map(|(key, text, item)| entry_width(frame, size, widest, *key, text, *item).1 + STATUS_GAP)
++        .map(|(_, text, item)| entry_width(frame, size, widest, text, *item).1 + STATUS_GAP)
+         .sum()
+ }
+ 
+@@ -107,7 +107,6 @@ fn entry_width(
+     frame: &mut Frame<'_>,
+     size: f32,
+     widest: char,
+-    key: StatusKey,
+     text: &str,
+     item: Option<StatusItem>,
+ ) -> (f32, f32) {
+@@ -149,7 +148,7 @@ fn draw_group(
+     let entries = entries
+         .into_iter()
+         .map(|(key, text, item)| {
+-            let (content, width) = entry_width(frame, size, widest, key, &text, item);
++            let (content, width) = entry_width(frame, size, widest, &text, item);
+             StatusEntry {
+                 key,
+                 content,

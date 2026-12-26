@@ -1,0 +1,210 @@
+From b36fa65c202c424684bc6a27e68c0c697ddee847 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:00:53 +0800
+Subject: [PATCH 01/27] feat(syntax): add AutoHotkey language highlighting
+
+Registers the autohotkey language for .ahk/.ah2/.ahk2 files on top of limn's ahk grammar, and adds highlighting snapshots.
+---
+ crates/winc-syntax/languages/order.txt        |  1 +
+ .../languages/tests/autohotkey/more.ahk       | 17 ++++++
+ .../tests/autohotkey/more.ahk.tokens          | 44 ++++++++++++++++
+ .../languages/tests/autohotkey/sample.ahk     | 22 ++++++++
+ .../tests/autohotkey/sample.ahk.tokens        | 52 +++++++++++++++++++
+ crates/winc-syntax/src/lang/generated.rs      |  2 +-
+ 6 files changed, 137 insertions(+), 1 deletion(-)
+ create mode 100644 crates/winc-syntax/languages/tests/autohotkey/more.ahk
+ create mode 100644 crates/winc-syntax/languages/tests/autohotkey/more.ahk.tokens
+ create mode 100644 crates/winc-syntax/languages/tests/autohotkey/sample.ahk
+ create mode 100644 crates/winc-syntax/languages/tests/autohotkey/sample.ahk.tokens
+
+diff --git a/crates/winc-syntax/languages/order.txt b/crates/winc-syntax/languages/order.txt
+index 5c9494f6d..d7ffcd151 100644
+--- a/crates/winc-syntax/languages/order.txt
++++ b/crates/winc-syntax/languages/order.txt
+@@ -64,6 +64,7 @@ tcl
+ powershell
+ vim
+ batch
++autohotkey
+ dockerfile
+ makefile
+ justfile
+diff --git a/crates/winc-syntax/languages/tests/autohotkey/more.ahk b/crates/winc-syntax/languages/tests/autohotkey/more.ahk
+new file mode 100644
+index 000000000..4af6e1c40
+--- /dev/null
++++ b/crates/winc-syntax/languages/tests/autohotkey/more.ahk
+@@ -0,0 +1,17 @@
++; 更多语法构造
++class Counter {
++    __New(start) {
++        this.value := start
++    }
++
++    Inc() {
++        this.value += 1
++        return this.value
++    }
++}
++
++c := Counter(1)
++c.Inc()
++MsgBox "value: " c.value " screen " A_ScreenWidth
++ToolTip(Format("{1}", 1.5e3))
++::btw::by the way
+diff --git a/crates/winc-syntax/languages/tests/autohotkey/more.ahk.tokens b/crates/winc-syntax/languages/tests/autohotkey/more.ahk.tokens
+new file mode 100644
+index 000000000..024fecdfb
+--- /dev/null
++++ b/crates/winc-syntax/languages/tests/autohotkey/more.ahk.tokens
+@@ -0,0 +1,44 @@
++  1 | ; 更多语法构造
++    | ^^^^^^^^ comment
++  2 | class Counter {
++    | ^^^^^ keyword
++    |       ^^^^^^^ type
++  3 |     __New(start) {
++    |     ^^^^^ function
++  4 |         this.value := start
++    |         ^^^^ keyword
++    |              ^^^^^ property
++    |                    ^^ operator
++  5 |     }
++  6 | 
++  7 |     Inc() {
++    |     ^^^ function
++  8 |         this.value += 1
++    |         ^^^^ keyword
++    |              ^^^^^ property
++    |                    ^^ operator
++    |                       ^ number
++  9 |         return this.value
++    |         ^^^^^^ keyword
++    |                ^^^^ keyword
++    |                     ^^^^^ property
++ 10 |     }
++ 11 | }
++ 12 | 
++ 13 | c := Counter(1)
++    |   ^^ operator
++    |      ^^^^^^^ function
++    |              ^ number
++ 14 | c.Inc()
++    |   ^^^ function
++ 15 | MsgBox "value: " c.value " screen " A_ScreenWidth
++    |        ^^^^^^^^^ string
++    |                    ^^^^^ property
++    |                          ^^^^^^^^^^ string
++ 16 | ToolTip(Format("{1}", 1.5e3))
++    | ^^^^^^^ function
++    |         ^^^^^^ function
++    |                ^^^^^ string
++    |                       ^^^^^ number
++ 17 | ::btw::by the way
++    | ^^^^^^^ heading
+diff --git a/crates/winc-syntax/languages/tests/autohotkey/sample.ahk b/crates/winc-syntax/languages/tests/autohotkey/sample.ahk
+new file mode 100644
+index 000000000..16cd6f4f0
+--- /dev/null
++++ b/crates/winc-syntax/languages/tests/autohotkey/sample.ahk
+@@ -0,0 +1,22 @@
++; AutoHotkey v2 高亮样本：注释、指令、字符串、数字、关键字与内置变量。
++#Requires AutoHotkey v2.0
++#SingleInstance Force
++
++/* 块注释
++   跨两行 */
++
++global Counter := 0
++
++Greet(name) {
++    if (name = "")
++        return "hello, world"
++    MsgBox("hello, " name, "title", "Icon!")
++}
++
++^!a::{
++    Counter += 1
++    Sleep 100
++    Loop 3 {
++        Send "abc {Enter}"
++    }
++}
+diff --git a/crates/winc-syntax/languages/tests/autohotkey/sample.ahk.tokens b/crates/winc-syntax/languages/tests/autohotkey/sample.ahk.tokens
+new file mode 100644
+index 000000000..643a6aed3
+--- /dev/null
++++ b/crates/winc-syntax/languages/tests/autohotkey/sample.ahk.tokens
+@@ -0,0 +1,52 @@
++  1 | ; AutoHotkey v2 高亮样本：注释、指令、字符串、数字、关键字与内置变量。
++    | ^^^^^^^^ comment
++  2 | #Requires AutoHotkey v2.0
++    | ^^^^^ keyword
++    |       ^^^^^^^ type
++  3 | #SingleInstance Force
++    |     ^^^^^ function
++  4 | 
++    |         ^^^^ keyword
++    |              ^^^^^ property
++    |                    ^^ operator
++  5 | /* 块注释
++  6 |    跨两行 */
++  7 | 
++    |     ^^^ function
++  8 | global Counter := 0
++    |         ^^^^ keyword
++    |              ^^^^^ property
++    |                    ^^ operator
++    |                       ^ number
++  9 | 
++    |         ^^^^^^ keyword
++    |                ^^^^ keyword
++    |                     ^^^^^ property
++ 10 | Greet(name) {
++ 11 |     if (name = "")
++ 12 |         return "hello, world"
++ 13 |     MsgBox("hello, " name, "title", "Icon!")
++    |   ^^ operator
++    |      ^^^^^^^ function
++    |              ^ number
++ 14 | }
++    |   ^^^ function
++ 15 | 
++    |        ^^^^^^^^^ string
++    |                    ^^^^^ property
++    |                          ^^^^^^^^^^ string
++ 16 | ^!a::{
++    | ^^^^^^^ function
++    |         ^^^^^^ function
++    |                ^^^^^ string
++    |                       ^^^^^ number
++ 17 |     Counter += 1
++    | ^^^^^^^ heading
++ 18 |     Sleep 100
++ 19 |     Loop 3 {
++    |     ^^^^ keyword
++    |          ^ number
++ 20 |         Send "abc {Enter}"
++    |              ^^^^^^^^^^^^^ string
++ 21 |     }
++ 22 | }
+diff --git a/crates/winc-syntax/src/lang/generated.rs b/crates/winc-syntax/src/lang/generated.rs
+index c7595ec6d..b1deeaa76 100644
+--- a/crates/winc-syntax/src/lang/generated.rs
++++ b/crates/winc-syntax/src/lang/generated.rs
+@@ -80,6 +80,7 @@ pub(super) static LANGUAGES: &[&Language] = &[
+     &POWERSHELL,
+     &VIM,
+     &BATCH,
++    &AUTOHOTKEY,
+     &DOCKERFILE,
+     &MAKEFILE,
+     &JUSTFILE,
+@@ -138,7 +139,6 @@ pub(super) static LANGUAGES: &[&Language] = &[
+     &COMMON_LISP,
+     &TSX,
+     &TYPST,
+-    &AUTOHOTKEY,
+     &DEVICE_TREE,
+     &GDSCRIPT,
+     &MERMAID,

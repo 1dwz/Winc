@@ -1,0 +1,95 @@
+From 742e6c2377a9bd86bb2de41266563efa8952bef8 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:13:09 +0800
+Subject: [PATCH 15/27] fix(ai): keep the proposal diff a snapshot instead of
+ syncing the worktree
+
+---
+ FORK.md                             |  2 ++
+ crates/winc-app/src/app/ai.rs       |  7 +++--
+ crates/winc-app/src/app/ai/tests.rs | 43 +++++++++++++++++++++++++++++
+ 3 files changed, 50 insertions(+), 2 deletions(-)
+
+diff --git a/FORK.md b/FORK.md
+index 1086eaf49..b8d15084b 100644
+--- a/FORK.md
++++ b/FORK.md
+@@ -27,6 +27,8 @@
+ | `feat(lsp): build the AutoHotkey language server from our own fork` | `GUIDE` 指向 `1dwz/vscode-autohotkey2-lsp`，注释写明构建与安装方式 | `crates/winc-editor/src/tools/shell/lsp/autohotkey.rs`、`FORK.md` |
+ | `feat(ai): inline AI edit (Ctrl+I) and pi bridge in the built-in terminal` | 行内 AI 编辑（`Ctrl+I`，差异确认）与在内置终端中运行 pi 的上下文通道 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai*`、`crates/winc-pty/src/helper.rs`、`crates/winc-keymap/src/{action*,presets.rs}`、`crates/winc-i18n/locales/*/ai.ftl` |
+ | `fix(ai): match inline edits across line endings and retry unusable replies` | 行内编辑容错：模型把 CRLF 写成 LF（反之亦然）也能匹配并把替换文字统一成文档风格；发给模型的上下文统一用 LF；回答不能用时带拒因让模型重答一次 | `crates/winc-editor/src/tools/ai.rs`、`crates/winc-app/src/app/ai.rs` |
++| `fix(ai): keep the proposal diff a snapshot instead of syncing the worktree` | 提案差异右侧不再带文件路径（否则每帧 sync_diff_source 把它换成当前文档内容，显示「无差异」而接受后却改动文档）；只留 snapshot_path 给图标 | `crates/winc-app/src/app/ai.rs` |
++
+ 
+ ## AI：行内编辑与内置终端中的 pi
+ 
+diff --git a/crates/winc-app/src/app/ai.rs b/crates/winc-app/src/app/ai.rs
+index 2a35cedfb..094886d32 100644
+--- a/crates/winc-app/src/app/ai.rs
++++ b/crates/winc-app/src/app/ai.rs
+@@ -340,9 +340,12 @@ impl App {
+             document.path.clone(),
+         );
+         let before = DiffSide::new(t!("ai-inline-side-before"), &old, None, language);
+-        let after = DiffSide::new(t!("ai-inline-side-after"), &new, path.clone(), language);
++        // 右侧是收到的回答时的快照，不是工作区里的文件：`path` 必须为空，否则绘制时每帧的
++        // `sync_diff_source` 会把右侧换成当前文档内容（显示成「无差异」），而确认时应用的仍是
++        // 提案里的修改。`snapshot_path` 只用于标签图标与「打开文件」。
++        let after = DiffSide::new(t!("ai-inline-side-after"), &new, None, language);
+         let mut view = DiffView::new_with(before, after, self.editor.diff_indent_heuristic);
+-        // 提案是收到回答时的快照，不随文档的编辑重新比较。
++        // 提案不随文档的编辑重新比较。
+         view.source = None;
+         if path.is_some() {
+             view.snapshot_path = path;
+diff --git a/crates/winc-app/src/app/ai/tests.rs b/crates/winc-app/src/app/ai/tests.rs
+index f3660900d..21cf7ba26 100644
+--- a/crates/winc-app/src/app/ai/tests.rs
++++ b/crates/winc-app/src/app/ai/tests.rs
+@@ -747,3 +747,46 @@ fn unusable_reply_is_retried_once_with_the_reason() {
+     app.accept_inline_ai();
+     assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
+ }
++
++/// 有路径的文件：绘制差异时每帧都会调用 `sync_diff_source`，右侧是提案快照，不能被当成工作区
++/// 文件换成当前内容（否则界面显示「无差异」，确认后却真地改了文档）。
++#[test]
++fn proposal_diff_keeps_the_change_for_a_file_on_disk() {
++    let dir = std::env::temp_dir().join(format!("winc-ai-diff-sync-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir).unwrap();
++    let file = dir.join("main.rs");
++    std::fs::write(&file, TWO_LINES).unwrap();
++    let mut editor = Editor::default();
++    editor.open_folder(&dir).unwrap();
++    let index = editor.open(&file);
++    let id = editor.documents[index].id;
++    let mut app = App::for_test(editor, Config::default());
++
++    reply(
++        &mut app,
++        id,
++        r#"{"edits":[{"find":"let a = 1;","replace":"let a = 10;"}]}"#,
++    );
++    let view = app.inline_proposal_view().unwrap();
++    let index = app
++        .editor
++        .documents
++        .iter()
++        .position(|doc| doc.id == view)
++        .unwrap();
++    app.sync_diff_source(index);
++
++    {
++        let doc = app.editor.document(view).unwrap();
++        let diff = doc.diff.as_deref().unwrap();
++        assert!(!diff.is_identical(), "提案的修改应仍在差异里");
++        assert_eq!(diff.new.title, "AI 建议");
++        assert_eq!(diff.new.path, None);
++        assert!(diff.new.text.to_string().contains("let a = 10;"));
++    }
++
++    app.accept_inline_ai();
++    assert_eq!(text(&app, id), "let a = 10;\nlet b = 2;\n");
++    let _ = std::fs::remove_dir_all(&dir);
++}

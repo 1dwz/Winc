@@ -1,0 +1,3485 @@
+From d1eeaefd4920fdde2813b06b591c21a72f4e04b1 Mon Sep 17 00:00:00 2001
+From: 9115 <1dwz@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:01:00 +0800
+Subject: [PATCH 03/27] feat: remove the in-app update mechanism
+
+Drops the automatic update check, download and install (including the Sparkle path on macOS), the update status in the status bar and the About page, and the update.autoCheck setting. Plugin updates are unchanged.
+---
+ crates/winc-app/src/app.rs                    |  10 -
+ crates/winc-app/src/app/lifecycle/closing.rs  |  14 +-
+ crates/winc-app/src/app/lifecycle/events.rs   |   3 -
+ crates/winc-app/src/app/lifecycle/startup.rs  |  41 +-
+ crates/winc-app/src/app/remote/programs.rs    |   4 +-
+ crates/winc-app/src/app/settings.rs           |   3 +-
+ crates/winc-app/src/app/settings/about.rs     | 121 +---
+ .../winc-app/src/app/settings/formatters.rs   |   1 -
+ crates/winc-app/src/app/settings/switches.rs  |   2 -
+ crates/winc-app/src/app/status/motion.rs      |   2 -
+ crates/winc-app/src/app/status/status_bar.rs  |  10 -
+ crates/winc-app/src/icons.rs                  |  24 -
+ crates/winc-app/src/lib.rs                    |  12 +-
+ crates/winc-app/src/macos.rs                  |   2 -
+ crates/winc-app/src/macos/updates.rs          | 610 ------------------
+ crates/winc-app/src/relaunch.rs               |  21 +-
+ crates/winc-app/src/release_notes.rs          |   9 -
+ .../winc-app/src/shell_integration/windows.rs |  15 +-
+ crates/winc-app/src/updates.rs                | 595 -----------------
+ crates/winc-app/src/updates/appimage.rs       | 101 ---
+ crates/winc-app/src/updates/installer.rs      | 223 -------
+ .../winc-app/src/updates/installer/tests.rs   |  65 --
+ .../winc-app/src/updates/installer/update.ps1 | 121 ----
+ crates/winc-app/src/updates/tests.rs          | 248 -------
+ crates/winc-app/src/view/settings.rs          |  79 +--
+ crates/winc-app/src/view/status.rs            | 172 +----
+ crates/winc-app/src/view/workspace/panel.rs   |   4 -
+ crates/winc-app/src/winc.rs                   |  86 ---
+ crates/winc-app/src/winc/quit.rs              |   5 +-
+ crates/winc-config/src/config.rs              |   4 -
+ crates/winc-config/src/config/fields.rs       |   4 -
+ crates/winc-i18n/locales/en-US/settings.ftl   |  26 -
+ crates/winc-i18n/locales/en-US/workspace.ftl  |   5 -
+ crates/winc-i18n/locales/zh-CN/settings.ftl   |  26 -
+ crates/winc-i18n/locales/zh-CN/workspace.ftl  |   5 -
+ crates/winc-layout/src/settings.rs            |   4 -
+ crates/winc-layout/src/settings/controls.rs   |  11 +-
+ .../winc-layout/src/settings/descriptions.rs  |   3 -
+ crates/winc-layout/src/settings/names.rs      |   5 +-
+ crates/winc-layout/src/settings/pages.rs      |   9 +-
+ 40 files changed, 57 insertions(+), 2648 deletions(-)
+ delete mode 100644 crates/winc-app/src/macos/updates.rs
+ delete mode 100644 crates/winc-app/src/updates.rs
+ delete mode 100644 crates/winc-app/src/updates/appimage.rs
+ delete mode 100644 crates/winc-app/src/updates/installer.rs
+ delete mode 100644 crates/winc-app/src/updates/installer/tests.rs
+ delete mode 100644 crates/winc-app/src/updates/installer/update.ps1
+ delete mode 100644 crates/winc-app/src/updates/tests.rs
+
+diff --git a/crates/winc-app/src/app.rs b/crates/winc-app/src/app.rs
+index f8892bae0..b0f393a28 100644
+--- a/crates/winc-app/src/app.rs
++++ b/crates/winc-app/src/app.rs
+@@ -90,7 +90,6 @@ pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
+ use lifecycle::window::frame_interval;
+ pub(crate) use plugins::rulers;
+ pub(crate) use scroll::ScrollTarget;
+-pub(crate) use settings::about::UpdateAction;
+ pub(crate) use settings::shortcuts::KeyEdit;
+ pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
+ pub use settings::{DialogCache, SettingsState};
+@@ -228,15 +227,6 @@ pub enum UserEvent {
+     PickFailed(Pick, Option<String>),
+     /// 后台已取回更新日志（整理好的 Markdown）；请求失败或内容格式不符时为 `None`。
+     ReleaseNotes(Option<String>),
+-    /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
+-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+-    UpdateFound(Option<String>),
+-    /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
+-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+-    UpdateTick,
+-    /// 应用内更新的状态发生变化。
+-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+-    UpdateState(crate::winc::UpdateState),
+     /// X11、Wayland 上系统的深浅色外观变了（见 `crate::color_scheme`），或 Windows 上系统设置
+     /// 变化后读到了当前的外观。门户通知全部窗口，Windows 只通知收到消息的窗口。
+     #[cfg_attr(
+diff --git a/crates/winc-app/src/app/lifecycle/closing.rs b/crates/winc-app/src/app/lifecycle/closing.rs
+index 44b37799e..cee3f99a9 100644
+--- a/crates/winc-app/src/app/lifecycle/closing.rs
++++ b/crates/winc-app/src/app/lifecycle/closing.rs
+@@ -140,20 +140,13 @@ impl App {
+     }
+ 
+     /// 重新启动 Winc：要求退出后再次启动（见 [`crate::relaunch`]），之后与退出相同，未保存的
+-    /// 内容写入备份，启动后恢复。已经下载好更新时一并安装。
++    /// 内容写入备份，启动后恢复。
+     ///
+     /// 是明确要求的操作，不经关闭前确认（`confirm_close`）；退出在保存询问或终端确认中被取消时
+     /// 不再重新启动。
+     pub(in crate::app) fn restart(&mut self) {
+         self.cancel_lsp_rename();
+         crate::relaunch::request();
+-        #[cfg(not(target_os = "macos"))]
+-        if matches!(
+-            *self.link.shared.update_state.borrow(),
+-            crate::winc::UpdateState::Ready(_)
+-        ) {
+-            crate::updates::restart();
+-        }
+         self.request_quit();
+     }
+ 
+@@ -1403,10 +1396,7 @@ pub struct Closing {
+     keep: Vec<DocumentId>,
+ }
+ 
+-/// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动，也不再
+-/// 启动新版本。
++/// 退出在开始之前被取消（关闭前确认、终端确认中选了取消）：之后的退出不再重新启动。
+ pub(in crate::app) fn quit_abandoned() {
+     crate::relaunch::cancel();
+-    #[cfg(not(target_os = "macos"))]
+-    crate::updates::cancel_restart();
+ }
+diff --git a/crates/winc-app/src/app/lifecycle/events.rs b/crates/winc-app/src/app/lifecycle/events.rs
+index 1d0befe72..aa90c8d6b 100644
+--- a/crates/winc-app/src/app/lifecycle/events.rs
++++ b/crates/winc-app/src/app/lifecycle/events.rs
+@@ -920,9 +920,6 @@ impl App {
+             }
+             UserEvent::Opened(_)
+             | UserEvent::NewWindow
+-            | UserEvent::UpdateFound(_)
+-            | UserEvent::UpdateTick
+-            | UserEvent::UpdateState(_)
+             | UserEvent::SystemThemeChanged(_)
+             | UserEvent::WindowControlsChanged(_)
+             | UserEvent::ThemesLoaded(..)
+diff --git a/crates/winc-app/src/app/lifecycle/startup.rs b/crates/winc-app/src/app/lifecycle/startup.rs
+index af720e3e5..514d126e6 100644
+--- a/crates/winc-app/src/app/lifecycle/startup.rs
++++ b/crates/winc-app/src/app/lifecycle/startup.rs
+@@ -314,33 +314,10 @@ impl App {
+         app
+     }
+ 
+-    /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`
+-    /// 和应用内更新（菜单中的「检查更新」、定时检查）。
++    /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`。
+     ///
+     /// 需要询问或等待插件停止时，退出请求交给事件循环统一处理。
+     pub(super) fn install_system_hooks(&mut self) {
+-        // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
+-        // 结果同样交给应用层。
+-        #[cfg(not(target_os = "macos"))]
+-        if let Some(proxy) = self
+-            .link
+-            .proxy
+-            .as_ref()
+-            .map(crate::winc::WindowProxy::active)
+-        {
+-            let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy);
+-            crate::updates::start(
+-                move |version| {
+-                    let _ = found.send_event(UserEvent::UpdateFound(version));
+-                },
+-                move |update| {
+-                    let _ = state.send_event(UserEvent::UpdateState(update));
+-                },
+-                move || {
+-                    let _ = tick.send_event(UserEvent::UpdateTick);
+-                },
+-            );
+-        }
+         // 系统中的最近目录（程序坞菜单、任务栏跳转列表）独立保存：启动时按当前的最近列表核对
+         // 一次，之后随列表变化重写。
+         self.sync_system_recents();
+@@ -394,22 +371,6 @@ impl App {
+                 let _ = reopen.send_event(UserEvent::Reopen);
+             });
+ 
+-            // 应用内更新：后台检查的结果和定时检查都交给应用层（`Winc`），各窗口一起提示。
+-            let found = proxy.clone();
+-            let state = proxy.clone();
+-            let tick = proxy.clone();
+-            crate::macos::start_updates(
+-                move |version| {
+-                    let _ = found.send_event(UserEvent::UpdateFound(version));
+-                },
+-                move |update| {
+-                    let _ = state.send_event(UserEvent::UpdateState(update));
+-                },
+-                move || {
+-                    let _ = tick.send_event(UserEvent::UpdateTick);
+-                },
+-            );
+-
+             let ask = Arc::clone(&self.ask_on_quit);
+             crate::macos::intercept_quit(move || {
+                 if !ask.load(Ordering::Relaxed) && !crate::app::plugins::code::launching_plugins() {
+diff --git a/crates/winc-app/src/app/remote/programs.rs b/crates/winc-app/src/app/remote/programs.rs
+index 8d891f577..eb8ad6467 100644
+--- a/crates/winc-app/src/app/remote/programs.rs
++++ b/crates/winc-app/src/app/remote/programs.rs
+@@ -370,8 +370,8 @@ fn download(listed: &Listed, on_progress: Option<&Progress>) -> Result<Vec<u8>,
+     Ok(content)
+ }
+ 
+-/// 返回系统 `system` 的服务进程在更新通道中的地址：通道（`channels` 中的第一个，写法见
+-/// `updates::feeds`）下的 `winc-server-<版本>-<系统>`。没有通道时返回 `None`。
++/// 返回系统 `system` 的服务进程在更新通道中的地址：通道（`channels` 中的第一个，写作
++/// `通道名=地址`，各通道以空白分隔）下的 `winc-server-<版本>-<系统>`。没有通道时返回 `None`。
+ fn server_url(channels: &str, system: &str) -> Option<String> {
+     let (_, base) = channels.split_whitespace().next()?.split_once('=')?;
+     let base = base.trim_end_matches('/');
+diff --git a/crates/winc-app/src/app/settings.rs b/crates/winc-app/src/app/settings.rs
+index 6ffcd59ca..729639523 100644
+--- a/crates/winc-app/src/app/settings.rs
++++ b/crates/winc-app/src/app/settings.rs
+@@ -758,8 +758,7 @@ impl App {
+                 let area = self.settings_value_area(&layout, setting)?;
+                 area.contains(x, y).then_some(part)
+             }
+-            // 不支持应用内更新时不显示「检查更新」按钮，社区列表加载中禁用刷新按钮。
+-            SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
++            // 社区列表加载中禁用刷新按钮。
+             SettingsPart::Action(Setting::CommunityRefresh) if self.community_loading() => None,
+             SettingsPart::Switch(Setting::Plugin(index) | Setting::PluginHeader(index))
+                 if !self.plugin_has_switch(index) =>
+diff --git a/crates/winc-app/src/app/settings/about.rs b/crates/winc-app/src/app/settings/about.rs
+index d2e7ed422..a1ecab6f1 100644
+--- a/crates/winc-app/src/app/settings/about.rs
++++ b/crates/winc-app/src/app/settings/about.rs
+@@ -1,60 +1,7 @@
+-//! 「关于」页：产品图标和它逐层出现的动画、链接、检查更新，以及复制版本信息。
++//! 「关于」页：产品图标和它逐层出现的动画、链接，以及复制版本信息。
+ 
+ use super::*;
+ 
+-/// 「关于」页「软件更新」一行的按钮，见 [`App::update_action`]。
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub(crate) enum UpdateAction {
+-    /// 当前版本不检查更新：不显示按钮。
+-    None,
+-    /// 检查更新。
+-    Check,
+-    /// 正在检查：按钮变淡。
+-    Busy,
+-    /// 下载并安装找到的新版本。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Install,
+-    /// 正在下载：按钮仍是「更新」，变淡，进度写在说明行。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Downloading,
+-    /// 新版本已经准备好：重新启动。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Restart,
+-    /// 下载或安装失败：重新下载。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Retry,
+-}
+-
+-impl UpdateAction {
+-    /// 更新状态为 `state` 时按钮做什么；`installs` 为真时应用能自己下载安装。
+-    pub(crate) fn of(state: &crate::winc::UpdateState, installs: bool) -> Self {
+-        use crate::winc::UpdateState;
+-        match state {
+-            UpdateState::Off => UpdateAction::None,
+-            UpdateState::Found(_) if installs => UpdateAction::Install,
+-            UpdateState::Downloading(..) if installs => UpdateAction::Downloading,
+-            UpdateState::Ready(_) if installs => UpdateAction::Restart,
+-            UpdateState::InstallFailed(_) if installs => UpdateAction::Retry,
+-            UpdateState::Checking | UpdateState::Downloading(..) | UpdateState::Ready(_) => {
+-                UpdateAction::Busy
+-            }
+-            _ => UpdateAction::Check,
+-        }
+-    }
+-
+-    /// 按钮上的文字：与状态栏上的更新按钮相同。
+-    pub(crate) fn label(self) -> &'static str {
+-        match self {
+-            UpdateAction::None | UpdateAction::Check | UpdateAction::Busy => {
+-                t!("settings-check-now")
+-            }
+-            UpdateAction::Install | UpdateAction::Downloading => t!("workspace-status-update"),
+-            UpdateAction::Restart => t!("workspace-status-update-restart"),
+-            UpdateAction::Retry => t!("workspace-status-update-retry"),
+-        }
+-    }
+-}
+-
+ impl App {
+     /// 返回边长 `size`（物理像素）的产品图标（RGBA），首次用到或缩放改变时从应用图标的 SVG
+     /// 渲染并留存。
+@@ -95,12 +42,6 @@ impl App {
+         Some(((clock.linear() - delay) / (1.0 - delay)).clamp(0.0, 1.0))
+     }
+ 
+-    /// 是否支持应用内更新：不支持时「关于」页只写明原因，不显示「检查更新」按钮。
+-    pub(crate) fn updates_supported(&self) -> bool {
+-        use crate::winc::UpdateState;
+-        !matches!(*self.link.shared.update_state.borrow(), UpdateState::Off)
+-    }
+-
+     /// 打开「关于」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
+     /// 时在状态栏说明原因。
+     pub(in crate::app) fn settings_open_link(&mut self, setting: Setting) {
+@@ -123,66 +64,6 @@ impl App {
+         }
+     }
+ 
+-    /// 「关于」页「软件更新」一行的按钮现在做什么，见 [`UpdateAction`]。
+-    ///
+-    /// 找到新版本以后，应用能自己更新时（AppImage、Windows 的安装包）按钮接着下载安装、重新
+-    /// 启动，与状态栏上的更新按钮相同；由别处更新的安装（下载页、pacman、Scoop）仍是「检查
+-    /// 更新」，说明行写明从哪里更新。macOS 上更新在 Sparkle 的窗口里进行，按钮一直是检查更新。
+-    pub(crate) fn update_action(&self) -> UpdateAction {
+-        #[cfg(not(target_os = "macos"))]
+-        let installs = crate::updates::delivery() == Some(crate::updates::Delivery::Install);
+-        #[cfg(target_os = "macos")]
+-        let installs = false;
+-        UpdateAction::of(&self.link.shared.update_state.borrow(), installs)
+-    }
+-
+-    /// 点击「关于」页「软件更新」一行的按钮，见 [`Self::update_action`]。
+-    pub(in crate::app) fn settings_check_updates(&mut self) {
+-        self.settings.selected = Setting::Updates;
+-        match self.update_action() {
+-            UpdateAction::None | UpdateAction::Busy | UpdateAction::Downloading => {}
+-            #[cfg(target_os = "macos")]
+-            _ => crate::macos::check_for_updates(true),
+-            #[cfg(not(target_os = "macos"))]
+-            UpdateAction::Check => crate::updates::check(),
+-            #[cfg(not(target_os = "macos"))]
+-            UpdateAction::Install | UpdateAction::Retry | UpdateAction::Restart => {
+-                self.update_now()
+-            }
+-        }
+-    }
+-
+-    /// 取得找到的新版本（macOS 以外的平台；状态栏的更新按钮和「关于」页共用）：已经准备好时
+-    /// 重新启动，正在下载时不处理，否则开始下载安装。不由应用自己更新的安装改为打开下载页，
+-    /// Arch 包和 Scoop 装的提示用各自的命令更新。
+-    #[cfg(not(target_os = "macos"))]
+-    pub(in crate::app) fn update_now(&mut self) {
+-        use crate::updates::Delivery;
+-        use crate::winc::UpdateState;
+-        let state = self.link.shared.update_state.borrow().clone();
+-        match state {
+-            UpdateState::Ready(_) => {
+-                crate::updates::restart();
+-                self.request_quit();
+-            }
+-            UpdateState::Downloading(..) => {}
+-            _ => match crate::updates::delivery() {
+-                Some(Delivery::Download) => {
+-                    let page = crate::release_notes::downloads(winc_i18n::locale());
+-                    if let Err(e) = crate::system::open_url(page) {
+-                        self.notify(
+-                            NoticeKind::Error,
+-                            t!("preview-markdown-link-open-failed", error = e.to_string()),
+-                        );
+-                    }
+-                }
+-                Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
+-                Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
+-                _ => crate::updates::install(),
+-            },
+-        }
+-    }
+-
+     /// 把版本信息（[`crate::system::info::report`]：版本、架构和系统）复制到剪贴板，供问题反馈
+     /// 使用，并在状态栏提示；`setting` 是「关于」页的版本号一行。
+     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
+diff --git a/crates/winc-app/src/app/settings/formatters.rs b/crates/winc-app/src/app/settings/formatters.rs
+index d85b3f32b..93d2e1c26 100644
+--- a/crates/winc-app/src/app/settings/formatters.rs
++++ b/crates/winc-app/src/app/settings/formatters.rs
+@@ -811,7 +811,6 @@ impl App {
+                 return self.open_context_menu(MenuTarget::Proxy, (row.control.right(), y));
+             }
+             _ if setting.is_text_field() => return self.settings_start_editing(setting),
+-            Setting::Updates => return self.settings_check_updates(),
+             Setting::OpenConfig => return self.open_global_config(),
+             Setting::OpenProjectConfig => return self.open_project_config(),
+             Setting::DefaultApps => {
+diff --git a/crates/winc-app/src/app/settings/switches.rs b/crates/winc-app/src/app/settings/switches.rs
+index 70e427173..e3e8611ba 100644
+--- a/crates/winc-app/src/app/settings/switches.rs
++++ b/crates/winc-app/src/app/settings/switches.rs
+@@ -92,7 +92,6 @@ impl App {
+             Setting::MarkdownSelectionToolbar => {
+                 self.config.markdown_selection_toolbar != Some(false)
+             }
+-            Setting::CheckUpdates => self.config.update_auto_check != Some(false),
+             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
+             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
+             Setting::GitModule => self.git_enabled(),
+@@ -296,7 +295,6 @@ impl App {
+             Setting::LatexFocus => self.config.latex_focus = Some(on),
+             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
+             Setting::MarkdownSelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+-            Setting::CheckUpdates => self.config.update_auto_check = Some(on),
+             Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
+             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
+             Setting::GitModule => self.config.git_enabled = Some(on),
+diff --git a/crates/winc-app/src/app/status/motion.rs b/crates/winc-app/src/app/status/motion.rs
+index 4eee7323e..f8aa553b5 100644
+--- a/crates/winc-app/src/app/status/motion.rs
++++ b/crates/winc-app/src/app/status/motion.rs
+@@ -52,8 +52,6 @@ pub enum StatusKey {
+     Language,
+     /// 语言服务器及当前文档的诊断。
+     Lsp,
+-    /// 新版本提示。
+-    Update,
+ }
+ 
+ /// 一项在本帧应显示的内容；`K` 是项的标识，状态栏用 [`StatusKey`]。
+diff --git a/crates/winc-app/src/app/status/status_bar.rs b/crates/winc-app/src/app/status/status_bar.rs
+index 1efd7170b..18decdefa 100644
+--- a/crates/winc-app/src/app/status/status_bar.rs
++++ b/crates/winc-app/src/app/status/status_bar.rs
+@@ -37,8 +37,6 @@ pub enum StatusItem {
+     PluginPanel(u16),
+     /// 调试会话活跃或构建中时的状态入口：点击重新呼出调试面板。
+     Debug,
+-    /// 后台检查找到了新版本：点击打开更新窗口。
+-    Update,
+     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
+     ReadOnly,
+     /// 状态栏左侧的远程主机标识：完整显示 SSH/WSL/Docker 主机，点击打开远程菜单。
+@@ -89,13 +87,6 @@ impl App {
+             }
+             return;
+         }
+-        if item == StatusItem::Update {
+-            #[cfg(target_os = "macos")]
+-            crate::macos::check_for_updates(true);
+-            #[cfg(not(target_os = "macos"))]
+-            self.update_now();
+-            return;
+-        }
+         // 服务器尚未启动时，点击重新弹出启用提示，其他状态弹出服务器菜单。
+         if item == StatusItem::Lsp
+             && let Some(id) = self.editor.active().map(|d| d.id)
+@@ -121,7 +112,6 @@ impl App {
+                 | StatusItem::Branch
+                 | StatusItem::PluginPanel(_)
+                 | StatusItem::Debug
+-                | StatusItem::Update
+                 | StatusItem::Remote
+                 | StatusItem::Plugin(_),
+                 _,
+diff --git a/crates/winc-app/src/icons.rs b/crates/winc-app/src/icons.rs
+index 09067b53e..691be8ae9 100644
+--- a/crates/winc-app/src/icons.rs
++++ b/crates/winc-app/src/icons.rs
+@@ -438,30 +438,6 @@ pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
+     draw(frame, icon, center, extent, RING_STROKE, color, clip);
+ }
+ 
+-/// 绘制进度环，直径 11，和「刷新」图标的圆一样大：淡色 `track` 的整圆上，从 12 点钟起顺时针
+-/// 画出占整圈 `fraction`（0 到 1）的一段 `color`。
+-pub fn progress_ring(
+-    frame: &mut Frame<'_>,
+-    (cx, cy): (f32, f32),
+-    fraction: f32,
+-    color: Color,
+-    track: Color,
+-    clip: Rect,
+-) {
+-    frame.stroke(
+-        &[Stroke::Arc(cx, cy, RING, -PI, PI)],
+-        RING_STROKE,
+-        track,
+-        clip,
+-    );
+-    let fraction = fraction.clamp(0.0, 1.0);
+-    if fraction > 0.0 {
+-        let start = -FRAC_PI_2;
+-        let arc = Stroke::Arc(cx, cy, RING, start, start + fraction * 2.0 * PI);
+-        frame.stroke(&[arc], RING_STROKE, color, clip);
+-    }
+-}
+-
+ /// 返回加载图标当前旋转到的圈数，按进程启动以来的时间计算，各处的加载图标转速一致。
+ pub fn spin_turn() -> f32 {
+     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+diff --git a/crates/winc-app/src/lib.rs b/crates/winc-app/src/lib.rs
+index 95107ee0d..e7202b8e1 100644
+--- a/crates/winc-app/src/lib.rs
++++ b/crates/winc-app/src/lib.rs
+@@ -39,8 +39,6 @@ mod shell_integration;
+ mod system;
+ #[cfg(all(unix, not(target_os = "macos")))]
+ mod trash;
+-#[cfg(not(target_os = "macos"))]
+-mod updates;
+ mod view;
+ #[cfg(all(unix, not(target_os = "macos")))]
+ mod wayland;
+@@ -535,14 +533,8 @@ pub fn run() {
+     if failed {
+         exit_after_cleanup(1);
+     }
+-    // 更新程序启动新版本时不再重复启动。
+-    #[cfg(not(target_os = "macos"))]
+-    let relaunched = updates::after_exit();
+-    #[cfg(target_os = "macos")]
+-    let relaunched = false;
+-    if !relaunched {
+-        relaunch::after_exit();
+-    }
++    // 要求过再次启动时，等本进程结束后启动新版本。
++    relaunch::after_exit();
+     #[cfg(windows)]
+     if winc_preview::pdf::windows_pdf_used() {
+         exit_after_cleanup(0);
+diff --git a/crates/winc-app/src/macos.rs b/crates/winc-app/src/macos.rs
+index 80e61e482..f2589a823 100644
+--- a/crates/winc-app/src/macos.rs
++++ b/crates/winc-app/src/macos.rs
+@@ -21,7 +21,6 @@ pub mod install;
+ mod pasteboard;
+ mod recent_documents;
+ mod text_input;
+-mod updates;
+ mod window;
+ mod window_menu;
+ 
+@@ -52,7 +51,6 @@ pub use pasteboard::{
+ };
+ pub use recent_documents::sync_recent_documents;
+ pub use text_input::{InputContext, hook_text_input, with_inserted_text};
+-pub use updates::{check as check_for_updates, start as start_updates};
+ pub use window::{
+     TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location, os_version,
+     preferred_language, reduce_motion, show_without_focus, sync_apple_languages,
+diff --git a/crates/winc-app/src/macos/updates.rs b/crates/winc-app/src/macos/updates.rs
+deleted file mode 100644
+index fb028ec92..000000000
+--- a/crates/winc-app/src/macos/updates.rs
++++ /dev/null
+@@ -1,610 +0,0 @@
+-//! 应用内更新：运行时加载应用包里的 Sparkle，检查更新交给它，由它显示更新窗口、下载和替换应用。
+-//!
+-//! 主程序不链接 Sparkle：从 `Contents/Frameworks/Sparkle.framework` 加载；没有框架（例如
+-//! `cargo run`）、`Info.plist` 里没有更新通道（`WincUpdateFeeds`）时不启用。检查由应用自己安排
+-//! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
+-//! 由 `found` 在状态栏上提示。
+-
+-use std::cell::RefCell;
+-use std::sync::{Arc, Mutex};
+-
+-use block2::RcBlock;
+-use objc2::rc::Retained;
+-use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
+-use objc2::{class, msg_send, sel};
+-
+-use super::files::{ns_string, rust_string};
+-use crate::winc::UpdateState;
+-
+-/// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
+-const FIRST_CHECK: f64 = 5.0;
+-/// 两次检查之间的间隔（秒）：一天。
+-///
+-/// 由计时器按该间隔重复触发（`NSTimer` 的 `scheduledTimerWithTimeInterval:`）。
+-const CHECK_INTERVAL: f64 = 86_400.0;
+-/// 请求一个通道的 appcast 的等待上限（秒）；超时的通道按没有回应处理。
+-const FEED_TIMEOUT: f64 = 15.0;
+-
+-/// 启用后的更新器。
+-struct Updater {
+-    /// `SPUStandardUpdaterController`。
+-    controller: Retained<AnyObject>,
+-    /// 既是更新器又是用户界面的委托；Sparkle 只是弱引用它，因此由本结构持有。
+-    delegate: Retained<AnyObject>,
+-    /// 各通道的 appcast 地址，顺序同 `Info.plist`。
+-    feeds: Vec<String>,
+-    /// 上一次比出来的通道；还没比过时用第一个。
+-    feed: Option<String>,
+-    /// 正在同时请求各通道。
+-    racing: bool,
+-    /// 比完以后由用户发起检查（显示更新窗口）；否则在后台检查。
+-    user: bool,
+-}
+-
+-/// 应用交给更新器的回调。
+-struct Hooks {
+-    /// 后台检查找到了新版本（版本号），或者提示可以收起了（`None`）。
+-    found: Box<dyn Fn(Option<String>)>,
+-    /// 更新的状态变了（开始检查、检查的结果）。
+-    state: Box<dyn Fn(UpdateState)>,
+-    /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
+-    tick: Box<dyn Fn()>,
+-}
+-
+-thread_local! {
+-    static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
+-    static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+-}
+-
+-/// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
+-///
+-/// 只能在主线程、事件循环开始以后调用。
+-pub fn start(
+-    found: impl Fn(Option<String>) + 'static,
+-    state: impl Fn(UpdateState) + 'static,
+-    tick: impl Fn() + 'static,
+-) -> bool {
+-    if available() {
+-        return true;
+-    }
+-    let Some(feeds) = feeds().filter(|f| !f.is_empty()) else {
+-        return false;
+-    };
+-    if !load_framework() {
+-        return false;
+-    }
+-    let Some(class) = delegate_class() else {
+-        return false;
+-    };
+-    let Some(controller_class) = AnyClass::get(c"SPUStandardUpdaterController") else {
+-        return false;
+-    };
+-    // SAFETY: 都是公开 API，在主线程调用。`new` 返回 +1 的委托，交给 `Retained`；控制器
+-    // `alloc` + `initWithStartingUpdater:…` 返回 +1 的对象，同样交给 `Retained`。控制器只弱引用
+-    // 委托，委托由 `Updater` 持有到进程结束。`performSelector:…afterDelay:` 和
+-    // `scheduledTimerWithTimeInterval:…` 由运行循环持有委托，计时器重复触发、不需要另外保存。
+-    let (controller, delegate) = unsafe {
+-        let delegate: *mut AnyObject = msg_send![class, new];
+-        let Some(delegate) = Retained::from_raw(delegate) else {
+-            return false;
+-        };
+-        let controller: *mut AnyObject = msg_send![controller_class, alloc];
+-        let controller: *mut AnyObject = msg_send![
+-            controller,
+-            initWithStartingUpdater: Bool::YES,
+-            updaterDelegate: &*delegate,
+-            userDriverDelegate: &*delegate
+-        ];
+-        let Some(controller) = Retained::from_raw(controller) else {
+-            return false;
+-        };
+-        let nil: *mut AnyObject = std::ptr::null_mut();
+-        let () = msg_send![
+-            &*delegate,
+-            performSelector: sel!(wincTick:),
+-            withObject: nil,
+-            afterDelay: FIRST_CHECK
+-        ];
+-        let _: *mut AnyObject = msg_send![
+-            class!(NSTimer),
+-            scheduledTimerWithTimeInterval: CHECK_INTERVAL,
+-            target: &*delegate,
+-            selector: sel!(wincTick:),
+-            userInfo: nil,
+-            repeats: Bool::YES
+-        ];
+-        (controller, delegate)
+-    };
+-    add_menu_item(&delegate);
+-    HOOKS.set(Some(Hooks {
+-        found: Box::new(found),
+-        state: Box::new(state),
+-        tick: Box::new(tick),
+-    }));
+-    UPDATER.set(Some(Updater {
+-        controller,
+-        delegate,
+-        feeds,
+-        feed: None,
+-        racing: false,
+-        user: false,
+-    }));
+-    report(UpdateState::Idle);
+-    true
+-}
+-
+-/// 应用内更新是否启用了（菜单里的「检查更新」据此显示）。
+-pub fn available() -> bool {
+-    UPDATER.with_borrow(Option::is_some)
+-}
+-
+-/// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle。
+-///
+-/// `user` 为真时是用户要求的（菜单、状态栏的提示）：Sparkle 显示更新窗口，没有新版本、出错也
+-/// 告诉用户；否则在后台检查，找到新版本时由 `found` 提示。正在比的时候再要求，比完一并处理。
+-pub fn check(user: bool) {
+-    let start = UPDATER.with_borrow_mut(|updater| {
+-        let updater = updater.as_mut()?;
+-        updater.user |= user;
+-        if updater.racing {
+-            return None;
+-        }
+-        updater.racing = true;
+-        let delegate = Retained::as_ptr(&updater.delegate) as usize;
+-        Some((updater.feeds.clone(), delegate))
+-    });
+-    if let Some((feeds, delegate)) = start {
+-        report(UpdateState::Checking);
+-        race(feeds, delegate);
+-    }
+-}
+-
+-/// 并发请求 `feeds`，第一个成功返回 appcast 的通道送回主线程（`wincRaced:`）；都失败时送回
+-/// `nil`。
+-///
+-/// `delegate` 是委托对象的地址：委托活到进程结束，后台线程上的回调只拿它发消息回主线程。
+-fn race(feeds: Vec<String>, delegate: usize) {
+-    /// 还没返回的请求数，以及是否已经有通道胜出。
+-    struct Race {
+-        left: usize,
+-        won: bool,
+-    }
+-    let state = Arc::new(Mutex::new(Race {
+-        left: feeds.len(),
+-        won: false,
+-    }));
+-    // SAFETY: `NSURLSession`、`NSURL`、`NSURLRequest` 是公开 API，可在任意线程使用。请求和任务
+-    // 由会话持有到完成。完成回调在会话的后台队列上执行：只读 `data`、`response`、`error`（回调
+-    // 期间有效），再用 `performSelectorOnMainThread:` 把结果交给主线程；送回的 NSString 由该方法
+-    // 持有到送达。
+-    unsafe {
+-        let session: *mut AnyObject = msg_send![class!(NSURLSession), sharedSession];
+-        let Some(session) = session.as_ref() else {
+-            return finish(delegate, None);
+-        };
+-        for feed in feeds {
+-            let url = ns_string(&feed)
+-                .map(|s| -> *mut AnyObject { msg_send![class!(NSURL), URLWithString: &*s] })
+-                .filter(|url| !url.is_null());
+-            let Some(url) = url else {
+-                settle(&state, delegate, None);
+-                continue;
+-            };
+-            // NSURLRequestReloadIgnoringLocalCacheData = 1：每次都取最新的 appcast。
+-            let request: *mut AnyObject = msg_send![
+-                class!(NSURLRequest),
+-                requestWithURL: url,
+-                cachePolicy: 1usize,
+-                timeoutInterval: FEED_TIMEOUT
+-            ];
+-            let state = Arc::clone(&state);
+-            let handler = RcBlock::new(
+-                move |data: *mut AnyObject, response: *mut AnyObject, error: *mut AnyObject| {
+-                    let ok = error.is_null() && is_appcast(data, response);
+-                    settle(&state, delegate, ok.then_some(feed.as_str()));
+-                },
+-            );
+-            let task: *mut AnyObject =
+-                msg_send![session, dataTaskWithRequest: request, completionHandler: &*handler];
+-            if let Some(task) = task.as_ref() {
+-                let () = msg_send![task, resume];
+-            }
+-        }
+-    }
+-
+-    /// 记下一个请求的结果；第一个成功的、或者全部失败时，把结果送回主线程。
+-    fn settle(state: &Mutex<Race>, delegate: usize, feed: Option<&str>) {
+-        let Ok(mut race) = state.lock() else {
+-            return;
+-        };
+-        race.left = race.left.saturating_sub(1);
+-        if race.won {
+-            return;
+-        }
+-        if feed.is_some() {
+-            race.won = true;
+-            drop(race);
+-            finish(delegate, feed);
+-        } else if race.left == 0 {
+-            race.won = true;
+-            drop(race);
+-            finish(delegate, None);
+-        }
+-    }
+-
+-    /// 把比出来的通道（或 `nil`）送回主线程上的委托。
+-    fn finish(delegate: usize, feed: Option<&str>) {
+-        let feed = feed.and_then(ns_string);
+-        let feed: *const AnyObject = feed.as_deref().map_or(std::ptr::null(), |f| f as *const _);
+-        // SAFETY: `delegate` 是委托对象的地址，委托活到进程结束；`performSelectorOnMainThread:`
+-        // 可在任意线程调用，会持有 `feed` 直到在主线程上送达。
+-        unsafe {
+-            let delegate = delegate as *mut AnyObject;
+-            let () = msg_send![
+-                delegate,
+-                performSelectorOnMainThread: sel!(wincRaced:),
+-                withObject: feed,
+-                waitUntilDone: Bool::NO
+-            ];
+-        }
+-    }
+-}
+-
+-/// 一个通道的回应是否是完整的 appcast。
+-///
+-/// HTTP 状态为 200（不是 HTTP 时不看状态），内容里有 `<rss`；签名由 Sparkle 校验。
+-///
+-/// # Safety
+-///
+-/// `data`、`response` 为空或指向回调期间有效的 `NSData`、`NSURLResponse`。
+-unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
+-    // SAFETY: 由调用方保证两个指针为空或有效；`bytes` 指向 `length` 个字节，在 `data` 释放前有效。
+-    unsafe {
+-        if let Some(response) = response.as_ref() {
+-            let http: Bool = msg_send![response, respondsToSelector: sel!(statusCode)];
+-            if http.as_bool() {
+-                let status: isize = msg_send![response, statusCode];
+-                if status != 200 {
+-                    return false;
+-                }
+-            }
+-        }
+-        let Some(data) = data.as_ref() else {
+-            return false;
+-        };
+-        let len: usize = msg_send![data, length];
+-        let bytes: *const u8 = msg_send![data, bytes];
+-        if bytes.is_null() {
+-            return false;
+-        }
+-        let bytes = std::slice::from_raw_parts(bytes, len);
+-        bytes.windows(4).any(|w| w == b"<rss")
+-    }
+-}
+-
+-/// 读 `Info.plist` 里的更新通道（`WincUpdateFeeds`）；没有这一项时返回 `None`。
+-fn feeds() -> Option<Vec<String>> {
+-    let key = ns_string("WincUpdateFeeds")?;
+-    // SAFETY: `mainBundle`、`objectForInfoDictionaryKey:`、`count`、`objectAtIndex:` 是公开 API；
+-    // 取出的数组和字符串由主程序包持有，调用期间有效。先确认是 NSArray、元素是 NSString。
+-    unsafe {
+-        let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+-        let bundle = bundle.as_ref()?;
+-        let array: *mut AnyObject = msg_send![bundle, objectForInfoDictionaryKey: &*key];
+-        let array = array.as_ref()?;
+-        let is_array: Bool = msg_send![array, isKindOfClass: class!(NSArray)];
+-        if !is_array.as_bool() {
+-            return None;
+-        }
+-        let count: usize = msg_send![array, count];
+-        let mut feeds = Vec::with_capacity(count);
+-        for i in 0..count {
+-            let item: *mut AnyObject = msg_send![array, objectAtIndex: i];
+-            let Some(item) = item.as_ref() else {
+-                continue;
+-            };
+-            let is_string: Bool = msg_send![item, isKindOfClass: class!(NSString)];
+-            if is_string.as_bool()
+-                && let Some(feed) = rust_string(item)
+-            {
+-                feeds.push(feed);
+-            }
+-        }
+-        Some(feeds)
+-    }
+-}
+-
+-/// 加载应用包里的 `Sparkle.framework`，返回是否加载了。
+-fn load_framework() -> bool {
+-    // SAFETY: `NSBundle` 的公开 API，在主线程调用；取出的路径字符串由主程序包持有，拷贝后不再
+-    // 使用。`load` 加载框架里的类，重复调用时直接返回。
+-    unsafe {
+-        let main: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+-        let Some(main) = main.as_ref() else {
+-            return false;
+-        };
+-        let frameworks: *mut AnyObject = msg_send![main, privateFrameworksPath];
+-        let Some(frameworks) = frameworks.as_ref().and_then(|p| rust_string(p)) else {
+-            return false;
+-        };
+-        let Some(path) = ns_string(&format!("{frameworks}/Sparkle.framework")) else {
+-            return false;
+-        };
+-        let bundle: *mut AnyObject = msg_send![class!(NSBundle), bundleWithPath: &*path];
+-        let Some(bundle) = bundle.as_ref() else {
+-            return false;
+-        };
+-        let loaded: Bool = msg_send![bundle, load];
+-        loaded.as_bool()
+-    }
+-}
+-
+-/// 委托类 `WincUpdateDelegate`：给 Sparkle 选通道、接管后台检查找到新版本时的提示，以及
+-/// 本模块自己的定时检查（`wincTick:`）和比通道的结果（`wincRaced:`）。
+-///
+-/// Sparkle 的协议在框架加载以后才有，因此加载以后再注册；注册失败时返回 `None`。
+-fn delegate_class() -> Option<&'static AnyClass> {
+-    if let Some(class) = AnyClass::get(c"WincUpdateDelegate") {
+-        return Some(class);
+-    }
+-    let mut builder = ClassBuilder::new(c"WincUpdateDelegate", class!(NSObject))?;
+-    for protocol in [c"SPUUpdaterDelegate", c"SPUStandardUserDriverDelegate"] {
+-        if let Some(protocol) = AnyProtocol::get(protocol) {
+-            builder.add_protocol(protocol);
+-        }
+-    }
+-    type Feed = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> *mut AnyObject;
+-    type Flag = extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool;
+-    type Scheduled = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, Bool) -> Bool;
+-    type WillShow = extern "C-unwind" fn(*mut AnyObject, Sel, Bool, *mut AnyObject, *mut AnyObject);
+-    type One = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+-    type Two = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+-    type None0 = extern "C-unwind" fn(*mut AnyObject, Sel);
+-    // SAFETY: 每个 `extern "C-unwind"` 函数的参数依次为 self、_cmd 与对应 Objective-C 方法声明的
+-    // 其余参数，返回类型也一致（例如 `feed_url` 返回 NSString）；方法都在 `builder.register()`
+-    // 之前添加，Sparkle 按类型编码调用时不会读错参数。
+-    unsafe {
+-        builder.add_method(sel!(feedURLStringForUpdater:), feed_url as Feed);
+-        builder.add_method(
+-            sel!(supportsGentleScheduledUpdateReminders),
+-            gentle_reminders as Flag,
+-        );
+-        builder.add_method(
+-            sel!(standardUserDriverShouldHandleShowingScheduledUpdate:andInImmediateFocus:),
+-            show_scheduled as Scheduled,
+-        );
+-        builder.add_method(
+-            sel!(standardUserDriverWillHandleShowingUpdate:forUpdate:state:),
+-            will_show as WillShow,
+-        );
+-        builder.add_method(
+-            sel!(standardUserDriverDidReceiveUserAttentionForUpdate:),
+-            attended as One,
+-        );
+-        builder.add_method(
+-            sel!(standardUserDriverWillFinishUpdateSession),
+-            finished as None0,
+-        );
+-        builder.add_method(sel!(updater:didFindValidUpdate:), found_update as Two);
+-        builder.add_method(sel!(updaterDidNotFindUpdate:), no_update as One);
+-        builder.add_method(sel!(updater:didAbortWithError:), aborted as Two);
+-        builder.add_method(sel!(wincTick:), tick as One);
+-        builder.add_method(sel!(wincCheck:), check_from_menu as One);
+-        builder.add_method(sel!(wincRaced:), raced as One);
+-    }
+-    Some(builder.register())
+-}
+-
+-/// `- (NSString *)feedURLStringForUpdater:`：比出来的通道，还没比过时是第一个。
+-extern "C-unwind" fn feed_url(
+-    _this: *mut AnyObject,
+-    _cmd: Sel,
+-    _: *mut AnyObject,
+-) -> *mut AnyObject {
+-    let feed = UPDATER.with_borrow(|updater| {
+-        let updater = updater.as_ref()?;
+-        updater
+-            .feed
+-            .clone()
+-            .or_else(|| updater.feeds.first().cloned())
+-    });
+-    feed.and_then(|f| ns_string(&f))
+-        .map_or(std::ptr::null_mut(), Retained::autorelease_return)
+-}
+-
+-/// `supportsGentleScheduledUpdateReminders`：后台检查找到的新版本由应用自己提示。
+-extern "C-unwind" fn gentle_reminders(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+-    Bool::YES
+-}
+-
+-/// 后台检查找到新版本时 Sparkle 不显示更新窗口，由应用提示。
+-extern "C-unwind" fn show_scheduled(
+-    _this: *mut AnyObject,
+-    _cmd: Sel,
+-    _update: *mut AnyObject,
+-    _immediate: Bool,
+-) -> Bool {
+-    Bool::NO
+-}
+-
+-/// Sparkle 即将显示一个更新：由应用处理的（后台检查找到的）不显示窗口，只在状态栏上提示版本号。
+-extern "C-unwind" fn will_show(
+-    _this: *mut AnyObject,
+-    _cmd: Sel,
+-    handled: Bool,
+-    update: *mut AnyObject,
+-    _state: *mut AnyObject,
+-) {
+-    if handled.as_bool() {
+-        return;
+-    }
+-    notify(Some(version_of(update).unwrap_or_default()));
+-}
+-
+-/// 更新项 `item`（`SUAppcastItem`）给用户看的版本号。
+-fn version_of(item: *mut AnyObject) -> Option<String> {
+-    // SAFETY: `item` 为空或是回调期间有效的 `SUAppcastItem`，`displayVersionString` 是它的公开
+-    // 属性（NSString），先判空再拷贝。
+-    unsafe {
+-        item.as_ref().and_then(|item| {
+-            let version: *mut AnyObject = msg_send![item, displayVersionString];
+-            version.as_ref().and_then(|v| rust_string(v))
+-        })
+-    }
+-}
+-
+-/// 用户已经看到了更新窗口：收起状态栏上的提示。
+-extern "C-unwind" fn attended(_this: *mut AnyObject, _cmd: Sel, _update: *mut AnyObject) {
+-    notify(None);
+-}
+-
+-/// 这一轮更新结束（装了、跳过了或关掉了）：收起状态栏上的提示。
+-extern "C-unwind" fn finished(_this: *mut AnyObject, _cmd: Sel) {
+-    notify(None);
+-}
+-
+-/// 找到了可以装的新版本。
+-extern "C-unwind" fn found_update(
+-    _this: *mut AnyObject,
+-    _cmd: Sel,
+-    _updater: *mut AnyObject,
+-    item: *mut AnyObject,
+-) {
+-    report(UpdateState::Found(version_of(item).unwrap_or_default()));
+-}
+-
+-/// 已是最新版本。
+-extern "C-unwind" fn no_update(_this: *mut AnyObject, _cmd: Sel, _updater: *mut AnyObject) {
+-    report(UpdateState::Latest);
+-}
+-
+-/// 这一轮检查或更新中止了。
+-///
+-/// 没有新版本（`SUNoUpdateError`，1001）也会走到这里，状态已由
+-/// [`no_update`] 记下；用户取消安装（`SUInstallationCanceledError`，4007）不算失败。
+-extern "C-unwind" fn aborted(
+-    _this: *mut AnyObject,
+-    _cmd: Sel,
+-    _updater: *mut AnyObject,
+-    error: *mut AnyObject,
+-) {
+-    // SAFETY: `error` 为空或是回调期间有效的 NSError，`code` 是它的公开属性。
+-    let code = unsafe { error.as_ref().map(|e| -> isize { msg_send![e, code] }) };
+-    if !matches!(code, Some(1001 | 4007)) {
+-        report(UpdateState::Failed(None));
+-    }
+-}
+-
+-/// 菜单项「检查更新」：用户要求的检查。
+-extern "C-unwind" fn check_from_menu(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+-    check(true);
+-}
+-
+-/// 在应用菜单「关于」下面加「检查更新」，动作交给委托（`wincCheck:`）。
+-fn add_menu_item(delegate: &AnyObject) {
+-    let Some(title) = ns_string(winc_i18n::t!("menu-check-updates")) else {
+-        return;
+-    };
+-    let Some(key) = ns_string("") else {
+-        return;
+-    };
+-    // SAFETY: `NSApplication`、`NSMenu`、`NSMenuItem` 的公开 API，在主线程调用；指针先判空再用。
+-    // 菜单项 `alloc` 后 +1，插入菜单后由菜单持有，`release` 抵消；委托活到进程结束。
+-    unsafe {
+-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+-        let Some(app) = app.as_ref() else {
+-            return;
+-        };
+-        let main_menu: *mut AnyObject = msg_send![app, mainMenu];
+-        let Some(main_menu) = main_menu.as_ref() else {
+-            return;
+-        };
+-        let app_item: *mut AnyObject = msg_send![main_menu, itemAtIndex: 0isize];
+-        let Some(app_item) = app_item.as_ref() else {
+-            return;
+-        };
+-        let app_menu: *mut AnyObject = msg_send![app_item, submenu];
+-        let Some(app_menu) = app_menu.as_ref() else {
+-            return;
+-        };
+-        let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+-        let item: *mut AnyObject = msg_send![
+-            item,
+-            initWithTitle: &*title,
+-            action: sel!(wincCheck:),
+-            keyEquivalent: &*key
+-        ];
+-        let Some(item) = item.as_ref() else {
+-            return;
+-        };
+-        let () = msg_send![item, setTarget: delegate];
+-        // 「关于」是第 0 项，「检查更新」紧跟在它后面。
+-        let count: isize = msg_send![app_menu, numberOfItems];
+-        let () = msg_send![app_menu, insertItem: item, atIndex: count.min(1)];
+-        let () = msg_send![item, release];
+-    }
+-}
+-
+-/// 到了定时检查的时候。
+-extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObject) {
+-    HOOKS.with_borrow(|hooks| {
+-        if let Some(hooks) = hooks {
+-            (hooks.tick)();
+-        }
+-    });
+-}
+-
+-/// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查。
+-///
+-/// 都失败时后台检查就此作罢；用户要求的仍交给 Sparkle，由它告诉用户检查失败。
+-extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, feed: *mut AnyObject) {
+-    // SAFETY: `feed` 为空或是送达期间有效的 NSString。
+-    let feed = unsafe { feed.as_ref().and_then(|f| rust_string(f)) };
+-    let next = UPDATER.with_borrow_mut(|updater| {
+-        let updater = updater.as_mut()?;
+-        updater.racing = false;
+-        if feed.is_some() {
+-            updater.feed.clone_from(&feed);
+-        }
+-        let user = std::mem::take(&mut updater.user);
+-        Some((updater.controller.clone(), user))
+-    });
+-    let Some((controller, user)) = next else {
+-        return;
+-    };
+-    // 后台检查时各通道都没回应：就此作罢，记为失败。
+-    if !user && feed.is_none() {
+-        report(UpdateState::Failed(None));
+-    }
+-    // 不在借用 `UPDATER` 时调用 Sparkle：它会同步回调 `feedURLStringForUpdater:`。
+-    // SAFETY: `controller` 是有效的 `SPUStandardUpdaterController`，在主线程调用它的公开方法。
+-    unsafe {
+-        if user {
+-            let nil: *mut AnyObject = std::ptr::null_mut();
+-            let () = msg_send![&*controller, checkForUpdates: nil];
+-        } else if feed.is_some() {
+-            let updater: *mut AnyObject = msg_send![&*controller, updater];
+-            if let Some(updater) = updater.as_ref() {
+-                let () = msg_send![updater, checkForUpdatesInBackground];
+-            }
+-        }
+-    }
+-}
+-
+-/// 把更新的状态交给应用。
+-fn report(state: UpdateState) {
+-    HOOKS.with_borrow(|hooks| {
+-        if let Some(hooks) = hooks {
+-            (hooks.state)(state);
+-        }
+-    });
+-}
+-
+-/// 把找到的版本（或收起提示）交给应用。
+-fn notify(version: Option<String>) {
+-    HOOKS.with_borrow(|hooks| {
+-        if let Some(hooks) = hooks {
+-            (hooks.found)(version);
+-        }
+-    });
+-}
+diff --git a/crates/winc-app/src/relaunch.rs b/crates/winc-app/src/relaunch.rs
+index 5f2755a24..4eee084da 100644
+--- a/crates/winc-app/src/relaunch.rs
++++ b/crates/winc-app/src/relaunch.rs
+@@ -73,11 +73,10 @@ fn spawn_waiter() -> std::io::Result<()> {
+ #[cfg(windows)]
+ fn spawn_waiter() -> std::io::Result<()> {
+     use std::os::windows::process::CommandExt;
+-    // 以 `-Command` 传入，不受执行策略限制，并移除 `PSModulePath`（同更新程序，见
+-    // `updates::installer`）。
++    // 以 `-Command` 传入，不受执行策略限制，并移除 `PSModulePath`。
+     let script = "Wait-Process -Id $env:WINC_RESTART_PARENT -ErrorAction SilentlyContinue; \
+                   Start-Process -FilePath $env:WINC_RESTART_PROGRAM";
+-    Command::new(crate::updates::system_powershell())
++    Command::new(system_powershell())
+         .args(["-NoProfile", "-NonInteractive", "-Command", script])
+         .env("WINC_RESTART_PARENT", std::process::id().to_string())
+         .env("WINC_RESTART_PROGRAM", program()?)
+@@ -90,3 +89,19 @@ fn spawn_waiter() -> std::io::Result<()> {
+         .spawn()
+         .map(drop)
+ }
++
++/// 返回系统内置 `powershell.exe` 的绝对路径，避免按当前工作目录或篡改的 `PATH` 解析。
++#[cfg(windows)]
++fn system_powershell() -> PathBuf {
++    if let Some(root) = std::env::var_os("SystemRoot") {
++        let candidate = PathBuf::from(root)
++            .join("System32")
++            .join("WindowsPowerShell")
++            .join("v1.0")
++            .join("powershell.exe");
++        if candidate.is_file() {
++            return candidate;
++        }
++    }
++    PathBuf::from("powershell.exe")
++}
+diff --git a/crates/winc-app/src/release_notes.rs b/crates/winc-app/src/release_notes.rs
+index 787e63b34..070cd5826 100644
+--- a/crates/winc-app/src/release_notes.rs
++++ b/crates/winc-app/src/release_notes.rs
+@@ -41,15 +41,6 @@ pub(crate) fn url(locale: Locale) -> String {
+     format!("{NOTES}{file}")
+ }
+ 
+-/// 返回语言 `locale` 的下载页地址：不由应用自己更新的安装从这里取得新版本。
+-#[cfg_attr(target_os = "macos", allow(dead_code))]
+-pub(crate) fn downloads(locale: Locale) -> &'static str {
+-    match locale {
+-        Locale::ZhCn => "https://winc.si/zh-cn/downloads",
+-        Locale::EnUs => "https://winc.si/downloads",
+-    }
+-}
+-
+ /// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址。
+ pub(crate) fn page(locale: Locale) -> &'static str {
+     match locale {
+diff --git a/crates/winc-app/src/shell_integration/windows.rs b/crates/winc-app/src/shell_integration/windows.rs
+index 0cc4eb94d..ed3aaca1a 100644
+--- a/crates/winc-app/src/shell_integration/windows.rs
++++ b/crates/winc-app/src/shell_integration/windows.rs
+@@ -1,6 +1,7 @@
+ //! 「系统集成」在 Windows 上的实现：读写注册表，改完通知资源管理器。
+ 
+ use std::os::windows::ffi::OsStrExt;
++use std::path::Path;
+ use std::sync::OnceLock;
+ 
+ use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+@@ -201,9 +202,21 @@ fn notify() {
+ }
+ 
+ /// 是否由安装程序装在当前用户之下（NSIS 安装包）；进程内只判断一次。
++///
++/// 安装包在主程序旁写入 `winc-installation`：`nsis` 为当前用户的安装，`msi` 为计算机级安装，
++/// 便携版没有这个文件。
+ pub(super) fn per_user() -> bool {
+     static PER_USER: OnceLock<bool> = OnceLock::new();
+-    *PER_USER.get_or_init(crate::updates::installed_per_user)
++    *PER_USER.get_or_init(|| {
++        let Some(dir) = std::env::current_exe()
++            .ok()
++            .and_then(|exe| exe.parent().map(Path::to_path_buf))
++        else {
++            return false;
++        };
++        std::fs::read_to_string(dir.join("winc-installation"))
++            .is_ok_and(|marker| marker.trim() == "nsis")
++    })
+ }
+ 
+ pub(super) fn read() -> Integration {
+diff --git a/crates/winc-app/src/updates.rs b/crates/winc-app/src/updates.rs
+deleted file mode 100644
+index 65afa83a1..000000000
+--- a/crates/winc-app/src/updates.rs
++++ /dev/null
+@@ -1,595 +0,0 @@
+-//! 应用内更新（macOS 以外的平台）：以 AppImage 运行时（`appimage`）、由安装包安装时
+-//! （`installer`）检查新版本，下载核对后安装。其他安装方式（deb、rpm、Arch 包、Windows 便携版）
+-//! 同样检查，找到新版本时只提醒，由下载页或包管理器取得（[`Delivery`]）。
+-//!
+-//! 更新通道和 EdDSA 公钥在构建时由 `WINC_UPDATE_CHANNELS`、`WINC_UPDATE_PUBLIC_KEY` 给出，两者
+-//! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
+-//! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动（[`restart`]）。
+-
+-use std::io;
+-use std::path::{Path, PathBuf};
+-use std::process::{Child, Stdio};
+-use std::sync::atomic::{AtomicBool, Ordering};
+-use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
+-use std::time::Duration;
+-
+-use ed25519_dalek::{Signature, VerifyingKey};
+-use winc_i18n::t;
+-
+-use crate::web::{Failure, curl, fetch, wget};
+-use crate::winc::UpdateState;
+-#[cfg(unix)]
+-use appimage as platform;
+-#[cfg(windows)]
+-use installer as platform;
+-#[cfg(windows)]
+-pub(crate) use installer::system_powershell;
+-pub use platform::FEED_FILE;
+-
+-/// 启动后第一次检查前的等待时间。
+-///
+-/// 该时长覆盖打开窗口与恢复标签的耗时，避免检查与启动阶段争用网络和线程。
+-const FIRST_CHECK: Duration = Duration::from_secs(5);
+-/// 两次检查之间的间隔：86 400 秒，即 24 小时。
+-///
+-/// 该值决定了更新提示的最长延迟；按天更新即可满足发布节奏。
+-const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
+-/// 等待下一次检查期间查看系统时间的间隔（10 分钟）。
+-///
+-/// 该值决定电脑从睡眠中恢复后最迟多久补上到期的检查；每次只读一次时钟。
+-const CHECK_POLL: Duration = Duration::from_secs(600);
+-/// 请求一个通道的 appcast 的等待上限（秒）。
+-///
+-/// 超过该时长仍未返回时，该通道按没有回应处理。
+-const FEED_TIMEOUT: u64 = 15;
+-/// 下载时读取已下载大小的间隔。
+-///
+-/// 取 200 毫秒：进度每秒更新五次，看起来是连续的，读取文件大小的开销可以忽略。
+-const PROGRESS_POLL: Duration = Duration::from_millis(200);
+-/// 下载更新包的等待上限（秒）。
+-///
+-/// 超过该时长仍未返回时按下载失败处理；该时长按慢速网络下传输完整个安装包留出余量。
+-const DOWNLOAD_TIMEOUT: u64 = 1800;
+-/// appcast 中 Sparkle 扩展元素的 XML 命名空间。
+-///
+-/// appcast 格式来自 Sparkle，各更新项用该命名空间下的元素和属性描述。
+-const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
+-
+-/// appcast 中的一个更新包。
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-pub struct Item {
+-    /// 版本号，如 `0.1.369`。
+-    pub version: String,
+-    /// 下载地址。
+-    pub url: String,
+-    /// 文件大小（字节）。
+-    pub length: u64,
+-    /// 整个文件的 Ed25519 签名。
+-    pub signature: [u8; 64],
+-}
+-
+-/// 应用交给更新器的回调，可在任意线程调用。
+-struct Hooks {
+-    /// 通知应用找到的新版本号；没有新版本时为 `None`，应用据此撤下提示。
+-    found: Box<dyn Fn(Option<String>) + Send + Sync>,
+-    /// 通知应用更新状态的变化。
+-    state: Box<dyn Fn(UpdateState) + Send + Sync>,
+-}
+-
+-/// 找到新版本以后怎样取得它。
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub enum Delivery {
+-    /// 由应用下载、核对后安装：AppImage 和 Windows 的安装包。
+-    Install,
+-    /// 由 pacman 从 Winc 的软件源更新：Arch 包。
+-    Pacman,
+-    /// 由 Scoop 更新：Scoop 装的 Windows 便携版。
+-    Scoop,
+-    /// 只提醒，从下载页取得：deb、rpm 和 Windows 便携版。
+-    Download,
+-}
+-
+-/// 启用后的更新器。
+-struct Updater {
+-    /// 各通道 appcast 的完整下载地址。
+-    feeds: Vec<String>,
+-    /// 核对签名用的公钥。
+-    key: VerifyingKey,
+-    /// 由应用自己更新的安装路径：AppImage 文件，或安装包安装的 `winc.exe`；其他安装方式为
+-    /// `None`，只提醒。
+-    target: Option<PathBuf>,
+-    /// 找到新版本以后怎样取得它。
+-    delivery: Delivery,
+-    hooks: Hooks,
+-}
+-
+-/// 更新器进行中的任务与已找到的更新包。
+-#[derive(Default)]
+-struct Work {
+-    /// 是否有检查或下载正在进行；同一时间只进行一项任务。
+-    busy: bool,
+-    /// 上次检查找到的更新包。
+-    item: Option<Item>,
+-    /// 已核对签名、等待进程退出后运行的程序：替换完成的 AppImage 或下载完成的安装包。
+-    ready: Option<PathBuf>,
+-}
+-
+-static UPDATER: OnceLock<Updater> = OnceLock::new();
+-static WORK: Mutex<Work> = Mutex::new(Work {
+-    busy: false,
+-    item: None,
+-    ready: None,
+-});
+-/// 进程退出后是否启动新版本：由 [`restart`] 置位，由 [`cancel_restart`] 清除。
+-static RELAUNCH: AtomicBool = AtomicBool::new(false);
+-
+-/// 返回是否启用了更新检查。
+-///
+-/// 构建时同时给出了更新通道和公钥时启用；当前安装不由应用自己更新时只提醒（[`Delivery`]）。
+-///
+-/// `tick` 在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 在后台线程上调用。
+-/// 是否调用 [`check`] 由应用按设置决定。
+-pub fn start(
+-    found: impl Fn(Option<String>) + Send + Sync + 'static,
+-    state: impl Fn(UpdateState) + Send + Sync + 'static,
+-    tick: impl Fn() + Send + 'static,
+-) -> bool {
+-    let feeds = feeds(option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default());
+-    let Some(key) = option_env!("WINC_UPDATE_PUBLIC_KEY").and_then(public_key) else {
+-        return false;
+-    };
+-    if feeds.is_empty() {
+-        return false;
+-    }
+-    let target = platform::locate();
+-    let delivery = match &target {
+-        Some(_) => Delivery::Install,
+-        None if from_pacman() => Delivery::Pacman,
+-        None if cfg!(windows) && std::env::current_exe().is_ok_and(|exe| from_scoop(&exe)) => {
+-            Delivery::Scoop
+-        }
+-        None => Delivery::Download,
+-    };
+-    let hooks = Hooks {
+-        found: Box::new(found),
+-        state: Box::new(state),
+-    };
+-    let updater = Updater {
+-        feeds,
+-        key,
+-        target,
+-        delivery,
+-        hooks,
+-    };
+-    if UPDATER.set(updater).is_err() {
+-        return true;
+-    }
+-    if let Some(error) = platform::take_last_error() {
+-        report(UpdateState::InstallFailed(error));
+-    } else {
+-        report(UpdateState::Idle);
+-    }
+-    std::thread::spawn(move || {
+-        std::thread::sleep(FIRST_CHECK);
+-        loop {
+-            tick();
+-            // 按系统时间计：线程的休眠不计入电脑睡眠的时间，每天合盖的电脑上休眠 24 小时实际
+-            // 历时数天。
+-            let checked = std::time::SystemTime::now();
+-            while checked
+-                .elapsed()
+-                .is_ok_and(|passed| passed < CHECK_INTERVAL)
+-            {
+-                std::thread::sleep(CHECK_POLL);
+-            }
+-        }
+-    });
+-    true
+-}
+-
+-/// 找到新版本以后怎样取得它；没有启用更新检查时返回 `None`。
+-pub fn delivery() -> Option<Delivery> {
+-    UPDATER.get().map(|updater| updater.delivery)
+-}
+-
+-/// 是否由 Arch 的 pacman 安装：程序是 `/usr/bin/winc`，pacman 的本地数据库里有 winc 包。
+-#[allow(
+-    clippy::disallowed_methods,
+-    reason = "只访问本机：程序自身和 pacman 的数据库在本机"
+-)]
+-fn from_pacman() -> bool {
+-    cfg!(unix)
+-        && std::env::current_exe().is_ok_and(|exe| exe == Path::new("/usr/bin/winc"))
+-        && std::fs::read_dir("/var/lib/pacman/local").is_ok_and(|entries| {
+-            entries
+-                .flatten()
+-                .any(|entry| entry.file_name().to_string_lossy().starts_with("winc-"))
+-        })
+-}
+-
+-/// 程序 `exe` 是否由 Scoop 安装：Scoop 在所装程序的目录里留下安装记录，新版叫
+-/// `scoop-install.json`，旧版叫 `install.json` 和 `manifest.json`。
+-#[allow(clippy::disallowed_methods, reason = "只访问本机：程序自身所在的目录")]
+-fn from_scoop(exe: &Path) -> bool {
+-    let Some(dir) = exe.parent() else {
+-        return false;
+-    };
+-    let has = |name: &str| dir.join(name).is_file();
+-    has("scoop-install.json") || (has("install.json") && has("manifest.json"))
+-}
+-
+-/// 在后台检查更新。
+-pub fn check() {
+-    let Some(updater) = UPDATER.get() else {
+-        return;
+-    };
+-    // 已有核对过的更新在等重新启动：不再检查，否则状态退回「发现新版本」，提示随之消失。
+-    if work(|w| w.ready.is_some()) || !begin() {
+-        return;
+-    }
+-    report(UpdateState::Checking);
+-    std::thread::spawn(move || {
+-        // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
+-        let newer = race(&updater.feeds, &updater.key).map(|xml| {
+-            newest(&xml, std::env::consts::ARCH)
+-                .filter(|item| newer(&item.version, winc_version::VERSION))
+-        });
+-        work(|w| {
+-            w.busy = false;
+-            if let Ok(found) = &newer {
+-                w.item.clone_from(found);
+-            }
+-        });
+-        match newer {
+-            Err(failure) => report(UpdateState::Failed(Some(failure))),
+-            Ok(None) => {
+-                (updater.hooks.found)(None);
+-                report(UpdateState::Latest);
+-            }
+-            Ok(Some(item)) => {
+-                (updater.hooks.found)(Some(item.version.clone()));
+-                report(UpdateState::Found(item.version));
+-            }
+-        }
+-    });
+-}
+-
+-/// 在后台下载上次检查找到的更新包，核对后准备安装。
+-///
+-/// 成功后状态为 [`UpdateState::Ready`]。没有找到过更新包、已有检查或下载在进行、当前安装不由
+-/// 应用自己更新时不执行任何操作。
+-pub fn install() {
+-    let Some(updater) = UPDATER.get() else {
+-        return;
+-    };
+-    let Some(target) = &updater.target else {
+-        return;
+-    };
+-    let Some(item) = work(|w| w.item.clone()) else {
+-        // 上次退出安装失败后刚重启时，当前进程尚未检查过 appcast；点「重试」时先重新检查。
+-        check();
+-        return;
+-    };
+-    // 已经准备好的更新不重新下载：退出时运行的是那份核对过的文件。
+-    if work(|w| w.ready.is_some()) || !begin() {
+-        return;
+-    }
+-    report(UpdateState::Downloading(item.version.clone(), 0));
+-    std::thread::spawn(move || {
+-        // 百分比变了才通知应用，每次通知都会重画各个窗口。
+-        let shown = std::cell::Cell::new(0);
+-        let progress = |percent: u8| {
+-            if percent != shown.replace(percent) {
+-                report(UpdateState::Downloading(item.version.clone(), percent));
+-            }
+-        };
+-        let result = platform::prepare(&item, target, &updater.key, &progress);
+-        work(|w| {
+-            w.busy = false;
+-            if let Ok(program) = &result {
+-                w.ready = Some(program.clone());
+-            }
+-        });
+-        match result {
+-            Ok(_) => report(UpdateState::Ready(item.version)),
+-            Err(e) => {
+-                eprintln!("winc: 无法安装更新 {}：{e}", item.version);
+-                report(UpdateState::InstallFailed(e));
+-            }
+-        }
+-    });
+-}
+-
+-/// 要求进程退出后启动新版本；调用方随后正常退出。
+-pub fn restart() {
+-    RELAUNCH.store(true, Ordering::Relaxed);
+-}
+-
+-/// 清除退出后启动新版本的要求。
+-pub fn cancel_restart() {
+-    RELAUNCH.store(false, Ordering::Relaxed);
+-}
+-
+-/// 事件循环结束、进程退出前调用：把准备好的更新交给 `platform::after_exit`。
+-/// 该函数在要求过重新启动时于本进程结束后启动新版本；返回是否会启动新版本。
+-pub fn after_exit() -> bool {
+-    let Some(program) = work(|w| w.ready.take()) else {
+-        return false;
+-    };
+-    let relaunch = RELAUNCH.load(Ordering::Relaxed);
+-    platform::after_exit(&program, relaunch)
+-}
+-
+-/// 调用应用注册的回调，通知更新状态的变化。
+-fn report(state: UpdateState) {
+-    if let Some(updater) = UPDATER.get() {
+-        (updater.hooks.state)(state);
+-    }
+-}
+-
+-/// 持有 [`WORK`] 锁执行 `f`；锁中毒时取回内部数据继续执行。
+-fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
+-    f(&mut WORK.lock().unwrap_or_else(PoisonError::into_inner))
+-}
+-
+-/// 标记开始一项任务，返回是否成功开始；已有任务在进行时返回 `false`。
+-fn begin() -> bool {
+-    work(|w| !std::mem::replace(&mut w.busy, true))
+-}
+-
+-/// 由以空格分隔的 `名字=地址` 通道列表得出各通道 appcast 的完整地址。
+-fn feeds(channels: &str) -> Vec<String> {
+-    channels
+-        .split_whitespace()
+-        .filter_map(|pair| pair.split_once('=').map(|(_, base)| base))
+-        .filter(|base| !base.is_empty())
+-        .map(|base| format!("{}/{FEED_FILE}", base.trim_end_matches('/')))
+-        .collect()
+-}
+-
+-/// 由 base64 编码的 32 字节公钥得出 [`VerifyingKey`]。
+-fn public_key(base64: &str) -> Option<VerifyingKey> {
+-    let bytes: [u8; 32] = decode_base64(base64)?.try_into().ok()?;
+-    VerifyingKey::from_bytes(&bytes).ok()
+-}
+-
+-/// 解码标准 base64，允许 `=` 补齐并忽略空白。
+-///
+-/// 出现其他字符时返回 `None`。
+-fn decode_base64(text: &str) -> Option<Vec<u8>> {
+-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+-    let (mut acc, mut bits) = (0u32, 0u32);
+-    for c in text.bytes().filter(|c| !c.is_ascii_whitespace()) {
+-        let value = match c {
+-            b'A'..=b'Z' => c - b'A',
+-            b'a'..=b'z' => c - b'a' + 26,
+-            b'0'..=b'9' => c - b'0' + 52,
+-            b'+' => 62,
+-            b'/' => 63,
+-            b'=' => break,
+-            _ => return None,
+-        };
+-        acc = acc << 6 | u32::from(value);
+-        bits += 6;
+-        if bits >= 8 {
+-            bits -= 8;
+-            out.push((acc >> bits) as u8);
+-            acc &= (1 << bits) - 1;
+-        }
+-    }
+-    Some(out)
+-}
+-
+-/// 并发请求各通道的 appcast，返回最先取到的、签名核对通过的内容中签名覆盖的部分。
+-///
+-/// 内容须以 `<rss>` 为根元素；所有通道都失败时返回最先失败的原因。
+-fn race(feeds: &[String], key: &VerifyingKey) -> Result<String, Failure> {
+-    let (tx, rx) = mpsc::channel();
+-    for feed in feeds {
+-        let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
+-        std::thread::spawn(move || {
+-            let body = fetch(&feed, FEED_TIMEOUT, None).and_then(|bytes| {
+-                (signed_part(&bytes, &key).map(<[u8]>::to_vec))
+-                    .and_then(|bytes| String::from_utf8(bytes).ok())
+-                    .filter(|text| text.contains("<rss") && text.contains("</rss>"))
+-                    .ok_or(Failure::Invalid)
+-            });
+-            let _ = tx.send(body);
+-        });
+-    }
+-    drop(tx);
+-    let mut first = None;
+-    for body in rx {
+-        match body {
+-            Ok(text) => return Ok(text),
+-            Err(failure) => {
+-                first.get_or_insert(failure);
+-            }
+-        }
+-    }
+-    Err(first.unwrap_or(Failure::Invalid))
+-}
+-
+-/// appcast 末尾 Sparkle 格式的签名注释所签的内容。
+-///
+-/// 注释以 `<!-- sparkle-signatures:` 开头，下一行起是 `edSignature: …`、`length: …`。签名用
+-/// `key` 核对通过时返回开头的 `length` 个字节；没有签名或核对失败时返回 `None`。
+-pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
+-    const MARK: &[u8] = b"<!-- sparkle-signatures:";
+-    let at = feed.windows(MARK.len()).rposition(|w| w == MARK)?;
+-    let comment = std::str::from_utf8(&feed[at + MARK.len()..]).ok()?;
+-    let comment = &comment[..comment.find("-->")?];
+-    let field = |name: &str| {
+-        comment
+-            .lines()
+-            .filter_map(|line| line.trim().split_once(':'))
+-            .find(|(k, _)| k.trim() == name)
+-            .map(|(_, v)| v.trim())
+-    };
+-    let signature: [u8; 64] = decode_base64(field("edSignature")?)?.try_into().ok()?;
+-    let length: usize = field("length")?.parse().ok()?;
+-    let signed = feed.get(..length).filter(|_| length <= at)?;
+-    key.verify_strict(signed, &Signature::from_bytes(&signature))
+-        .ok()
+-        .map(|()| signed)
+-}
+-
+-/// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
+-///
+-/// 下载期间每隔 [`PROGRESS_POLL`] 按 `path` 的大小与预期的 `length`（字节）算出已下载的百分比，
+-/// 交给 `progress`。
+-///
+-/// # Errors
+-///
+-/// 命令无法运行或下载失败时返回给用户看的原因。
+-fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
+-    let timeout = DOWNLOAD_TIMEOUT.to_string();
+-    let mut curl = curl();
+-    let proxied = winc_editor::proxy::configured(&curl);
+-    let curl = curl
+-        .args(["--fail", "--silent", "--show-error", "--location"])
+-        .args(["--max-time", &timeout, "--output"])
+-        .arg(path)
+-        .arg(url)
+-        .stdin(Stdio::null())
+-        .stdout(Stdio::null())
+-        .stderr(Stdio::piped())
+-        .spawn();
+-    let (child, wget) = match curl {
+-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+-            let child = wget()
+-                .args(["--quiet", "--timeout", &timeout, "--output-document"])
+-                .arg(path)
+-                .arg(url)
+-                .stdin(Stdio::null())
+-                .stdout(Stdio::null())
+-                .stderr(Stdio::piped())
+-                .spawn()
+-                .map_err(|e| t!("settings-updates-error-tool", error = e.to_string()))?;
+-            (child, true)
+-        }
+-        result => {
+-            let failed = |e: io::Error| t!("settings-updates-error-tool", error = e.to_string());
+-            (result.map_err(failed)?, false)
+-        }
+-    };
+-    let output = watch(child, path, length, progress).map_err(|e| e.to_string())?;
+-    if output.status.success() {
+-        return Ok(());
+-    }
+-    Err(crate::web::failure(&output, wget, proxied).message())
+-}
+-
+-/// 等下载命令 `child` 结束，期间按 `path` 的大小报告进度（见 [`download`]），返回命令的输出。
+-///
+-/// 两个命令都只在出错时写标准错误，内容很少，结束前不读也不会写满管道。
+-#[allow(clippy::disallowed_methods, reason = "只访问本机：更新包下载到本机")]
+-fn watch(
+-    mut child: Child,
+-    path: &Path,
+-    length: u64,
+-    progress: &dyn Fn(u8),
+-) -> io::Result<std::process::Output> {
+-    while child.try_wait()?.is_none() {
+-        let done = std::fs::metadata(path).map_or(0, |m| m.len());
+-        progress(percent(done, length));
+-        std::thread::sleep(PROGRESS_POLL);
+-    }
+-    child.wait_with_output()
+-}
+-
+-/// 已下载 `done` 字节、共 `length` 字节时的百分比，0 到 100；`length` 为 0 时为 0。
+-pub(crate) fn percent(done: u64, length: u64) -> u8 {
+-    if length == 0 {
+-        return 0;
+-    }
+-    u8::try_from(done.min(length) * 100 / length).unwrap_or(100)
+-}
+-
+-/// 核对下载的内容：长度与 appcast 中的一致，且签名由 `key` 对应的私钥签出。
+-///
+-/// # Errors
+-///
+-/// 长度或签名不符时返回错误信息。
+-fn verify(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), String> {
+-    if bytes.len() as u64 != item.length {
+-        return Err(t!(
+-            "settings-updates-error-size",
+-            expected = item.length as usize,
+-            actual = bytes.len()
+-        ));
+-    }
+-    key.verify_strict(bytes, &Signature::from_bytes(&item.signature))
+-        .map_err(|_| t!("settings-updates-error-signature").to_owned())
+-}
+-
+-/// 无法写入更新包存放的目录 `dir` 时给用户看的原因。
+-fn cannot_write(dir: &Path, error: &io::Error) -> String {
+-    let path = dir.display().to_string();
+-    t!(
+-        "settings-updates-error-write",
+-        path = path,
+-        error = error.to_string()
+-    )
+-}
+-
+-/// 返回 appcast 中本机架构 `arch`（如 `x86_64`）上版本号最大的一项。
+-///
+-/// 没有匹配的更新项或格式不符合时返回 `None`。
+-///
+-/// 每项一个 `enclosure`：`sparkle:os` 为本平台（`platform` 模块的 `OS`），`arch` 为架构，
+-/// `length` 和 `sparkle:edSignature`。
+-pub fn newest(xml: &str, arch: &str) -> Option<Item> {
+-    #[cfg(windows)]
+-    let installer = platform::current_kind().map(|kind| kind.name());
+-    #[cfg(not(windows))]
+-    let installer = None;
+-    newest_for_installer(xml, arch, installer)
+-}
+-
+-/// 按架构和安装类型筛选更新包；不需要安装包的平台不指定安装类型。
+-fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Option<Item> {
+-    let doc = roxmltree::Document::parse(xml).ok()?;
+-    let items = doc.descendants().filter(|n| n.has_tag_name("item"));
+-    let parsed = items.filter_map(|node| {
+-        let text = |name: &str| {
+-            node.children()
+-                .find(|c| c.has_tag_name((SPARKLE, name)))
+-                .and_then(|c| c.text())
+-                .map(str::trim)
+-        };
+-        let version = text("shortVersionString").or_else(|| text("version"))?;
+-        let enclosure = node.children().find(|c| {
+-            c.has_tag_name("enclosure")
+-                && c.attribute((SPARKLE, "os")) == Some(platform::OS)
+-                && c.attribute("arch") == Some(arch)
+-                && installer.is_none_or(|kind| c.attribute("installer") == Some(kind))
+-        })?;
+-        let signature = enclosure.attribute((SPARKLE, "edSignature"))?;
+-        Some(Item {
+-            version: version.to_owned(),
+-            url: enclosure.attribute("url")?.to_owned(),
+-            length: enclosure.attribute("length")?.parse().ok()?,
+-            signature: decode_base64(signature)?.try_into().ok()?,
+-        })
+-    });
+-    parsed.max_by(|a, b| winc_config::compare_versions(&a.version, &b.version))
+-}
+-
+-/// 判断 `version` 是否比 `current` 新，比较包含 `SemVer` 预发布优先级。
+-pub fn newer(version: &str, current: &str) -> bool {
+-    winc_config::compare_versions(version, current).is_gt()
+-}
+-
+-/// 是否由安装程序装在当前用户之下（NSIS 安装包）；MSI 装在全机之下，便携版没有安装。
+-#[cfg(windows)]
+-pub(crate) fn installed_per_user() -> bool {
+-    matches!(installer::current_kind(), Some(installer::Kind::Nsis))
+-}
+-
+-#[cfg(unix)]
+-mod appimage;
+-#[cfg(windows)]
+-mod installer;
+-#[cfg(test)]
+-mod tests;
+diff --git a/crates/winc-app/src/updates/appimage.rs b/crates/winc-app/src/updates/appimage.rs
+deleted file mode 100644
+index dc9a20c84..000000000
+--- a/crates/winc-app/src/updates/appimage.rs
++++ /dev/null
+@@ -1,101 +0,0 @@
+-//! Linux 等 Unix 平台：以 AppImage 运行时（环境变量 `APPIMAGE` 指向 AppImage 文件）由应用自己
+-//! 更新。更新包是新版的 AppImage，下载到原文件旁边，核对后改名替换原文件；重新启动时等本进程
+-//! 结束后运行新文件。
+-
+-#![allow(
+-    clippy::disallowed_methods,
+-    reason = "只访问本机：更新包和程序本身在本机"
+-)]
+-
+-use std::os::unix::fs::PermissionsExt;
+-use std::os::unix::process::CommandExt;
+-use std::path::{Path, PathBuf};
+-use std::process::{Command, Stdio};
+-
+-use ed25519_dalek::VerifyingKey;
+-use winc_i18n::t;
+-
+-use super::{Item, cannot_write, download, verify};
+-
+-/// appcast 中本平台更新包的 `sparkle:os`。
+-pub const OS: &str = "linux";
+-/// 各通道地址下本平台的 appcast 文件名；macOS 的 `appcast.xml` 由 Sparkle 的工具整个重新
+-/// 生成，各平台分开放。Linux 的两种架构各有一份，`x86_64` 沿用原来的名字。
+-pub const FEED_FILE: &str = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+-    "appcast-linux-arm64.xml"
+-} else {
+-    "appcast-linux.xml"
+-};
+-
+-/// 正在运行的 AppImage 文件；不是以 AppImage 运行时返回 `None`。
+-///
+-/// 环境变量 `APPIMAGE` 会被子进程继承，只在本程序位于其挂载目录内时采用，见
+-/// `shell_command::current_appimage`。
+-pub fn locate() -> Option<PathBuf> {
+-    crate::shell_command::current_appimage().filter(|p| p.is_absolute() && p.is_file())
+-}
+-
+-/// 下载 `item` 到 `appimage` 旁边，核对长度和签名后替换 `appimage`，返回重新启动时运行的
+-/// 程序（即 `appimage`）；失败时不留下文件。下载期间把已下载的百分比交给 `progress`。
+-///
+-/// # Errors
+-///
+-/// `appimage` 没有所在目录或文件名、写不了下载的文件、`url` 取不到、长度或签名不对、改名失败时
+-/// 返回错误说明。
+-pub fn prepare(
+-    item: &Item,
+-    appimage: &Path,
+-    key: &VerifyingKey,
+-    progress: &dyn Fn(u8),
+-) -> Result<PathBuf, String> {
+-    let unknown = || t!("settings-updates-error-location").to_owned();
+-    let dir = appimage.parent().ok_or_else(unknown)?;
+-    let name = appimage.file_name().ok_or_else(unknown)?;
+-    let part = dir.join(format!(".{}.update", name.to_string_lossy()));
+-    // 先建好文件：所在目录不能写时尽早说明，不必等下载完。
+-    std::fs::File::create(&part).map_err(|e| cannot_write(dir, &e))?;
+-    let result = download(&item.url, &part, item.length, progress).and_then(|()| {
+-        let bytes = std::fs::read(&part).map_err(|e| e.to_string())?;
+-        verify(item, &bytes, key)?;
+-        let mode = std::fs::metadata(appimage).map_or(0o755, |m| m.permissions().mode()) | 0o755;
+-        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))
+-            .map_err(|e| e.to_string())?;
+-        std::fs::rename(&part, appimage).map_err(|e| e.to_string())
+-    });
+-    if result.is_err() {
+-        let _ = std::fs::remove_file(&part);
+-    }
+-    result.map(|()| appimage.to_owned())
+-}
+-
+-/// AppImage 在退出前已完成替换，没有退出后异步安装的错误日志。
+-pub fn take_last_error() -> Option<String> {
+-    None
+-}
+-
+-/// 进程退出前：要求过重新启动（`relaunch`）时，交给一个 shell 等本进程结束后运行新的
+-/// AppImage；否则不做什么，下次启动时即是新版本。
+-///
+-/// 等到本进程结束再启动，新版本才不会把自己交给仍在运行的旧进程（单实例，见 `instance`）。
+-pub fn after_exit(appimage: &Path, relaunch: bool) -> bool {
+-    if !relaunch {
+-        return false;
+-    }
+-    let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#;
+-    let spawned = Command::new("sh")
+-        .args(["-c", script, "sh"])
+-        .arg(std::process::id().to_string())
+-        .arg(appimage)
+-        .stdin(Stdio::null())
+-        .stdout(Stdio::null())
+-        .stderr(Stdio::null())
+-        .process_group(0)
+-        .spawn();
+-    match spawned {
+-        Ok(_) => true,
+-        Err(e) => {
+-            eprintln!("winc: 无法重新启动：{e}");
+-            false
+-        }
+-    }
+-}
+diff --git a/crates/winc-app/src/updates/installer.rs b/crates/winc-app/src/updates/installer.rs
+deleted file mode 100644
+index 134dd5745..000000000
+--- a/crates/winc-app/src/updates/installer.rs
++++ /dev/null
+@@ -1,223 +0,0 @@
+-//! Windows：按安装包留下的标记区分 NSIS、MSI，便携版不检查更新。
+-//!
+-//! 更新包通过签名核对后交给独立的 PowerShell 进程；它等应用退出后运行相应的静默安装命令，
+-//! 要求过重新启动时再启动新版本。MSI 的计算机级安装在需要时请求提升权限。
+-//!
+-//! 核对和安装之间更新包一直放在临时目录里：核对时记下内容的摘要，更新进程安装前以不允许
+-//! 写入和删除的方式打开它、再比对一次，安装结束才放开。安装后主程序没有变化（静默安装会
+-//! 跳过被占用的文件）算作失败。
+-
+-#![allow(
+-    clippy::disallowed_methods,
+-    reason = "只访问本机：更新包和安装标记在本机"
+-)]
+-
+-use std::os::windows::process::CommandExt;
+-use std::path::{Path, PathBuf};
+-use std::process::{Command, Stdio};
+-use std::sync::{Mutex, PoisonError};
+-
+-use ed25519_dalek::VerifyingKey;
+-use sha2::{Digest, Sha256};
+-use winc_i18n::t;
+-
+-use super::{Item, cannot_write, download, verify};
+-
+-/// appcast 中本平台更新包的系统名称。
+-pub const OS: &str = "windows";
+-/// Windows 的更新清单；两种架构各有一份，`x86_64` 沿用原来的名字，每种安装包各有一项。
+-pub const FEED_FILE: &str = if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+-    "appcast-windows-arm64.xml"
+-} else {
+-    "appcast-windows.xml"
+-};
+-
+-/// 通过了签名核对的更新包和它内容的 SHA-256（小写十六进制）；只记在内存里。
+-static VERIFIED: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+-
+-/// 返回 `bytes` 的 SHA-256，小写十六进制。
+-fn digest(bytes: &[u8]) -> String {
+-    let hash = Sha256::digest(bytes);
+-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+-}
+-
+-/// 安装包在主程序旁写入的安装类型。
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub(super) enum Kind {
+-    /// 当前用户的 NSIS 安装。
+-    Nsis,
+-    /// 计算机级 MSI 安装。
+-    Msi,
+-}
+-
+-impl Kind {
+-    /// appcast 中的安装类型名称。
+-    pub(super) fn name(self) -> &'static str {
+-        match self {
+-            Self::Nsis => "nsis",
+-            Self::Msi => "msi",
+-        }
+-    }
+-
+-    /// 下载到本地的安装包扩展名。
+-    fn extension(self) -> &'static str {
+-        match self {
+-            Self::Nsis => "exe",
+-            Self::Msi => "msi",
+-        }
+-    }
+-}
+-
+-/// 读取主程序旁的标记；没有标记或类型不认识时视为便携版。
+-fn kind_at(exe: &Path) -> Option<Kind> {
+-    let marker = std::fs::read_to_string(exe.parent()?.join("winc-installation")).ok()?;
+-    match marker.trim() {
+-        "nsis" => Some(Kind::Nsis),
+-        "msi" => Some(Kind::Msi),
+-        _ => None,
+-    }
+-}
+-
+-/// 当前运行程序的安装类型。
+-pub(super) fn current_kind() -> Option<Kind> {
+-    kind_at(&std::env::current_exe().ok()?)
+-}
+-
+-/// 正在运行的已安装程序；便携版返回 `None`。
+-pub fn locate() -> Option<PathBuf> {
+-    std::env::current_exe()
+-        .ok()
+-        .filter(|exe| kind_at(exe).is_some())
+-}
+-
+-/// 下载并核对安装包，下载期间把已下载的百分比交给 `progress`；失败时删除整个临时目录。
+-///
+-/// # Errors
+-/// 安装类型不明、下载或签名核对失败时返回原因。
+-pub fn prepare(
+-    item: &Item,
+-    exe: &Path,
+-    key: &VerifyingKey,
+-    progress: &dyn Fn(u8),
+-) -> Result<PathBuf, String> {
+-    let kind = kind_at(exe).ok_or_else(|| t!("settings-updates-error-location").to_owned())?;
+-    let dir = std::env::temp_dir().join("winc-update");
+-    prepare_in(&dir, item, key, kind, progress)
+-}
+-
+-/// [`prepare`]，显式指定输出目录和安装类型，供隔离测试使用。
+-fn prepare_in(
+-    dir: &Path,
+-    item: &Item,
+-    key: &VerifyingKey,
+-    kind: Kind,
+-    progress: &dyn Fn(u8),
+-) -> Result<PathBuf, String> {
+-    let _ = std::fs::remove_dir_all(dir);
+-    std::fs::create_dir_all(dir).map_err(|e| cannot_write(dir, &e))?;
+-    let setup = dir.join(format!("winc-setup.{}", kind.extension()));
+-    let result = download(&item.url, &setup, item.length, progress).and_then(|()| {
+-        let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
+-        verify(item, &bytes, key)?;
+-        Ok(digest(&bytes))
+-    });
+-    match result {
+-        Ok(digest) => {
+-            let mut verified = VERIFIED.lock().unwrap_or_else(PoisonError::into_inner);
+-            *verified = Some((setup.clone(), digest));
+-            Ok(setup)
+-        }
+-        Err(e) => {
+-            let _ = std::fs::remove_dir_all(dir);
+-            Err(e)
+-        }
+-    }
+-}
+-
+-/// 读取并清除上次退出安装留下的错误日志（`install-error.log`），返回首行摘要。
+-///
+-/// 避免安装失败后静默重启旧版又立刻进入下一轮更新死循环。
+-pub fn take_last_error() -> Option<String> {
+-    let dir = std::env::temp_dir().join("winc-update");
+-    take_last_error_in(&dir)
+-}
+-
+-fn take_last_error_in(dir: &Path) -> Option<String> {
+-    let log = dir.join("install-error.log");
+-    let text = std::fs::read_to_string(&log).ok()?;
+-    let _ = std::fs::remove_file(&log);
+-    let line = text
+-        .trim_start_matches('\u{feff}')
+-        .lines()
+-        .map(str::trim)
+-        .find(|line| !line.is_empty())?;
+-    Some(line.chars().take(200).collect())
+-}
+-
+-/// 返回系统内置 `powershell.exe` 的绝对路径，避免按当前工作目录或篡改的 `PATH` 解析。
+-pub(crate) fn system_powershell() -> PathBuf {
+-    if let Some(root) = std::env::var_os("SystemRoot") {
+-        let candidate = PathBuf::from(root)
+-            .join("System32")
+-            .join("WindowsPowerShell")
+-            .join("v1.0")
+-            .join("powershell.exe");
+-        if candidate.is_file() {
+-            return candidate;
+-        }
+-    }
+-    PathBuf::from("powershell.exe")
+-}
+-
+-/// 启动独立的更新进程，由它等待本进程退出后安装，并按 `relaunch` 决定是否重启。
+-/// 返回是否已交由更新进程负责重启。
+-///
+-/// 脚本以 `-Command` 传入，参数经环境变量传递：执行策略只限制脚本文件，不限制命令行输入，
+-/// 因此不需要 `-ExecutionPolicy Bypass`。安全软件的行为规则会拦截由图形界面程序发起、带
+-/// `-ExecutionPolicy Bypass` 的 PowerShell 进程。
+-///
+-/// 从 PowerShell 7 启动时继承来的 `PSModulePath` 指向 Windows PowerShell 无法加载的模块，移除后
+-/// 使用默认值。
+-pub fn after_exit(setup: &Path, relaunch: bool) -> bool {
+-    let result = (|| -> Result<(), String> {
+-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+-        let kind = kind_at(&exe).ok_or_else(|| t!("settings-updates-error-location").to_owned())?;
+-        // 只安装这次运行中核对过的那一个：摘要交给更新进程，它在安装前再比对一次。
+-        let verified = VERIFIED.lock().unwrap_or_else(PoisonError::into_inner);
+-        let digest = (verified.as_ref())
+-            .filter(|(path, _)| path == setup)
+-            .map(|(_, digest)| digest.clone())
+-            .ok_or_else(|| t!("settings-updates-error-signature").to_owned())?;
+-        drop(verified);
+-        Command::new(system_powershell())
+-            .args(["-NoProfile", "-NonInteractive", "-Command"])
+-            .arg(include_str!("installer/update.ps1"))
+-            .env("WINC_UPDATE_PARENT", std::process::id().to_string())
+-            .env("WINC_UPDATE_SETUP", setup)
+-            .env("WINC_UPDATE_SHA256", digest)
+-            .env("WINC_UPDATE_EXE", exe)
+-            .env("WINC_UPDATE_KIND", kind.name())
+-            .env("WINC_UPDATE_RELAUNCH", if relaunch { "1" } else { "0" })
+-            .env_remove("PSModulePath")
+-            .creation_flags(0x0800_0000)
+-            .stdin(Stdio::null())
+-            .stdout(Stdio::null())
+-            .stderr(Stdio::null())
+-            .spawn()
+-            .map_err(|e| e.to_string())?;
+-        Ok(())
+-    })();
+-    match result {
+-        Ok(()) => relaunch,
+-        Err(e) => {
+-            if let Some(dir) = setup.parent() {
+-                let _ = std::fs::write(dir.join("install-error.log"), &e);
+-            }
+-            eprintln!("winc: 无法运行安装包：{e}");
+-            false
+-        }
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests;
+diff --git a/crates/winc-app/src/updates/installer/tests.rs b/crates/winc-app/src/updates/installer/tests.rs
+deleted file mode 100644
+index 13d0de6e9..000000000
+--- a/crates/winc-app/src/updates/installer/tests.rs
++++ /dev/null
+@@ -1,65 +0,0 @@
+-//! `installer` 的测试：区分安装版与便携版的标记，校验通过的安装包保留到退出时使用。
+-
+-use ed25519_dalek::{Signer, SigningKey};
+-
+-use super::super::tests::{file_url, has_curl};
+-use super::*;
+-
+-/// 验证通过后安装包留在目录中，签名不对时删除整个目录。
+-///
+-/// 没有 `curl` 时（下载命令不可用）跳过这个测试。
+-#[test]
+-fn a_verified_installer_is_kept_for_exit() {
+-    if !has_curl() {
+-        return;
+-    }
+-    let root = std::env::temp_dir().join(format!("winc-installer-{}", std::process::id()));
+-    let dir = root.join("update");
+-    std::fs::create_dir_all(&root).unwrap();
+-    let served = root.join("served.exe");
+-    let bytes = b"new installer".to_vec();
+-    std::fs::write(&served, &bytes).unwrap();
+-    let key = SigningKey::from_bytes(&[7; 32]);
+-    let item = Item {
+-        version: "9.9.9".into(),
+-        url: file_url(&served),
+-        length: bytes.len() as u64,
+-        signature: key.sign(&bytes).to_bytes(),
+-    };
+-
+-    let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
+-    assert!(prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}).is_err());
+-    assert!(!dir.exists());
+-
+-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Nsis, &|_| {}).unwrap();
+-    assert_eq!(std::fs::read(&setup).unwrap(), bytes);
+-    assert_eq!(setup.extension().unwrap(), "exe");
+-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Msi, &|_| {}).unwrap();
+-    assert_eq!(setup.extension().unwrap(), "msi");
+-    assert_eq!(std::fs::read(&setup).unwrap(), bytes);
+-    // 核对过的内容的摘要记了下来，安装前由更新进程再比对。
+-    let verified = VERIFIED.lock().unwrap().clone();
+-    let sha256 = "8c2c3f289557cbc430c7b0b40c01a0a0b535fa68c1abdff3cecf6d2d8eb5a7d2";
+-    assert_eq!(verified, Some((setup, sha256.to_owned())));
+-    let _ = std::fs::remove_dir_all(&root);
+-}
+-
+-#[test]
+-fn last_install_error_is_read_once_and_cleared() {
+-    let dir = std::env::temp_dir().join(format!("winc-installer-err-{}", std::process::id()));
+-    std::fs::create_dir_all(&dir).unwrap();
+-    let log = dir.join("install-error.log");
+-    std::fs::write(
+-        &log,
+-        "\u{feff}installer failed with 1603\r\nstack trace\r\n",
+-    )
+-    .unwrap();
+-
+-    assert_eq!(
+-        take_last_error_in(&dir).as_deref(),
+-        Some("installer failed with 1603")
+-    );
+-    assert!(!log.exists());
+-    assert_eq!(take_last_error_in(&dir), None);
+-    let _ = std::fs::remove_dir_all(&dir);
+-}
+diff --git a/crates/winc-app/src/updates/installer/update.ps1 b/crates/winc-app/src/updates/installer/update.ps1
+deleted file mode 100644
+index 46ea013d1..000000000
+--- a/crates/winc-app/src/updates/installer/update.ps1
++++ /dev/null
+@@ -1,121 +0,0 @@
+-# Runs outside the application so Windows can replace both native executables.
+-# Passed with -Command; the parameters come from WINC_UPDATE_* environment variables.
+-$ErrorActionPreference = 'Stop'
+-$ParentId = [int]$env:WINC_UPDATE_PARENT
+-$Setup = $env:WINC_UPDATE_SETUP
+-$Executable = $env:WINC_UPDATE_EXE
+-$Installer = $env:WINC_UPDATE_KIND
+-$Relaunch = $env:WINC_UPDATE_RELAUNCH
+-$Expected = $env:WINC_UPDATE_SHA256
+-$held = $null
+-function Get-Sha256([IO.Stream]$stream) {
+-    $sha = [Security.Cryptography.SHA256]::Create()
+-    try { -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) }
+-    finally { $sha.Dispose() }
+-}
+-function Wait-Unlocked([string]$directory, [string[]]$paths, [int]$timeoutSeconds = 10) {
+-    $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
+-    $prefix = [IO.Path]::GetFullPath($directory).TrimEnd([char]92) + [char]92
+-    # Wait for sibling processes (winc-pty.exe, OpenConsole.exe) in the install folder, works even un-elevated for MSI.
+-    while ([DateTime]::UtcNow -lt $deadline) {
+-        $alive = @(Get-Process -Name winc,winc-pty,OpenConsole -ErrorAction SilentlyContinue | Where-Object {
+-            $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+-        })
+-        if ($alive.Count -eq 0) { break }
+-        Start-Sleep -Milliseconds 200
+-    }
+-    # Then wait for file handles (e.g. AV scanner) to release; skip when un-elevated under Program Files.
+-    while ([DateTime]::UtcNow -lt $deadline) {
+-        $locked = $false
+-        foreach ($path in $paths) {
+-            if (-not $path -or -not (Test-Path -LiteralPath $path)) { continue }
+-            try {
+-                $probe = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+-                $probe.Dispose()
+-            } catch [UnauthorizedAccessException] {
+-                return
+-            } catch {
+-                $locked = $true
+-                break
+-            }
+-        }
+-        if (-not $locked) { return }
+-        Start-Sleep -Milliseconds 200
+-    }
+-}
+-# Kept for the catch block: the environment variables are removed before the installer runs.
+-$Log = if ($Setup) { Join-Path (Split-Path -Parent $Setup) 'install-error.log' }
+-try {
+-    # The installer and the relaunched application inherit this environment.
+-    Remove-Item -Path Env:WINC_UPDATE_*
+-    $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
+-    if ($parent) { $parent.WaitForExit() }
+-    $directory = Split-Path -Parent $Executable
+-    $watched = @(
+-        $Executable,
+-        (Join-Path $directory 'winc-pty.exe'),
+-        (Join-Path $directory 'OpenConsole.exe'),
+-        (Join-Path $directory 'conpty.dll')
+-    )
+-    Wait-Unlocked $directory $watched 10
+-    # The package was verified when it was downloaded and has sat in the temporary directory
+-    # since. Open it without write or delete sharing, check it is still those bytes, and keep
+-    # it open until the installer has finished: nothing can replace it after this check.
+-    $held = [IO.File]::Open($Setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+-    if (-not $Expected -or (Get-Sha256 $held) -ne $Expected) {
+-        throw 'the update package changed after it was verified'
+-    }
+-    $before = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+-    if ($Installer -eq 'msi') {
+-        $parameters = @{
+-            FilePath = "$env:SystemRoot/System32/msiexec.exe"
+-            ArgumentList = "/i `"$Setup`" /qn /norestart INSTALLFOLDER=`"$directory`""
+-            Wait = $true
+-            PassThru = $true
+-        }
+-        $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+-        if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $parameters.Verb = 'RunAs' }
+-        $process = Start-Process @parameters
+-    } else {
+-        # NSIS requires /D to be last and unquoted; it consumes the remaining command line.
+-        $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
+-    }
+-    if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "installer failed with $($process.ExitCode)" }
+-    # Silent NSIS installers can report success without replacing a locked winc.exe, and either
+-    # installer can exit 1641/3010 when replacement is deferred until reboot. A same-version MSI
+-    # maintenance run exits 0 without touching files, so only fail exit-0 unchanged for NSIS.
+-    $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+-    if ($after -eq $before) {
+-        if ($process.ExitCode -in @(1641, 3010)) {
+-            throw "installer requires a Windows restart (exit $($process.ExitCode))"
+-        }
+-        if ($Installer -ne 'msi') {
+-            throw 'the installer left the application unchanged'
+-        }
+-    }
+-    $held.Dispose()
+-    $held = $null
+-    if ($Log -and (Test-Path -LiteralPath $Log)) { Remove-Item -LiteralPath $Log -Force -ErrorAction SilentlyContinue }
+-    if ($Setup -and (Test-Path -LiteralPath $Setup)) { Remove-Item -LiteralPath $Setup -Force -ErrorAction SilentlyContinue }
+-    if ($Relaunch -eq '1') { Start-Process -FilePath $Executable -WorkingDirectory $directory }
+-    exit 0
+-} catch {
+-    if ($held) { $held.Dispose(); $held = $null }
+-    if ($Setup -and (Test-Path -LiteralPath $Setup)) { Remove-Item -LiteralPath $Setup -Force -ErrorAction SilentlyContinue }
+-    # Writing the log must not replace the error being reported: `$Setup` is empty when the
+-    # caller passed no environment variables, and `Split-Path -Parent $null` would throw here.
+-    if ($Log) {
+-        try {
+-            $summary = if ($_.Exception -and $_.Exception.Message) { $_.Exception.Message.Trim() } else { ($_ | Out-String).Trim() }
+-            $detail = $_ | Out-String
+-            "$summary`r`n$detail" | Set-Content -Path $Log -Encoding UTF8 -ErrorAction Stop
+-        }
+-        catch { Write-Error "could not write $Log" -ErrorAction Continue }
+-    }
+-    # The user asked for the application to come back: start the copy that is still installed.
+-    if ($Relaunch -eq '1' -and $Executable -and (Test-Path -LiteralPath $Executable)) {
+-        try { Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) }
+-        catch { Write-Error 'could not restart the application' -ErrorAction Continue }
+-    }
+-    exit 1
+-}
+diff --git a/crates/winc-app/src/updates/tests.rs b/crates/winc-app/src/updates/tests.rs
+deleted file mode 100644
+index 87099a184..000000000
+--- a/crates/winc-app/src/updates/tests.rs
++++ /dev/null
+@@ -1,248 +0,0 @@
+-//! 应用内更新的测试：appcast 的读取、版本比较，以及下载、核对和替换（用 `file://`
+-//! 地址，不连网）。
+-
+-use ed25519_dalek::{Signer, SigningKey};
+-
+-use super::*;
+-
+-/// 测试用的签名密钥。
+-fn signing_key() -> SigningKey {
+-    SigningKey::from_bytes(&[7; 32])
+-}
+-
+-/// 标准 base64 编码（测试中生成 appcast 用）。
+-fn encode_base64(bytes: &[u8]) -> String {
+-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+-    let mut out = String::new();
+-    for chunk in bytes.chunks(3) {
+-        let n =
+-            chunk.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b)) << (8 * (3 - chunk.len()));
+-        for i in 0..4 {
+-            if i <= chunk.len() {
+-                out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
+-            } else {
+-                out.push('=');
+-            }
+-        }
+-    }
+-    out
+-}
+-
+-/// 一项 appcast 条目的 XML。
+-fn item_xml(version: &str, arch: &str, url: &str, length: usize, signature: &str) -> String {
+-    format!(
+-        "<item><title>{version}</title><sparkle:version>{version}</sparkle:version>\
+-         <sparkle:shortVersionString>{version}</sparkle:shortVersionString>\
+-         <enclosure url=\"{url}\" length=\"{length}\" type=\"application/octet-stream\" \
+-         sparkle:os=\"{os}\" arch=\"{arch}\" sparkle:edSignature=\"{signature}\"/></item>",
+-        os = platform::OS,
+-    )
+-}
+-
+-/// `path` 的 `file://` 地址：Windows 上为 `file:///C:/…`。
+-pub(super) fn file_url(path: &Path) -> String {
+-    let path = path.display().to_string().replace('\\', "/");
+-    if path.starts_with('/') {
+-        format!("file://{path}")
+-    } else {
+-        format!("file:///{path}")
+-    }
+-}
+-
+-/// 有没有 `curl`：下载类的测试要用它，没有时跳过这些测试。
+-pub(super) fn has_curl() -> bool {
+-    crate::web::command("curl")
+-        .arg("--version")
+-        .output()
+-        .is_ok()
+-}
+-
+-/// 整个 appcast。
+-fn appcast(items: &[String]) -> String {
+-    format!(
+-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" \
+-         xmlns:sparkle=\"{SPARKLE}\"><channel><title>winc</title>{}</channel></rss>\n",
+-        items.concat()
+-    )
+-}
+-
+-/// 在 `feed` 末尾加上 Sparkle 格式的签名注释，用 `key` 签。
+-fn sign_feed(feed: &str, key: &SigningKey) -> String {
+-    let signature = encode_base64(&key.sign(feed.as_bytes()).to_bytes());
+-    format!(
+-        "{feed}<!-- sparkle-signatures:\nedSignature: {signature}\nlength: {}\n-->\n",
+-        feed.len()
+-    )
+-}
+-
+-#[test]
+-fn the_newest_item_for_this_architecture_wins() {
+-    let sig = encode_base64(&[1; 64]);
+-    let xml = appcast(&[
+-        item_xml("0.1.9", "x86_64", "https://x/9", 10, &sig),
+-        item_xml("0.1.10", "x86_64", "https://x/10", 20, &sig),
+-        item_xml("0.2.0", "aarch64", "https://x/a", 30, &sig),
+-    ]);
+-    let item = newest(&xml, "x86_64").unwrap();
+-    assert_eq!(
+-        (item.version.as_str(), item.url.as_str(), item.length),
+-        ("0.1.10", "https://x/10", 20)
+-    );
+-    assert_eq!(item.signature, [1; 64]);
+-    assert_eq!(newest(&xml, "aarch64").unwrap().version, "0.2.0");
+-    assert_eq!(newest(&xml, "riscv64"), None);
+-    // 签名长度不对、没有 `sparkle:os`、不是 XML：都不算。
+-    let short = appcast(&[item_xml(
+-        "1.0.0",
+-        "x86_64",
+-        "https://x",
+-        1,
+-        &encode_base64(&[1; 8]),
+-    )]);
+-    assert_eq!(newest(&short, "x86_64"), None);
+-    let mac = appcast(&[item_xml("1.0.0", "x86_64", "https://x", 1, &sig)
+-        .replace(&format!(" sparkle:os=\"{}\"", platform::OS), "")]);
+-    assert_eq!(newest(&mac, "x86_64"), None);
+-    assert_eq!(newest("not xml", "x86_64"), None);
+-}
+-
+-/// 下载签名正确的文件替换原来的 AppImage，保留可执行；签名或大小不对时原文件不动，也不留下
+-/// 下载到一半的文件。
+-#[cfg(unix)]
+-#[test]
+-fn a_verified_download_replaces_the_appimage() {
+-    use std::os::unix::fs::PermissionsExt;
+-
+-    let dir = std::env::temp_dir().join(format!("winc-update-{}", std::process::id()));
+-    let _ = std::fs::remove_dir_all(&dir);
+-    std::fs::create_dir_all(&dir).unwrap();
+-    let appimage = dir.join("winc.AppImage");
+-    std::fs::write(&appimage, b"old version").unwrap();
+-    std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o700)).unwrap();
+-    let new = dir.join("served.bin");
+-    let bytes = b"new version, a bit longer".to_vec();
+-    std::fs::write(&new, &bytes).unwrap();
+-    let key = signing_key();
+-    let item = Item {
+-        version: "9.9.9".into(),
+-        url: file_url(&new),
+-        length: bytes.len() as u64,
+-        signature: key.sign(&bytes).to_bytes(),
+-    };
+-    let leftovers = || {
+-        std::fs::read_dir(&dir)
+-            .unwrap()
+-            .filter(|e| {
+-                e.as_ref()
+-                    .unwrap()
+-                    .file_name()
+-                    .to_string_lossy()
+-                    .ends_with(".update")
+-            })
+-            .count()
+-    };
+-
+-    // 别的密钥签的、长度不对的：报错，原文件不动。
+-    let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
+-    let error = appimage::prepare(&item, &appimage, &other, &|_| {}).unwrap_err();
+-    assert!(error.contains("签名"), "{error}");
+-    let long = Item {
+-        length: 999,
+-        ..item.clone()
+-    };
+-    assert!(appimage::prepare(&long, &appimage, &key.verifying_key(), &|_| {}).is_err());
+-    let missing = Item {
+-        url: file_url(&dir.join("missing")),
+-        ..item.clone()
+-    };
+-    assert!(appimage::prepare(&missing, &appimage, &key.verifying_key(), &|_| {}).is_err());
+-    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+-    assert_eq!(leftovers(), 0);
+-
+-    // 下载期间报告的百分比不超过 100，也不倒退。
+-    let reported = std::cell::RefCell::new(Vec::new());
+-    let progress = |percent: u8| reported.borrow_mut().push(percent);
+-    let program = appimage::prepare(&item, &appimage, &key.verifying_key(), &progress).unwrap();
+-    let reported = reported.into_inner();
+-    assert!(reported.windows(2).all(|w| w[0] <= w[1]), "{reported:?}");
+-    assert!(reported.iter().all(|&p| p <= 100), "{reported:?}");
+-    assert_eq!(program, appimage);
+-    assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
+-    let mode = std::fs::metadata(&appimage).unwrap().permissions().mode();
+-    assert_eq!(mode & 0o755, 0o755, "{mode:o}");
+-    assert_eq!(leftovers(), 0);
+-    let _ = std::fs::remove_dir_all(&dir);
+-}
+-
+-/// appcast 的签名：签的是注释之前的内容；改动内容、换了密钥、没有签名都不认。
+-#[test]
+-fn feeds_must_carry_a_matching_signature() {
+-    let key = signing_key();
+-    let feed = appcast(&[item_xml(
+-        "1.0.0",
+-        "x86_64",
+-        "https://x",
+-        1,
+-        &encode_base64(&[1; 64]),
+-    )]);
+-    let signed = sign_feed(&feed, &key);
+-    let part = signed_part(signed.as_bytes(), &key.verifying_key()).unwrap();
+-    assert_eq!(part, feed.as_bytes());
+-    let tampered = signed.replace("1.0.0", "9.0.0");
+-    assert_eq!(signed_part(tampered.as_bytes(), &key.verifying_key()), None);
+-    let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
+-    assert_eq!(signed_part(signed.as_bytes(), &other), None);
+-    assert_eq!(signed_part(feed.as_bytes(), &key.verifying_key()), None);
+-}
+-
+-/// 请求多个通道时，连不上的、内容不对的、没签名的都不影响结果，取到第一个签名对得上的 appcast。
+-#[test]
+-fn the_first_verified_feed_wins() {
+-    if !has_curl() {
+-        return;
+-    }
+-    let dir = std::env::temp_dir().join(format!("winc-feeds-{}", std::process::id()));
+-    let _ = std::fs::remove_dir_all(&dir);
+-    std::fs::create_dir_all(&dir).unwrap();
+-    let key = signing_key();
+-    let good = dir.join("good.xml");
+-    std::fs::write(&good, sign_feed(&appcast(&[]), &key)).unwrap();
+-    let unsigned = dir.join("unsigned.xml");
+-    std::fs::write(&unsigned, appcast(&[])).unwrap();
+-    let broken = dir.join("broken.xml");
+-    std::fs::write(&broken, sign_feed("<html>maintenance</html>", &key)).unwrap();
+-    let url = file_url;
+-    let feeds = [
+-        url(&dir.join("missing.xml")),
+-        url(&unsigned),
+-        url(&broken),
+-        url(&good),
+-    ];
+-    let verifying = key.verifying_key();
+-    assert!(race(&feeds, &verifying).unwrap().contains("<channel>"));
+-    assert!(race(&feeds[..3], &verifying).is_err());
+-    let _ = std::fs::remove_dir_all(&dir);
+-}
+-
+-/// 生成本机试用的更新源：把 `WINC_DEMO_PAYLOAD` 作为版本 9.9.9 放进 `WINC_DEMO_FEED` 目录，配上
+-/// 用测试密钥签好的 appcast，并打印构建时要设的 `WINC_UPDATE_PUBLIC_KEY`。
+-#[test]
+-#[ignore = "生成试用的更新源，手动运行"]
+-fn demo_feed() {
+-    let dir = PathBuf::from(std::env::var_os("WINC_DEMO_FEED").expect("WINC_DEMO_FEED"));
+-    let payload =
+-        std::fs::read(std::env::var_os("WINC_DEMO_PAYLOAD").expect("WINC_DEMO_PAYLOAD")).unwrap();
+-    std::fs::create_dir_all(&dir).unwrap();
+-    let key = signing_key();
+-    let arch = std::env::consts::ARCH;
+-    let name = format!("winc-9.9.9-{arch}.AppImage");
+-    std::fs::write(dir.join(&name), &payload).unwrap();
+-    let signature = encode_base64(&key.sign(&payload).to_bytes());
+-    let url = file_url(&dir.join(&name));
+-    let feed = appcast(&[item_xml("9.9.9", arch, &url, payload.len(), &signature)]);
+-    std::fs::write(dir.join(FEED_FILE), sign_feed(&feed, &key)).unwrap();
+-    println!(
+-        "WINC_UPDATE_PUBLIC_KEY={}",
+-        encode_base64(key.verifying_key().as_bytes())
+-    );
+-}
+diff --git a/crates/winc-app/src/view/settings.rs b/crates/winc-app/src/view/settings.rs
+index c69c58c3b..474efeb30 100644
+--- a/crates/winc-app/src/view/settings.rs
++++ b/crates/winc-app/src/view/settings.rs
+@@ -517,12 +517,6 @@ fn draw_row(
+                     let text = ellipsize(frame, problem, app.fonts.ui_small, room - 18.0);
+                     ui_text_small(frame, app, x + 18.0, bottom, &text, p.warning, clip);
+                 }
+-                // 更新：说明换成当前的状态，找到新版本时用强调色。
+-                Setting::Updates => {
+-                    let (text, color) = update_status(app);
+-                    let text = ellipsize(frame, &text, app.fonts.ui_small, room);
+-                    ui_text_small(frame, app, x, bottom, &text, color, clip);
+-                }
+                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
+                 setting => {
+                     let text = app.settings.listed.plugin_value(setting).map_or_else(
+@@ -661,19 +655,7 @@ fn draw_row(
+             );
+             None
+         }
+-        SettingControl::Button => {
+-            // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。找到
+-            // 新版本以后按钮接着更新（见 `App::update_action`）。
+-            use crate::app::UpdateAction;
+-            let action = app.update_action();
+-            if action != UpdateAction::None {
+-                let enabled = !matches!(action, UpdateAction::Busy | UpdateAction::Downloading);
+-                let label = action.label();
+-                let role = ButtonRole::Normal;
+-                draw_action_button(app, frame, row.control, label, role, enabled, hovered);
+-            }
+-            None
+-        }
++        SettingControl::Button => None,
+         SettingControl::Stepper => {
+             draw_stepper(app, frame, row, clip);
+             None
+@@ -893,65 +875,6 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
+     ui_text(frame, app, x, area, &text, p.text_muted, clip);
+ }
+ 
+-/// 找到新版本 `version` 时的说明：不由应用自己更新的安装写明从哪里取得。
+-fn found_text(version: &str) -> String {
+-    #[cfg(not(target_os = "macos"))]
+-    {
+-        use crate::updates::Delivery;
+-        match crate::updates::delivery() {
+-            Some(Delivery::Download) => {
+-                return t!("settings-updates-found-download", version = version);
+-            }
+-            Some(Delivery::Pacman) => {
+-                return t!("settings-updates-found-pacman", version = version);
+-            }
+-            Some(Delivery::Scoop) => {
+-                return t!("settings-updates-found-scoop", version = version);
+-            }
+-            _ => {}
+-        }
+-    }
+-    t!("settings-updates-found", version = version)
+-}
+-
+-/// 「关于」页「更新」一行下方的状态文字和颜色；也是状态栏更新按钮的悬停提示（见
+-/// `status::update_tooltip`）。
+-pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
+-    use crate::winc::UpdateState;
+-    let p = &*app.palette;
+-    match &*app.link.shared.update_state.borrow() {
+-        UpdateState::Off => (t!("settings-updates-off").to_owned(), p.text_muted),
+-        UpdateState::Idle => (t!("settings-updates-idle").to_owned(), p.text_muted),
+-        UpdateState::Checking => (t!("settings-updates-checking").to_owned(), p.text_muted),
+-        UpdateState::Latest => (t!("settings-updates-latest").to_owned(), p.text_muted),
+-        UpdateState::Found(version) => (found_text(version), p.accent),
+-        UpdateState::Failed(None) => (t!("settings-updates-failed").to_owned(), p.text_muted),
+-        UpdateState::Failed(Some(failure)) => (
+-            t!(
+-                "settings-updates-failed-because",
+-                reason = failure.message()
+-            ),
+-            p.text_muted,
+-        ),
+-        UpdateState::Downloading(version, percent) => (
+-            t!(
+-                "settings-updates-downloading",
+-                version = version.as_str(),
+-                percent = *percent
+-            ),
+-            p.text_muted,
+-        ),
+-        UpdateState::Ready(version) => (
+-            t!("settings-updates-ready", version = version.as_str()),
+-            p.accent,
+-        ),
+-        UpdateState::InstallFailed(error) => (
+-            t!("settings-updates-install-failed", error = error.as_str()),
+-            p.error,
+-        ),
+-    }
+-}
+-
+ /// 返回两行高的设置行中，名称所在的行和下方说明所在的行。
+ fn two_lines(row: Rect) -> (Rect, Rect) {
+     let top = Rect::new(row.x, row.y + 5.0, row.w, 26.0);
+diff --git a/crates/winc-app/src/view/status.rs b/crates/winc-app/src/view/status.rs
+index cb90062e9..3629c8c72 100644
+--- a/crates/winc-app/src/view/status.rs
++++ b/crates/winc-app/src/view/status.rs
+@@ -65,14 +65,6 @@ const BRANCH_ICON: f32 = 14.0;
+ /// 下拉箭头的宽度（逻辑像素），位于分支名右侧。
+ const BRANCH_ARROW: f32 = 12.0;
+ 
+-/// 更新按钮中图标所占的宽度（逻辑像素）：直径 11 的图标，加上与文字之间的间距。
+-const UPDATE_ICON: f32 = 16.0;
+-
+-/// 更新失败时按钮的底色：出错色的不透明度，悬停时为第二个值。
+-///
+-/// 取 0.18：与搜索面板中将被替换的文字的底色相同，红字在上面清楚可读。
+-const UPDATE_ERROR_TINT: (f32, f32) = (0.18, 0.27);
+-
+ /// 分支图标的线条超出内容左边的最大距离（逻辑像素，取自调参），裁剪时为其留出余量。
+ const ICON_OVERHANG: f32 = 2.0;
+ 
+@@ -121,17 +113,12 @@ fn entry_width(
+ ) -> (f32, f32) {
+     let extra = match item {
+         Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
+-        Some(StatusItem::Update) => UPDATE_ICON,
+         _ => 0.0,
+     };
+-    // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
+-    let stable: String = if key == StatusKey::Update && text.ends_with('%') {
+-        format!("{widest}{widest}{widest}%")
+-    } else {
+-        text.chars()
+-            .map(|c| if c.is_ascii_digit() { widest } else { c })
+-            .collect()
+-    };
++    let stable: String = text
++        .chars()
++        .map(|c| if c.is_ascii_digit() { widest } else { c })
++        .collect();
+     (
+         measure_marked(frame, size, text) + extra,
+         measure_marked(frame, size, &stable) + extra,
+@@ -187,22 +174,7 @@ fn draw_group(
+             *right -= STATUS_GAP * row.share;
+             continue;
+         }
+-        // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
+-        if row.key == StatusKey::Update
+-            && let Some(button) = update_button(app)
+-        {
+-            let hovered =
+-                row.item.is_some() && app.pointer.hover == Hover::Status(StatusItem::Update);
+-            let (fill, ink) = button.colors(p, hovered);
+-            let alpha = row.alpha.max(row.previous.as_ref().map_or(0.0, |f| f.2)) * opacity;
+-            frame.rect_clipped(pill, RADIUS_ROW, fill.alpha(fill.a * alpha), bar);
+-            let clip = bar.intersect(pill);
+-            let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
+-            button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
+-            if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
+-                hits.push((pill.intersect(bar), item));
+-            }
+-        } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
++        if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
+             // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
+             draw_button(
+                 frame,
+@@ -217,7 +189,7 @@ fn draw_group(
+             );
+             hits.push((pill.intersect(bar), item));
+         }
+-        // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
++        // 内容靠右对齐。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
+         // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：分支图标的线条略超出内容的左边，
+         // 不留时会被裁去。
+         let clip = bar.intersect(Rect::new(
+@@ -226,14 +198,7 @@ fn draw_group(
+             w + ICON_OVERHANG,
+             bar.h,
+         ));
+-        // 更新按钮的文字紧跟在左端的图标后面，百分比按「100%」留出的空位在右边。
+-        let start = |content: f32| {
+-            if row.key == StatusKey::Update {
+-                *right
+-            } else {
+-                *right + w - content
+-            }
+-        };
++        let start = |content: f32| *right + w - content;
+         if let Some((text, content, alpha)) = &row.previous {
+             let x = start(*content);
+             draw_content(frame, app, x, bar, clip, text, row.key, alpha * opacity);
+@@ -247,8 +212,7 @@ fn draw_group(
+ 
+ /// 在 `x` 处绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
+ ///
+-/// 工作树和分支的左侧是图标，右侧是下拉箭头。更新按钮的图标由 `draw_group` 画在按钮左端，
+-/// 这里只画文字，颜色随按钮的状态变化。
++/// 工作树和分支的左侧是图标，右侧是下拉箭头。
+ #[allow(clippy::too_many_arguments)]
+ fn draw_content(
+     frame: &mut Frame<'_>,
+@@ -265,15 +229,10 @@ fn draw_content(
+     }
+     let p = &*app.palette;
+     let fade = |c: Color| c.alpha(c.a * alpha);
+-    let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
+-    let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
+-        Some(button) => button.colors(p, hovered).1,
+-        None => p.text_muted,
+-    };
++    let ink = p.text_muted;
+     let picker = matches!(key, StatusKey::Branch | StatusKey::Worktree);
+     let icon = match key {
+         _ if picker => BRANCH_ICON,
+-        StatusKey::Update => UPDATE_ICON,
+         _ => 0.0,
+     };
+     if picker {
+@@ -354,100 +313,6 @@ fn lsp_label(mut label: String, counts: Option<(usize, usize)>) -> String {
+     label
+ }
+ 
+-/// 状态栏上的更新按钮：按钮上显示点击会做什么，版本号、进度的细节和失败的原因在悬停提示里。
+-struct UpdateButton {
+-    /// 按钮左端的图标。
+-    icon: UpdateIcon,
+-    /// 按钮上的文字。
+-    label: String,
+-}
+-
+-/// 更新按钮的图标，表示更新进行到哪一步。
+-#[derive(Clone, Copy, PartialEq, Eq)]
+-enum UpdateIcon {
+-    /// 找到了新版本，点击下载安装（macOS 上打开 Sparkle 的更新窗口）。
+-    Download,
+-    /// 正在下载，已下载的百分比。
+-    Progress(u8),
+-    /// 已经装好（Windows 上为已下载），点击重新启动。
+-    Restart,
+-    /// 下载或安装失败，点击重试。
+-    Retry,
+-}
+-
+-impl UpdateButton {
+-    /// 返回按钮的底色和文字、图标的颜色；`hovered` 为鼠标是否在按钮上。
+-    ///
+-    /// 平时铺淡强调色，不和代码抢注意力；只有「重新启动」铺满强调色：更新要等这一步才完成。
+-    /// 「更新」悬停时也铺满，表示可以点；失败时铺淡的出错色（[`UPDATE_ERROR_TINT`]）。
+-    fn colors(&self, p: &Palette, hovered: bool) -> (Color, Color) {
+-        match self.icon {
+-            UpdateIcon::Restart => (p.accent_fill, p.text_on_accent),
+-            UpdateIcon::Download if hovered => (p.accent_fill, p.text_on_accent),
+-            UpdateIcon::Retry => {
+-                let (rest, hover) = UPDATE_ERROR_TINT;
+-                (p.error.alpha(if hovered { hover } else { rest }), p.error)
+-            }
+-            UpdateIcon::Download | UpdateIcon::Progress(_) => (p.selected, p.accent),
+-        }
+-    }
+-
+-    /// 以 `center` 为中心、用 `color` 绘制按钮的图标。
+-    fn draw_icon(&self, frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+-        match self.icon {
+-            UpdateIcon::Download => icons::download(frame, center, color, clip),
+-            UpdateIcon::Progress(percent) => {
+-                let track = color.alpha(color.a * 0.3);
+-                let fraction = f32::from(percent) / 100.0;
+-                icons::progress_ring(frame, center, fraction, color, track, clip);
+-            }
+-            UpdateIcon::Restart => icons::refresh(frame, center, color, clip),
+-            UpdateIcon::Retry => icons::warning(frame, center, color, clip),
+-        }
+-    }
+-}
+-
+-/// 返回状态栏上的更新按钮；后台检查没有找到新版本时为 `None`。
+-///
+-/// macOS 上下载、安装和重新启动都在 Sparkle 的窗口里进行，按钮一直是「更新」。
+-fn update_button(app: &App) -> Option<UpdateButton> {
+-    use crate::winc::UpdateState;
+-    app.link.shared.update.borrow().as_ref()?;
+-    let (icon, label) = match &*app.link.shared.update_state.borrow() {
+-        UpdateState::Downloading(_, percent) => {
+-            (UpdateIcon::Progress(*percent), format!("{percent}%"))
+-        }
+-        UpdateState::Ready(_) => (
+-            UpdateIcon::Restart,
+-            t!("workspace-status-update-restart").to_owned(),
+-        ),
+-        UpdateState::InstallFailed(_) => (
+-            UpdateIcon::Retry,
+-            t!("workspace-status-update-retry").to_owned(),
+-        ),
+-        _ => (
+-            UpdateIcon::Download,
+-            t!("workspace-status-update").to_owned(),
+-        ),
+-    };
+-    Some(UpdateButton { icon, label })
+-}
+-
+-/// 返回更新按钮的悬停提示：与「关于」页的更新状态相同，写明版本号、进度或失败的原因。
+-///
+-/// 找到新版本后再次检查失败时，按钮仍是「更新」，提示仍写找到的版本。
+-pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
+-    use crate::winc::UpdateState;
+-    let version = app.link.shared.update.borrow().clone()?;
+-    let tip = match &*app.link.shared.update_state.borrow() {
+-        UpdateState::Downloading(..) | UpdateState::Ready(_) | UpdateState::InstallFailed(_) => {
+-            return Some(super::settings::update_status(app).0);
+-        }
+-        _ => t!("settings-updates-found", version = version.as_str()),
+-    };
+-    Some(tip)
+-}
+-
+ /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
+ /// `StatusState::hits`）。
+ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+@@ -494,10 +359,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+             && !combined
+     });
+     let lock_doc = shown.filter(|doc| doc.can_lock()).or(markdown_preview);
+-    let mut update_items = Vec::new();
+-    if let Some(button) = update_button(app) {
+-        update_items.push((StatusKey::Update, button.label, Some(StatusItem::Update)));
+-    }
+     let live = app
+         .git
+         .status
+@@ -663,7 +524,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+     if lock_doc.is_some() {
+         builtin_reserve += ICON_BUTTON_W + ITEM_GAP;
+     }
+-    builtin_reserve += group_reserve(frame, small, &update_items);
++
+     builtin_reserve += group_reserve(frame, small, &branch_items) * share;
+     builtin_reserve += group_reserve(frame, small, &picture_items);
+     builtin_reserve += group_reserve(frame, small, &pdf_items);
+@@ -723,19 +584,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+     // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
+     right -= CRUMB_PAD;
+ 
+-    // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
+-    draw_group(
+-        frame,
+-        app,
+-        &mut motion,
+-        animate,
+-        &[StatusKey::Update],
+-        update_items,
+-        1.0,
+-        bar,
+-        &mut right,
+-        &mut status_hits,
+-    );
+ 
+     // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
+     // 提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡入淡出
+diff --git a/crates/winc-app/src/view/workspace/panel.rs b/crates/winc-app/src/view/workspace/panel.rs
+index 348e6f452..33721aa6c 100644
+--- a/crates/winc-app/src/view/workspace/panel.rs
++++ b/crates/winc-app/src/view/workspace/panel.rs
+@@ -974,10 +974,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
+                 with_key(&app.remote_tip(), Some(Action::RemoteConnect)),
+             ))
+         }
+-        Hover::Status(item @ crate::app::StatusItem::Update) => {
+-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+-            Some((rect, crate::view::status::update_tooltip(app)?))
+-        }
+         Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
+             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
+             Some((rect, t!("settings-keys-edit").to_owned()))
+diff --git a/crates/winc-app/src/winc.rs b/crates/winc-app/src/winc.rs
+index b956de1bc..54b45d311 100644
+--- a/crates/winc-app/src/winc.rs
++++ b/crates/winc-app/src/winc.rs
+@@ -205,39 +205,6 @@ impl PartialEq for Handoff {
+ 
+ impl Eq for Handoff {}
+ 
+-/// 应用内更新的状态，设置的「关于」页显示。
+-///
+-/// macOS 上由 Sparkle 更新（`macos/updates.rs`），其他平台以 AppImage 运行或由安装包安装时由
+-/// 应用自己更新（`updates.rs`），其他安装方式同样检查、只提醒；没有配置更新通道时总是
+-/// [`UpdateState::Off`]。
+-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+-pub enum UpdateState {
+-    /// 当前版本不检查更新：没有配置更新通道、应用包中没有 Sparkle（例如 `cargo run`），或者
+-    /// 平台不支持。
+-    #[default]
+-    Off,
+-    /// 可以检查，这次运行还没有检查过。
+-    Idle,
+-    /// 正在检查。
+-    Checking,
+-    /// 上次检查时已是最新版本。
+-    Latest,
+-    /// 上次检查找到了新版本（版本号）。
+-    Found(String),
+-    /// 上次检查失败（各通道都连不上、appcast 签名不对……），带着知道的原因。
+-    Failed(Option<crate::web::Failure>),
+-    /// 正在下载找到的新版本（版本号，已下载的百分比 0 到 100）；macOS 上这一段交给 Sparkle，由它
+-    /// 显示进度。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Downloading(String, u8),
+-    /// 新版本（版本号）已经装好（Windows 上为已下载，退出时安装），重新启动后生效。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    Ready(String),
+-    /// 下载或安装失败（原因）；状态栏上仍提示有新版本，点击后重新下载。
+-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+-    InstallFailed(String),
+-}
+-
+ /// 文件树里复制的远端文件（[`Shared::remote_copy`]）。
+ ///
+ /// 复制时系统剪贴板里写入 `text`；粘贴时剪贴板里仍是这段文字才取 `paths`，被其他程序或别的
+@@ -330,10 +297,6 @@ pub struct Shared {
+     /// `AppKit` 的 `⌘Q` 回调读取该值，决定直接退出还是回到事件
+     /// 循环询问。
+     pub ask_on_quit: Arc<AtomicBool>,
+-    /// 后台检查更新找到的新版本号；各窗口的状态栏都提示该版本号，点击提示后打开更新窗口。
+-    pub update: RefCell<Option<String>>,
+-    /// 应用内更新的状态。
+-    pub update_state: RefCell<UpdateState>,
+     /// 最近生成的窗口背景图层：各窗口共用同一张，没有窗口使用时释放。
+     pub wallpaper: RefCell<std::rc::Weak<crate::app::WallpaperLayer>>,
+     /// 各窗口的系统窗口；窗口增减时刷新。查询光标下是哪个窗口时用。
+@@ -1379,35 +1342,6 @@ impl ApplicationHandler<Envelope> for Winc {
+                     app.raise();
+                 }
+             }
+-            UserEvent::UpdateFound(version) => {
+-                *self.shared.update.borrow_mut() = version;
+-                for slot in &mut self.windows {
+-                    slot.app.request_redraw();
+-                }
+-            }
+-            UserEvent::UpdateState(state) => {
+-                let failed = match &state {
+-                    UpdateState::InstallFailed(error) => Some(error.clone()),
+-                    _ => None,
+-                };
+-                let already_failed = matches!(
+-                    *self.shared.update_state.borrow(),
+-                    UpdateState::InstallFailed(_)
+-                );
+-                *self.shared.update_state.borrow_mut() = state;
+-                if let Some(error) = failed
+-                    && !already_failed
+-                    && let Some(app) = self.active_editor_key().and_then(|key| self.by_key(key))
+-                {
+-                    app.notify(
+-                        crate::app::NoticeKind::Error,
+-                        winc_i18n::t!("settings-updates-install-failed", error = error.as_str()),
+-                    );
+-                }
+-                for slot in &mut self.windows {
+-                    slot.app.request_redraw();
+-                }
+-            }
+             // Windows 的每个窗口都会收到系统广播，门户则只发一次。
+             UserEvent::SystemThemeChanged(theme) if cfg!(windows) => {
+                 if let Some(app) = self.recipient(envelope.to) {
+@@ -1452,26 +1386,6 @@ impl ApplicationHandler<Envelope> for Winc {
+                     slot.app.user_event(event_loop, UserEvent::RemoteShells);
+                 }
+             }
+-            // 设置是各窗口同步的，看哪个窗口都一样。
+-            UserEvent::UpdateTick => {
+-                let on = self
+-                    .windows
+-                    .first()
+-                    .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
+-                #[cfg(target_os = "macos")]
+-                if on {
+-                    crate::macos::check_for_updates(false);
+-                }
+-                #[cfg(not(target_os = "macos"))]
+-                if on
+-                    && !matches!(
+-                        *self.shared.update_state.borrow(),
+-                        UpdateState::InstallFailed(_)
+-                    )
+-                {
+-                    crate::updates::check();
+-                }
+-            }
+             UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),
+             event => {
+                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
+diff --git a/crates/winc-app/src/winc/quit.rs b/crates/winc-app/src/winc/quit.rs
+index 77b4b0e16..c93b53f4f 100644
+--- a/crates/winc-app/src/winc/quit.rs
++++ b/crates/winc-app/src/winc/quit.rs
+@@ -185,11 +185,8 @@ impl Winc {
+     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
+     fn cancel_quit(&mut self) {
+         self.quitting = None;
+-        // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
+-        // 之后的退出不再重新启动，也不再启动新版本。
++        // 为重新启动而发起的退出（`relaunch::request`）被取消后，之后的退出不再重新启动。
+         crate::relaunch::cancel();
+-        #[cfg(not(target_os = "macos"))]
+-        crate::updates::cancel_restart();
+         for slot in &mut self.windows {
+             slot.app.closing.quit_requested = false;
+             slot.app.closing.approved.clear();
+diff --git a/crates/winc-config/src/config.rs b/crates/winc-config/src/config.rs
+index b2882869a..66df1f5cc 100644
+--- a/crates/winc-config/src/config.rs
++++ b/crates/winc-config/src/config.rs
+@@ -314,10 +314,6 @@ pub struct Config {
+     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
+     /// 未设置时为 `image`。
+     pub markdown_image_name: Option<String>,
+-    /// 是否定时检查更新（启动后 5 秒、之后每天一次），默认为是。
+-    ///
+-    /// 关闭后仍可从菜单「检查更新…」手动检查。
+-    pub update_auto_check: Option<bool>,
+     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
+     ///
+     /// 提示框上勾选「不再询问」后写成 `false`，可在设置中重新打开。
+diff --git a/crates/winc-config/src/config/fields.rs b/crates/winc-config/src/config/fields.rs
+index 9166ec85f..f54ee8c9f 100644
+--- a/crates/winc-config/src/config/fields.rs
++++ b/crates/winc-config/src/config/fields.rs
+@@ -152,7 +152,6 @@ pub(super) static SECTIONS: &[(&str, &[Field])] = &[
+     ("tree", TREE),
+     ("markdown", MARKDOWN),
+     ("latex", LATEX),
+-    ("update", UPDATE),
+     ("terminal", TERMINAL),
+     ("vim", VIM),
+     ("git", GIT),
+@@ -416,9 +415,6 @@ const LATEX: &[Field] = &[
+     bool_field!("focusMode", latex_focus),
+ ];
+ 
+-/// `update` 一节。
+-const UPDATE: &[Field] = &[bool_field!("autoCheck", update_auto_check)];
+-
+ /// `vim` 一节。
+ const VIM: &[Field] = &[
+     bool_field!("enabled", vim_enabled),
+diff --git a/crates/winc-i18n/locales/en-US/settings.ftl b/crates/winc-i18n/locales/en-US/settings.ftl
+index f0f17dbd9..613407eb8 100644
+--- a/crates/winc-i18n/locales/en-US/settings.ftl
++++ b/crates/winc-i18n/locales/en-US/settings.ftl
+@@ -60,7 +60,6 @@ settings-group-ai-headers = AI Request Headers
+ settings-group-on-save = On Save
+ settings-page-general = General
+ settings-group-language = Language
+-settings-group-updates = Updates
+ settings-group-theme = Theme
+ settings-group-interface = Interface
+ settings-group-links = Links
+@@ -299,7 +298,6 @@ settings-split-preview-position-right = Right
+ settings-split-preview-position-left = Left
+ settings-split-preview-position-bottom = Bottom
+ settings-split-preview-position-top = Top
+-settings-check-updates = Check for Updates Automatically
+ settings-system-title-bar = System Title Bar
+ settings-trim-trailing-whitespace = Trim Trailing Whitespace
+ settings-insert-final-newline = Insert Final Newline
+@@ -532,7 +530,6 @@ settings-markdown-typewriter-desc = Keep the current line centered while editing
+ settings-markdown-selection-toolbar-desc = Show formatting buttons after selecting text
+ settings-markdown-image-folder-desc = Relative to the Markdown file’s folder; { "${ProjectRoot}" } is the project root and { "${filename}" } is the file name
+ settings-markdown-image-name-desc = Without extension; { "${filename}" } is the file name, { "${date}" } the paste time
+-settings-check-updates-desc = Check on launch and daily, and show new versions in the status bar
+ settings-system-title-bar-desc = Let the desktop draw the title bar and window frame
+ settings-version = Version
+ settings-version-line = Version { $version }
+@@ -542,31 +539,8 @@ settings-sponsor = Sponsor
+ settings-license = License
+ settings-link-open-failed = Couldn’t open link: { $error }
+ settings-version-info-copied = Copied version information
+-settings-updates = Software Update
+-settings-check-now = Check Now
+ settings-release-notes = Release Notes
+ settings-release-notes-view = View
+-settings-updates-off = In-app updates aren’t available in this build
+-settings-updates-idle = Not checked yet
+-settings-updates-checking = Checking for updates…
+-settings-updates-latest = Winc is up to date
+-settings-updates-found = A new version is available: { $version }
+-settings-updates-found-download = Version { $version } is available. Click Update in the status bar to open the downloads page
+-settings-updates-found-pacman = Version { $version } is available. Run sudo pacman -Syu to update
+-settings-updates-found-scoop = Version { $version } is available. Run scoop update winc to update
+-settings-updates-failed = Couldn’t check for updates. Try again later.
+-settings-updates-failed-because = Couldn’t check for updates: { $reason }
+-settings-updates-downloading = Downloading { $version }: { $percent }%
+-settings-updates-ready = { $platform ->
+-    [windows] { $version } is downloaded. It installs when you restart or quit Winc.
+-   *[other] { $version } is installed. Restart Winc to use it.
+-}
+-settings-updates-install-failed = Couldn’t install the update: { $error }
+-settings-updates-error-location = Couldn’t tell where Winc is installed
+-settings-updates-error-write = Couldn’t write to “{ $path }”: { $error }
+-settings-updates-error-tool = Couldn’t run curl or wget: { $error }
+-settings-updates-error-size = The download has the wrong size ({ $expected } bytes expected, { $actual } received)
+-settings-updates-error-signature = The signature of the download does not match
+ settings-trim-trailing-whitespace-desc = Remove spaces and tabs at line ends before saving, except in Markdown; .editorconfig takes precedence
+ settings-insert-final-newline-desc = End files with a line break before saving; .editorconfig takes precedence
+ settings-format-on-save-desc = Format files with the chosen formatter before saving
+diff --git a/crates/winc-i18n/locales/en-US/workspace.ftl b/crates/winc-i18n/locales/en-US/workspace.ftl
+index 3ecb131a3..c035d3a5e 100644
+--- a/crates/winc-i18n/locales/en-US/workspace.ftl
++++ b/crates/winc-i18n/locales/en-US/workspace.ftl
+@@ -548,11 +548,6 @@ workspace-tip-log-target-not-loaded = The target commit hasn’t loaded yet
+ ## Status bar
+ 
+ workspace-status-spaces = Spaces: { $size }
+-workspace-status-update = Update
+-workspace-status-update-restart = Restart
+-workspace-status-update-retry = Retry
+-workspace-status-update-pacman = Run sudo pacman -Syu to update Winc
+-workspace-status-update-scoop = Run scoop update winc to update Winc
+ workspace-status-not-shown = Not shown: { $features }
+ workspace-status-position-selected = { $position } ({ $count } selected)
+ workspace-status-position-lines = { $position } ({ $lines } lines, { $count } selected)
+diff --git a/crates/winc-i18n/locales/zh-CN/settings.ftl b/crates/winc-i18n/locales/zh-CN/settings.ftl
+index aa516d051..6efaa491e 100644
+--- a/crates/winc-i18n/locales/zh-CN/settings.ftl
++++ b/crates/winc-i18n/locales/zh-CN/settings.ftl
+@@ -60,7 +60,6 @@ settings-group-ai-headers = AI 请求头
+ settings-group-on-save = 保存时
+ settings-page-general = 通用
+ settings-group-language = 语言
+-settings-group-updates = 更新
+ settings-group-theme = 主题
+ settings-group-interface = 界面
+ settings-group-links = 链接
+@@ -296,7 +295,6 @@ settings-split-preview-position-right = 右侧
+ settings-split-preview-position-left = 左侧
+ settings-split-preview-position-bottom = 下方
+ settings-split-preview-position-top = 上方
+-settings-check-updates = 自动检查更新
+ settings-system-title-bar = 系统标题栏
+ settings-trim-trailing-whitespace = 删除行尾空白
+ settings-insert-final-newline = 末尾补换行
+@@ -529,7 +527,6 @@ settings-markdown-typewriter-desc = 编辑 Markdown 时当前行保持在中间
+ settings-markdown-selection-toolbar-desc = 选中文字后显示格式按钮
+ settings-markdown-image-folder-desc = 相对于 Markdown 文件所在的目录，可用 { "${ProjectRoot}" } 代表项目根目录、{ "${filename}" } 代表文件名
+ settings-markdown-image-name-desc = 不含扩展名，可用 { "${filename}" } 代表文件名、{ "${date}" } 代表粘贴时间
+-settings-check-updates-desc = 启动时及每天检查一次，有新版本时在状态栏提示
+ settings-system-title-bar-desc = 由桌面环境绘制标题栏和窗口边框
+ settings-version = 版本
+ settings-version-line = 版本 { $version }
+@@ -539,31 +536,8 @@ settings-sponsor = 赞助
+ settings-license = 开源许可
+ settings-link-open-failed = 无法打开链接：{ $error }
+ settings-version-info-copied = 已复制版本信息
+-settings-updates = 软件更新
+-settings-check-now = 检查更新
+ settings-release-notes = 更新日志
+ settings-release-notes-view = 查看
+-settings-updates-off = 此版本不支持应用内更新
+-settings-updates-idle = 尚未检查更新
+-settings-updates-checking = 正在检查更新…
+-settings-updates-latest = Winc 已是最新版本
+-settings-updates-found = 有可用的新版本：{ $version }
+-settings-updates-found-download = 有可用的新版本：{ $version }，点击状态栏的「更新」打开下载页
+-settings-updates-found-pacman = 有可用的新版本：{ $version }，运行 sudo pacman -Syu 更新
+-settings-updates-found-scoop = 有可用的新版本：{ $version }，运行 scoop update winc 更新
+-settings-updates-failed = 无法检查更新，请稍后重试
+-settings-updates-failed-because = 无法检查更新：{ $reason }
+-settings-updates-downloading = 正在下载 { $version }：{ $percent }%
+-settings-updates-ready = { $platform ->
+-    [windows] { $version } 已下载，重新启动或退出 Winc 时安装
+-   *[other] { $version } 已安装，重新启动 Winc 后生效
+-}
+-settings-updates-install-failed = 无法安装更新：{ $error }
+-settings-updates-error-location = 无法确定 Winc 的安装位置
+-settings-updates-error-write = 无法写入「{ $path }」：{ $error }
+-settings-updates-error-tool = 无法运行 curl 或 wget：{ $error }
+-settings-updates-error-size = 下载的文件大小不符（应为 { $expected } 字节，实际为 { $actual } 字节）
+-settings-updates-error-signature = 下载的文件签名不符
+ settings-trim-trailing-whitespace-desc = 保存前删除各行末尾的空格和 Tab，Markdown 文件除外；.editorconfig 的设置优先
+ settings-insert-final-newline-desc = 保存前在文件末尾补一个换行；.editorconfig 的设置优先
+ settings-format-on-save-desc = 保存前用所选的格式化工具整理文件
+diff --git a/crates/winc-i18n/locales/zh-CN/workspace.ftl b/crates/winc-i18n/locales/zh-CN/workspace.ftl
+index 8f678fa8c..190aa6c21 100644
+--- a/crates/winc-i18n/locales/zh-CN/workspace.ftl
++++ b/crates/winc-i18n/locales/zh-CN/workspace.ftl
+@@ -464,11 +464,6 @@ workspace-tip-log-target-not-loaded = 目标提交尚未加载
+ ## 状态栏
+ 
+ workspace-status-spaces = 空格：{ $size }
+-workspace-status-update = 更新
+-workspace-status-update-restart = 重新启动
+-workspace-status-update-retry = 重试
+-workspace-status-update-pacman = 运行 sudo pacman -Syu 更新 Winc
+-workspace-status-update-scoop = 运行 scoop update winc 更新 Winc
+ workspace-status-not-shown = 未显示：{ $features }
+ workspace-status-position-selected = { $position }（{ $count } 个字符）
+ workspace-status-position-lines = { $position }（{ $lines } 行，{ $count } 个字符）
+diff --git a/crates/winc-layout/src/settings.rs b/crates/winc-layout/src/settings.rs
+index 60e663694..0ed4f33c0 100644
+--- a/crates/winc-layout/src/settings.rs
++++ b/crates/winc-layout/src/settings.rs
+@@ -277,8 +277,6 @@ pub enum Setting {
+     LatexPath,
+     /// 编辑 LaTeX 时淡化光标所在段落以外的文字（`latex.focusMode`）。
+     LatexFocus,
+-    /// 定时检查更新。
+-    CheckUpdates,
+     /// 联网命令的代理方式和地址（`network.systemProxy`、`network.proxy`）。
+     Proxy,
+     /// 用户自己的 `git` 命令是否使用代理（`network.proxyGit`）。
+@@ -287,8 +285,6 @@ pub enum Setting {
+     ProxyAi,
+     /// 「关于」页的版本号，只读。
+     Version,
+-    /// 「关于」页的更新状态和「检查更新」按钮。
+-    Updates,
+     /// 「关于」页的「更新日志」：在阅读标签中打开，列出各版的更改。
+     ReleaseNotes,
+     /// 「关于」页的官网链接。
+diff --git a/crates/winc-layout/src/settings/controls.rs b/crates/winc-layout/src/settings/controls.rs
+index 80f5d53fa..b172f9a82 100644
+--- a/crates/winc-layout/src/settings/controls.rs
++++ b/crates/winc-layout/src/settings/controls.rs
+@@ -200,7 +200,6 @@ impl Setting {
+             | Setting::LatexFocus
+             | Setting::MarkdownTypewriter
+             | Setting::MarkdownSelectionToolbar
+-            | Setting::CheckUpdates
+             | Setting::AiVerifyCertificate
+             | Setting::TrimTrailingWhitespace
+             | Setting::InsertFinalNewline
+@@ -349,8 +348,7 @@ impl Setting {
+             | Setting::Discord
+             | Setting::Sponsor
+             | Setting::License => SettingControl::Link,
+-            Setting::Updates
+-            | Setting::KeyMatches
++            Setting::KeyMatches
+             | Setting::InstallPlugin
+             | Setting::PluginCategory
+             | Setting::CommunityLoad
+@@ -673,17 +671,12 @@ pub fn description_room(row: Rect, control: Rect) -> f32 {
+ 
+ /// 把 `setting` 的说明 `text` 按宽度 `room` 折成多行，最多 [`SETTINGS_DESC_LINES`] 行。
+ /// 放不下时最后一行是剩下的全部文字，由绘制时在末尾截短。
+-///
+-/// 「软件更新」一行下方是单行的更新状态，不折行。
+ pub fn description_lines<'a>(
+-    setting: Setting,
++    _setting: Setting,
+     text: &'a str,
+     room: f32,
+     measure: &mut dyn FnMut(&str) -> f32,
+ ) -> Vec<&'a str> {
+-    if setting == Setting::Updates {
+-        return vec![text];
+-    }
+     let mut lines = crate::wrap_text(text, room, measure);
+     if lines.len() > SETTINGS_DESC_LINES {
+         // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。
+diff --git a/crates/winc-layout/src/settings/descriptions.rs b/crates/winc-layout/src/settings/descriptions.rs
+index e68d6ca2a..82dbe9d50 100644
+--- a/crates/winc-layout/src/settings/descriptions.rs
++++ b/crates/winc-layout/src/settings/descriptions.rs
+@@ -135,9 +135,6 @@ impl Setting {
+             }
+             Setting::MarkdownImageFolder => Some(t!("settings-markdown-image-folder-desc")),
+             Setting::MarkdownImageName => Some(t!("settings-markdown-image-name-desc")),
+-            Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
+-            // 绘制时换成当前的更新状态（`UpdateState`）。
+-            Setting::Updates => Some(t!("settings-updates-off")),
+             Setting::Keymap => Some(t!("settings-keys-keymap-description")),
+             Setting::KeyMatches => Some(t!("settings-key-matches-desc")),
+             Setting::TrimTrailingWhitespace => Some(t!("settings-trim-trailing-whitespace-desc")),
+diff --git a/crates/winc-layout/src/settings/names.rs b/crates/winc-layout/src/settings/names.rs
+index 811fabe14..e2afaa855 100644
+--- a/crates/winc-layout/src/settings/names.rs
++++ b/crates/winc-layout/src/settings/names.rs
+@@ -128,7 +128,6 @@ impl Setting {
+             S::MarkdownImageName => "markdown.imageName",
+             S::LatexPath => "latex.path",
+             S::LatexFocus => "latex.focusMode",
+-            S::CheckUpdates => "update.autoCheck",
+             S::Proxy => "network.proxy",
+             S::ProxyGit => "network.proxyGit",
+             S::ProxyAi => "network.proxyAi",
+@@ -215,7 +214,7 @@ impl Setting {
+             S::AiHeader(_) | S::AddAiHeader => return None,
+             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
+             S::VimKey(_) => return None,
+-            S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
++            S::AddFixLanguage | S::Version | S::ReleaseNotes => return None,
+             S::Website | S::Repository | S::Community | S::Discord | S::Sponsor | S::License => {
+                 return None;
+             }
+@@ -382,7 +381,6 @@ impl Setting {
+             Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
+             Setting::MarkdownImageFolder => t!("settings-markdown-image-folder"),
+             Setting::MarkdownImageName => t!("settings-markdown-image-name"),
+-            Setting::CheckUpdates => t!("settings-check-updates"),
+             Setting::Version => t!("settings-version"),
+             Setting::Website => t!("settings-website"),
+             Setting::Repository => "GitHub",
+@@ -390,7 +388,6 @@ impl Setting {
+             Setting::Discord => "Discord",
+             Setting::Sponsor => t!("settings-sponsor"),
+             Setting::License => t!("settings-license"),
+-            Setting::Updates => t!("settings-updates"),
+             Setting::ReleaseNotes => t!("settings-release-notes"),
+             Setting::TrimTrailingWhitespace => t!("settings-trim-trailing-whitespace"),
+             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
+diff --git a/crates/winc-layout/src/settings/pages.rs b/crates/winc-layout/src/settings/pages.rs
+index f801ee738..b3235b417 100644
+--- a/crates/winc-layout/src/settings/pages.rs
++++ b/crates/winc-layout/src/settings/pages.rs
+@@ -656,10 +656,6 @@ impl SettingsPage {
+             SettingsPage::Keys => Vec::new(),
+             SettingsPage::About => vec![
+                 plain(vec![S::Version]),
+-                group(
+-                    t!("settings-group-updates"),
+-                    vec![S::CheckUpdates, S::Updates],
+-                ),
+                 group(
+                     t!("settings-group-links"),
+                     vec![
+@@ -706,7 +702,6 @@ impl Setting {
+             | S::CloseWhenEmpty
+             | S::QuitOnLastWindowClose => SettingsPage::General,
+             S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
+-            S::CheckUpdates => SettingsPage::About,
+             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
+                 SettingsPage::Appearance
+             }
+@@ -912,9 +907,7 @@ impl Setting {
+             | S::HostServerDir
+             | S::HostEnv(_)
+             | S::AddHostEnv => SettingsPage::Remote,
+-            S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
+-                SettingsPage::About
+-            }
++            S::Version | S::ReleaseNotes | S::Website | S::Repository => SettingsPage::About,
+             S::Community | S::Discord | S::Sponsor | S::License => SettingsPage::About,
+             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
+         }
