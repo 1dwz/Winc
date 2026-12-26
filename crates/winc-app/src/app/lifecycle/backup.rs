@@ -448,6 +448,14 @@ pub(crate) fn restore_prepared(
             editor.move_document(at, tabs - 1);
         }
     }
+    // 用户刚打开的文件只在其他窗格中时，换到那个窗格。
+    if let Some(id) = earlier_active
+        && !editor.tabs().iter().any(|doc| doc.id == id)
+        && let Some(pane) = (editor.panes.others.iter()).find(|pane| pane.tabs.contains(&id))
+    {
+        editor.focus_pane(pane.id);
+    }
+    let tabs = editor.tab_count();
     // 用户刚打开的文件优先，其次是现场中的终端、当时的当前标签；当前标签须属于前台窗格。
     let shown = |at: &usize| *at < tabs;
     editor.active = earlier_active
@@ -469,6 +477,21 @@ pub(crate) fn restore_launch(
     root: Option<&Path>,
     plugins: bool,
 ) -> Restored {
+    // 命令行文件先于所在目录打开，按目录的写法匹配现场中的标签和备份。
+    if let Some(workspace) = &editor.workspace {
+        for doc in &mut editor.documents {
+            if doc.is_pending()
+                && let Some(path) = doc
+                    .path
+                    .as_deref()
+                    .and_then(|p| workspace.links().logical(p))
+            {
+                let given = doc.opened_path.take().or_else(|| doc.path.take());
+                doc.opened_path = given.filter(|p| *p != path);
+                doc.path = Some(path);
+            }
+        }
+    }
     let prepared = prepare_restore(editor.root(), session, root);
     let restored = restore_prepared(editor, session, prepared, plugins);
     let path = editor.active().and_then(|d| d.path.as_deref());

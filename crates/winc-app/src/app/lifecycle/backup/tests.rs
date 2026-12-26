@@ -298,3 +298,51 @@ fn an_inactive_marker_does_not_override_the_active_file_fallback() {
     assert_eq!(editor.active().unwrap().name(), "a.rs");
     assert_eq!(editor.tabs()[0].name(), "terminal");
 }
+
+#[test]
+fn first_edit_goes_to_the_requested_file_in_its_saved_encoding() {
+    use winc_backend::fs;
+    use winc_config::{PaneNode, SessionPane, SessionPanes};
+
+    let dir = std::env::temp_dir().join(backup::untitled_name());
+    fs::create_dir(&dir).unwrap();
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    fs::write(&a, "a").unwrap();
+    fs::write(&b, "b").unwrap();
+    let pane = |i| SessionPane {
+        tabs: vec![i],
+        active: Some(i),
+    };
+    let session = Session {
+        folder: dir.clone(),
+        tabs: vec![Tab::File(a.clone()), Tab::File(b.clone())],
+        active: Some(1),
+        encodings: vec![(a.clone(), "GBK".to_owned())],
+        panes: Some(SessionPanes {
+            tree: PaneNode::Split {
+                column: false,
+                share: 0.5,
+                first: Box::new(PaneNode::Pane(0)),
+                second: Box::new(PaneNode::Pane(1)),
+            },
+            panes: vec![pane(0), pane(1)],
+            focused: 1,
+            expanded: false,
+        }),
+        ..Session::default()
+    };
+    let mut editor = Editor::default();
+    let args = crate::cli::parse([a.clone(), b.clone()].map(PathBuf::into_os_string)).unwrap();
+    crate::open_targets(&mut editor, &args);
+    assert!(crate::open_session_folder(&mut editor, &session));
+    restore_at_launch(&mut editor, Some(&session), None);
+    assert!(editor.documents[1].is_pending());
+    let doc = editor.active_mut().unwrap();
+    doc.execute(winc_editor::Command::Insert("中".into()), 20, 4);
+    doc.save().unwrap();
+    let gbk = winc_editor::Encoding::from_key("GBK").unwrap();
+    assert_eq!(fs::read(&a).unwrap(), gbk.encode("中a").unwrap());
+    assert_eq!(fs::read(&b).unwrap(), b"b");
+    fs::remove_all(dir).unwrap();
+}
