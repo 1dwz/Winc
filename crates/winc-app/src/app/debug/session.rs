@@ -679,7 +679,7 @@ impl App {
                     }
                 }
             }
-            (Purpose::Stack(_), Err(_)) => {
+            (Purpose::Stack(thread), Err(_)) if session.thread == Some(thread) => {
                 session.stack_stale = false;
                 session.stale = false;
                 session.frames.clear();
