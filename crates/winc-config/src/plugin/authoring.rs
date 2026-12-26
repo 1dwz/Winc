@@ -17,8 +17,8 @@ pub(crate) use check::locate;
 pub use check::{check, check_with, locale_references, missing_files};
 pub use complete::complete;
 
-/// 插件清单的结构说明（JSON Schema 2020-12）。
-pub const SCHEMA: &str = include_str!("../../plugin.schema.json");
+/// 插件清单的结构说明（JSON Schema 2020-12），由构建脚本去掉缩进和换行。
+pub const SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/plugin.schema.json"));
 
 /// 结构说明的发布地址，与其中的 `$id` 相同，供清单的 `$schema` 引用。
 pub const SCHEMA_URL: &str = "https://winc.si/schema/plugin.schema.json";
