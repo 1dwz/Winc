@@ -655,9 +655,10 @@ enum Drag {
         origin: (f32, f32),
         anchor: (usize, usize),
     },
-    /// `⌥` 拖动：添加一个选区；`origin` 是按下处的位置（字符偏移）。
+    /// `⌥` 拖动：添加一个选区，按 `unit` 扩展，`origin` 是按下时选中的范围（字符偏移）。
     AddSelect {
-        origin: usize,
+        unit: diff::SelectUnit,
+        origin: (usize, usize),
     },
     /// 在选中的文字上按下（见 `App::press_on_selection`）：`press` 是按下处的窗口坐标，`at` 是
     /// 没有拖动就松开时放置光标的位置（字符偏移），`moving` 表示已越过阈值、正在拖动文字。
@@ -685,6 +686,8 @@ enum Drag {
         doc: DocumentId,
         code: Option<u64>,
     },
+    /// 在插件页面的画布上按住按键，拖动可以离开画布。
+    PageCanvas,
     /// 拖动插件页面动画的进度条。
     PageScrub {
         doc: DocumentId,

@@ -188,8 +188,8 @@ impl<'a> Reader<'a> {
             return None;
         }
         let mut kind = kind(item, id, self)?;
-        if let NodeKind::DocumentView(spec) = &kind
-            && (self.ids.contains(id?) || depth != 0 && spec.height.is_none())
+        if let Some(height) = kind.view_height()
+            && (self.ids.contains(id?) || depth != 0 && height.is_none())
         {
             return None;
         }
@@ -415,6 +415,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
         "documentView" => {
             super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
         }
+        "canvas" => super::views::canvas_declaration(item).map(NodeKind::Canvas),
         "separator" => Some(NodeKind::Separator),
         "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),
@@ -675,7 +676,7 @@ fn span_style(span: &Json) -> SpanStyle {
 }
 
 /// 读取颜色：`ansi:` 加终端颜色名，或 `#rrggbb`。无法识别时为 `None`。
-fn color(value: Option<&Json>) -> Option<SpanColor> {
+pub(super) fn color(value: Option<&Json>) -> Option<SpanColor> {
     let text = value?.as_str()?;
     if let Some(name) = text.strip_prefix("ansi:") {
         let at = ANSI_KEYS.iter().position(|key| *key == name)?;

@@ -11,6 +11,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::plugins::PluginTarget;
 use crate::app::plugins::code::{CodeProcessAction, CodeSource, CodeTarget};
+use crate::app::plugins::pickers::PickerSource;
 use winc_keymap::Action;
 
 /// 没有查询时排在最前的最近用过的条目数（个）。
@@ -223,19 +224,21 @@ impl App {
             .contributions()
             .map_or(0, |all| all.code_pages().count());
         let processes = self.code_process_count();
+        let sources = self.contributions().map_or(&[][..], |all| &all.pickers);
         if !commands.is_empty()
             || !dialogs.is_empty()
             || pages != 0
             || processes != 0
             || !groups.is_empty()
             || installed != 0
+            || !sources.is_empty()
         {
             let query = needle(&query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
                 .iter()
                 .enumerate()
-                .filter(|(_, command)| context.available(command))
+                .filter(|(_, command)| !command.is_picker() && context.available(command))
                 .filter_map(|(index, command)| {
                     palette_score(
                         &query,
@@ -339,6 +342,18 @@ impl App {
                     }
                 }
             }
+            let sources_base = self.palette_sources_base();
+            for (index, source) in sources.iter().enumerate() {
+                let platforms = source.platforms();
+                if !crate::app::plugins::matches_platform(platforms, context.platform()) {
+                    continue;
+                }
+                let title = source.palette_title();
+                let names = [title.as_str(), source.title.as_str(), source.id.as_str()];
+                if let Some(score) = palette_score(&query, &names) {
+                    added.push((score, sources_base + index));
+                }
+            }
             added.sort_unstable();
             hits.extend(added.into_iter().map(|(_, index)| index));
         }
@@ -374,14 +389,37 @@ impl App {
         count
     }
 
+    /// 插件的快速打开来源在面板各项中的起始序号，它们排在其他各项之后。
+    fn palette_sources_base(&self) -> usize {
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        palette().len()
+            + self.plugin_commands().len()
+            + self.plugin_dialogs().len()
+            + pages
+            + self.code_process_count()
+            + self.plugin_input_groups().len()
+            + self.settings.listed.plugins
+    }
+
+    /// 返回面板第 `index` 项打开的快速打开来源的序号及来源，其他项为 `None`。
+    fn palette_source(&self, index: usize) -> Option<(usize, &PickerSource)> {
+        let at = index.checked_sub(self.palette_sources_base())?;
+        Some((at, self.contributions()?.pickers.get(at)?))
+    }
+
     /// 返回面板第 `index` 项写入状态文件的标识，没有可用标识的项为 `None`。
     ///
-    /// 内置命令、插件命令、对话框和页面的写法与配置中按键条目的命令名相同。其余各项由
+    /// 内置命令、插件命令、对话框、页面和快速打开来源的写法与配置中按键条目的命令名相同。其余各项由
     /// 种类、冒号和插件标识组成，种类为 `restart`（重新启动进程）、`log`（输出记录）、`inputs`
     /// （记住的输入值）或 `settings`（插件设置）。
     fn palette_id(&self, index: usize) -> Option<Cow<'_, str>> {
         if let Some(action) = palette().get(index) {
             return Some(action.id().into());
+        }
+        if let Some((_, source)) = self.palette_source(index) {
+            return Some(source.id.as_str().into());
         }
         let offset = index - palette().len();
         if let Some(command) = self.plugin_command(offset) {
@@ -428,6 +466,9 @@ impl App {
         &self,
         index: usize,
     ) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+        if let Some((_, source)) = self.palette_source(index) {
+            return Some((Cow::Owned(source.palette_title()), ""));
+        }
         let offset = index.checked_sub(palette().len())?;
         if let Some(command) = self.plugin_command(offset) {
             return Some((
@@ -486,6 +527,12 @@ impl App {
                 return;
             };
             let id = self.palette_id(index).map(Cow::into_owned);
+            if let Some((source, _)) = self.palette_source(index) {
+                self.close_picker();
+                self.remember_palette_item(id);
+                self.open_picker_source(source);
+                return;
+            }
             if let Some(command) = self.plugin_command(offset) {
                 if self.plugin_command_context().available(command) {
                     let force = self.alt_held();
@@ -558,12 +605,15 @@ impl App {
         self.run_palette_action(action);
     }
 
-    /// 返回命令面板第 `hit` 项对应的快捷键设置行（内置命令、插件命令、插件对话框）。
+    /// 返回命令面板第 `hit` 项对应的快捷键设置行（内置命令、插件命令、插件对话框、快速打开来源）。
     pub(crate) fn palette_shortcut_row(&self, hit: usize) -> Option<winc_keymap::RowId> {
         if let Some(&action) = palette().get(hit) {
             return Some(winc_keymap::RowId::Action(action));
         }
         let target_id = hit.checked_sub(palette().len()).and_then(|offset| {
+            if let Some((_, source)) = self.palette_source(hit) {
+                return Some(source.id.as_str());
+            }
             let commands = self.plugin_commands();
             if let Some(command) = commands.get(offset) {
                 return Some(command.id.as_str());

@@ -79,9 +79,10 @@ fn replaced_binding(binding: &plugin::Keybinding, user: &[Keys]) -> Option<(Stri
     }
     let (own, snippet) = match &binding.target {
         KeybindingTarget::Command(id) => (Action::from_id(id), false),
-        KeybindingTarget::Dialog(_) | KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => {
-            (None, false)
-        }
+        KeybindingTarget::Dialog(_)
+        | KeybindingTarget::Page(_)
+        | KeybindingTarget::Main(_)
+        | KeybindingTarget::Picker(_) => (None, false),
         KeybindingTarget::NamedSnippet(_)
         | KeybindingTarget::InlineSnippet(_)
         | KeybindingTarget::Steps(_) => (None, true),
@@ -200,6 +201,13 @@ impl Names<'_> {
                 let id = id.strip_prefix("main:")?;
                 self.owned(id, |_, _, own| Some(own.to_owned()))
             }
+            KeybindingTarget::Picker(id) => {
+                let id = id.strip_prefix("picker:")?;
+                self.owned(id, |plugin, _, own| {
+                    let picker = plugin.pickers.iter().find(|picker| picker.id == own)?;
+                    Some(picker.title.clone())
+                })
+            }
         }
     }
 
@@ -305,6 +313,16 @@ pub(in crate::app) fn provides(
     push(t!("settings-plugin-provides-dialogs"), unique(dialogs));
     let pages = plugin.pages.iter().map(|page| page.title.as_str());
     push(t!("settings-plugin-provides-pages"), unique(pages));
+    // 有前缀的来源在标题后写出前缀。
+    let pickers = plugin.pickers.iter().map(|picker| match &picker.trigger {
+        Some(trigger) => t!(
+            "settings-plugin-provides-trigger",
+            title = picker.title.as_str(),
+            trigger = trigger.trim_end()
+        ),
+        None => picker.title.clone(),
+    });
+    push(t!("settings-plugin-provides-pickers"), unique(pickers));
     let defined = (plugin.definitions.iter()).map(|spec| spec.definition.name.as_str());
     push(t!("settings-plugin-provides-languages"), unique(defined));
     let mut types = Vec::new();
@@ -417,7 +435,7 @@ fn programs_line(programs: Vec<String>) -> ProvidesLine {
 fn covered_platforms(plugin: &Plugin, permission: &Permission) -> Platforms {
     let grants = std::slice::from_ref(permission);
     let mut found = Platforms::default();
-    for command in &plugin.commands {
+    for command in plugin.commands.iter().chain(plugin.picker_commands()) {
         for platform in command.platforms.iter() {
             let windows = platform == Platform::Windows;
             let (program, args) = (&command.run.command, &command.run.args);

@@ -13,6 +13,9 @@ impl App {
         // 按住修饰键点击不算单按修饰键。
         self.input.taps = Default::default();
         self.dismiss_tooltip();
+        if self.pointer.drag == Drag::PageCanvas && self.canvas_press(button, 1) {
+            return;
+        }
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
         if self.plugins.is_some() {
@@ -54,7 +57,7 @@ impl App {
                 return None;
             }
             row = self.page_tree_row(index, at);
-            Some(self.page_hit_at(index, at)?)
+            Some(self.page_hit_at(index, at)?.1)
         } else if let Target::BarButton(id) = target {
             if !Self::bar_button_waits(id) {
                 return None;
@@ -98,14 +101,16 @@ impl App {
                 if press.row.is_some() {
                     // 按下时已选中并告知插件，插件可能随即重绘页面，只核对是否仍为同一项。
                     now.row == press.row
-                } else if press.page.is_some() {
-                    now.page == press.page
+                } else if let Some(page) = &press.page {
+                    now.page.is_some_and(|now| now.same_control(page))
                 } else {
                     now.target == press.target
                 }
             })
         };
-        if same(press.at) && same(self.pointer.mouse) {
+        // 按住期间页面更新可能移动控件，只核对松开处是否仍为按下的控件。
+        let moved = press.page.is_some() && press.row.is_none();
+        if (moved || same(press.at)) && same(self.pointer.mouse) {
             self.mouse_pressed(MouseButton::Left);
             self.settle_tree();
         }
@@ -116,7 +121,7 @@ impl App {
     ///
     /// 各浮层自己的部件、先于它们处理的提示与按钮不算在外。名字在远端主机上于后台提交，
     /// 完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
-    fn settle_outside_press(&mut self, target: &Target) {
+    pub(super) fn settle_outside_press(&mut self, target: &Target) {
         let overlay = matches!(
             target,
             Target::Blocked
@@ -363,6 +368,11 @@ impl App {
                     return;
                 }
             }
+        }
+
+        // 画布接收左键、中键和右键，不显示右键菜单。
+        if self.press_canvas(button) {
+            return;
         }
 
         // 对话框、设置和浮动面板遮住的内容不响应中键。

@@ -132,6 +132,8 @@ fn limits() -> Json {
         ("decorations", number(annotations::MAX_ITEMS)),
         ("decorationText", number(annotations::MAX_TEXT)),
         ("decorationTooltip", number(annotations::MAX_TOOLTIP)),
+        ("decorationMenu", number(annotations::MAX_MENU)),
+        ("decorationIcons", number(annotations::icons::MAX_FILES)),
         ("diagnosticFiles", number(diagnostics::MAX_FILES)),
         ("diagnostics", number(diagnostics::MAX_ITEMS)),
         ("secretReads", number(secrets::MAX_READS)),
@@ -233,6 +235,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
         ("revision", Json::Number(45.0)),
         ("documentView", code::views::capability()),
+        ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
         ("limits", limits()),
@@ -304,6 +307,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/viewLayer",
                 "winc/viewEdit",
                 "winc/viewMap",
+                "winc/canvasFrame",
                 "winc/completion",
                 "winc/format",
             ]),
@@ -319,6 +323,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "documentView",
                     "id version formats features maxTileRequests height tools layoutRevision",
                 ),
+                ("canvas", "id version formats height hover label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id"),
@@ -426,6 +431,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/viewMap", "view snapshot purpose source position"),
                 ("winc/releaseView", "view snapshot"),
                 (
+                    "winc/canvasFrame",
+                    "page tab id width height scale format target initial events unchanged",
+                ),
+                ("winc/redrawCanvas", "page tab id"),
+                (
                     "winc/completion",
                     "document revision position trigger character items keep isIncomplete items.label items.kind items.detail items.documentation items.filterText items.sortText items.insertText items.snippet items.range items.additionalEdits",
                 ),
@@ -478,9 +488,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/setBadge", "page badge tooltip"),
                 (
                     "winc/setDecorations",
-                    "document revision items.line items.text items.icon items.tone items.tooltip items.id",
+                    "document revision items.line items.text items.icon items.tone items.color items.tooltip items.tooltipIcon items.tooltipIconColor items.id items.menu items.menu.id items.menu.title items.menu.icon items.menu.disabled",
                 ),
-                ("winc/decorationClicked", "document revision line id"),
+                ("winc/decorationClicked", "document revision line id item"),
                 (
                     "winc/setDiagnostics",
                     "files.path files.remote files.revision files.items.start files.items.end files.items.severity files.items.message files.items.code files.items.unnecessary files.items.deprecated replace",
@@ -502,7 +512,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
-                ("winc/openTerminal", "cwd env title show id"),
+                ("winc/openTerminal", "cwd env title show save id"),
                 (
                     "winc/terminalOutput",
                     "limit output truncated exitStatus exitStatus.code exitStatus.signal",

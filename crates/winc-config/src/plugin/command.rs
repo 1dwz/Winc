@@ -593,6 +593,7 @@ fn absolute_first_reports_variable_after_multibyte_prefix() {
         settings: &[],
         inputs: &[],
         problem_patterns: &[],
+        picker: false,
     };
     let err = absolute_first("中${file:stem}/${file:path}", &scope).unwrap_err();
     assert!(matches!(err.reason, Reason::AbsoluteInside(ref v) if v == "${file:path}"));
