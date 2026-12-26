@@ -23,6 +23,8 @@ pub struct BraceKey {
     pub revision: u64,
     /// 缓存对应的光标位置（字符偏移）。
     pub head: usize,
+    /// 缓存对应的语言定义版本：注释和字符串的范围随它变化。
+    pub syntax: u64,
 }
 
 /// 返回一行开头 [`MAX_LINE_CHARS`] 个字符的定点宽度。
