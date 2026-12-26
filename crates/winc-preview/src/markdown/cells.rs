@@ -143,7 +143,7 @@ fn segments_with<'a>(
             escaped = b == b'\\' && !escaped;
         }
         start = None;
-        (!piped || from != trail).then(|| from..trail.max(from))
+        (!piped || from != trail || from == lead + 1).then(|| from..trail.max(from))
     })
 }
 
@@ -176,22 +176,15 @@ pub struct Target {
 pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
     // 各行：起点、单元格、原文切片；跳过表头下面那一行和末尾的空行。
     let mut rows: Vec<(usize, Vec<Cell>, &str)> = Vec::new();
-    let table_cols = text
-        .split('\n')
-        .filter(|line| is_delimiter(line))
-        .map(raw_count)
-        .max()
-        .unwrap_or(0);
-    let mut quote = "";
+    let delimiter = text.split('\n').nth(1).filter(|line| is_delimiter(line))?;
+    let table_cols = raw_count(delimiter);
+    let quote = row_prefix(delimiter);
     let mut here = None;
     let mut start = 0;
-    for line in text.split('\n') {
+    for (i, line) in text.split('\n').enumerate() {
         let end = start + line.len();
         let on_line = (start..=end).contains(&caret);
-        if is_delimiter(line) {
-            if quote.is_empty() {
-                quote = row_prefix(line);
-            }
+        if i == 1 {
             if on_line {
                 return None;
             }
@@ -322,7 +315,10 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
         .iter()
         .position(|l| is_blank(l))
         .unwrap_or(lines.len());
-    let delim = lines[..end].iter().position(|l| is_delimiter(l))?;
+    let delim = 1;
+    if end <= delim || !is_delimiter(lines[delim]) {
+        return None;
+    }
     let table_cols = raw_count(lines[delim]);
     let quote = row_prefix(lines[delim]);
     let here = (0..end).find(|&i| (starts[i]..=starts[i] + lines[i].len()).contains(&caret))?;
@@ -477,6 +473,17 @@ pub fn from_tsv(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alignment_preserves_a_header_of_dashes() {
+        use crate::markdown::{Align, Block, parse};
+
+        let text = "| - | - |\n|---|---|\n| a | b |";
+        assert!(matches!(parse(text).blocks.first(), Some(Block::Table(..))));
+        let (updated, _) =
+            change(text, text.find('b').unwrap(), Change::Align(Align::Right)).unwrap();
+        assert_eq!(updated, "| - | - |\n|---|---:|\n| a | b |");
+    }
 
     #[test]
     fn blockquote_tables_and_short_row_tab_navigation() {
