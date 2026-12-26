@@ -220,8 +220,8 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => true,
                 Err(mpsc::TryRecvError::Disconnected) => false,
             });
-        for (files, results) in rows {
-            self.row_replaced(files, results);
+        for (files, (search_start, results)) in rows {
+            self.row_replaced(files, search_start, results);
         }
         self.poll_outdated_results();
 
@@ -375,6 +375,7 @@ impl App {
             // 要等待前面的替换写完时不占用线程池。
             let waits = !g.row_replacing.is_empty();
             let (sender, receiver) = mpsc::channel();
+            let search_start = g.search_start;
             g.row_replacing.push((Arc::clone(&replaced), receiver));
             let job = move || {
                 let (targets, stale) = replace_targets(files, &open, &earlier);
@@ -387,7 +388,7 @@ impl App {
                 if stale > 0 {
                     results.push(Ok(0));
                 }
-                let _ = sender.send(results);
+                let _ = sender.send((search_start, results));
             };
             match waits {
                 true => self.spawn_blocking_then(UserEvent::Replaced, job),
@@ -401,12 +402,22 @@ impl App {
 
     /// 后台替换完一个结果行中没有打开的文件：替换失败或匹配已经过时时提示，之后在后台重新搜索
     /// 这些文件。
-    fn row_replaced(&mut self, replaced: Arc<ReplacedFiles>, results: Vec<Result<usize, String>>) {
+    fn row_replaced(
+        &mut self,
+        replaced: Arc<ReplacedFiles>,
+        search_start: u64,
+        results: Vec<Result<usize, String>>,
+    ) {
         let g = &mut self.panels.global;
         if results.iter().any(|result| *result != Ok(0)) {
             g.row_replaced.push(Arc::clone(&replaced));
         }
-        self.refresh_results(&replaced.paths);
+        if g.search_start == search_start {
+            self.refresh_results(&replaced.paths);
+        } else {
+            // 搜索范围已经改变时，只刷新新结果中仍有的文件。
+            self.results_touched(&replaced.paths);
+        }
         for result in results {
             match result {
                 Ok(0) => self.flash(t!("workspace-replace-stale")),

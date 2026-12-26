@@ -60,14 +60,15 @@ impl ResultRow {
     }
 }
 
-/// 一个结果行中未打开文件的后台替换任务：记录涉及的文件与完成通知通道，通道送回各个真实文件替换的
-/// 处数或失败原因。
+/// 未打开文件的后台替换任务，通道送回所属搜索的起始版本和各个真实文件的替换结果。
 type RowReplace = (Arc<ReplacedFiles>, RowReceiver);
-type RowReceiver = mpsc::Receiver<Vec<Result<usize, String>>>;
+type RowReceiver = mpsc::Receiver<(u64, Vec<Result<usize, String>>)>;
 /// 全局搜索面板的状态。
 pub struct GlobalSearch {
     /// 后台项目搜索引擎，同时保存搜索结果。
     pub engine: ProjectSearch,
+    /// 最近一次整体搜索开始时的结果版本号，局部刷新时保持不变。
+    search_start: u64,
     /// 查找输入框。
     pub query: TextField,
     /// 替换输入框。
@@ -168,6 +169,7 @@ impl Default for GlobalSearch {
     fn default() -> Self {
         Self {
             engine: ProjectSearch::default(),
+            search_start: 0,
             query: TextField::multiline().keeping_tabs(),
             replace: TextField::multiline().keeping_tabs(),
             include: TextField::default(),
@@ -603,6 +605,7 @@ impl App {
         } else if let Some(root) = root {
             self.panels.global.engine.start(&root, &query, dirty, wake);
         }
+        self.panels.global.search_start = self.panels.global.engine.version();
         self.panels.global.scroll = 0.0;
         self.panels.global.selected = None;
         self.panels.global.rebuild_rows();
