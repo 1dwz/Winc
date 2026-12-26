@@ -81,6 +81,24 @@ fn edits_made_while_formatting_win() {
 }
 
 #[test]
+fn unsaved_text_is_not_replaced_by_a_command_that_reads_the_disk() {
+    let dir = format_folder("format-disk");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    app.config
+        .format_commands
+        .insert("rust".to_owned(), "cat {file}".to_owned());
+    app.run(Command::Insert("x".into()));
+    let typed = text(&app);
+
+    app.format_active();
+    assert_eq!(app.formatting_count(), 0);
+    assert_eq!(text(&app), typed);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn project_tools_run_only_after_asking() {
     let dir = format_folder("format-project");
     std::fs::write(dir.join(".prettierrc"), "{}").unwrap();

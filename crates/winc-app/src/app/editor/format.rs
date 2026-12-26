@@ -668,6 +668,12 @@ impl App {
         {
             return self.start_plugin_format(plugin.to_owned(), id, save, range.is_some());
         }
+        if doc_path.is_some()
+            && doc.is_dirty()
+            && configured.is_some_and(|command| Plan::reads_file_from_disk(command))
+        {
+            return Err(FormatError::Failed(t!("format-tool-reads-disk").to_owned()));
+        }
         let bins = plugin.and_then(|_| self.plugin_bins_at(task, language.id, place));
         let needs = plugin.and_then(|_| self.plugin_tool_needs_at(task, language.id, place));
         let plugin = plugin.map(|command| (language.id, command.clone(), bins));

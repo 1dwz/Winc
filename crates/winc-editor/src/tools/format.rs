@@ -47,7 +47,7 @@ use std::time::Duration;
 use ropey::Rope;
 use winc_config::Json;
 use winc_core::diff;
-use winc_core::{Change, EditKind, LineEnding, Selection, Transaction, indent};
+use winc_core::{Change, EditKind, LineEnding, Lines, Selection, Transaction, indent};
 use winc_i18n::t;
 use winc_syntax::Language;
 
@@ -658,24 +658,27 @@ impl FormatRange {
         if to > from && end > start && to == text.line_to_char(end) {
             end -= 1;
         }
-        let last = text.line(end);
-        let last_len = last.chars().filter(|c| !matches!(c, '\n' | '\r')).count();
-        // 送给工具的内容统一为 LF，因此每个 `\r\n` 少算一个字符。
-        let utf16 = |pos: usize| {
-            let before = text.slice(..pos);
-            let crlf = before
-                .chars()
-                .zip(before.chars().skip(1))
-                .filter(|&(a, b)| a == '\r' && b == '\n')
-                .count();
-            before.chars().map(char::len_utf16).sum::<usize>() - crlf
-        };
+        // 送给工具的内容统一为 LF。Rope 的块边界不会拆开 CRLF，逐块扣除多计的码元。
+        let mut start_offset = text.char_to_utf16_cu(from);
+        let mut end_offset = text.char_to_utf16_cu(to);
+        let first = text.char_to_byte(from);
+        let mut byte = 0;
+        for chunk in text.slice(..to).chunks() {
+            let bytes = chunk.as_bytes();
+            for i in memchr::memchr_iter(b'\r', bytes) {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    start_offset -= usize::from(byte + i + 1 < first);
+                    end_offset -= 1;
+                }
+            }
+            byte += bytes.len();
+        }
         FormatRange {
             start_line: start + 1,
             end_line: end + 1,
-            end_column: last_len + 1,
-            start_offset: utf16(from),
-            end_offset: utf16(to),
+            end_column: text.line_len(end) + 1,
+            start_offset,
+            end_offset,
             chars: from..to,
         }
     }
@@ -1082,7 +1085,7 @@ impl Formatter {
             Some(temp) => temp.read().map_err(|e| temp_file_failed(&e))?,
             None => output.stdout,
         };
-        if stdout.is_empty() && !old.is_empty() {
+        if (stdout.is_empty() || stdout == winc_search::text::UTF8_BOM) && !old.is_empty() {
             let message = t!("format-no-output", tool = tool.as_str());
             return Err(if stderr.trim().is_empty() {
                 FormatError::Failed(message)
