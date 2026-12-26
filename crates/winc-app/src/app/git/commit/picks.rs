@@ -524,10 +524,7 @@ fn rebuild_picked(
     })
     .collect();
     let picks = picks(&file.skipped.changes, &all);
-    let pick = |key, old| {
-        (all.iter().position(|(k, o)| *k == key && *o == old))
-            .map_or(Pick::Apply, |h| picks[h].clone())
-    };
+    let pick = |key, old| exact_hunk(&all, key, &old).map_or(Pick::Apply, |h| picks[h].clone());
     let mut text = build(&head, &disk, &pick);
     if bom {
         text.insert(0, '\u{feff}');
@@ -796,6 +793,13 @@ impl Skip {
     }
 }
 
+/// 返回 `all`（按位置排列）中键和行区间与 `key`、`old` 都相同的改动的下标，没有时返回 `None`。
+fn exact_hunk(all: &[(u64, Range<usize>)], key: u64, old: &Range<usize>) -> Option<usize> {
+    let h = all.partition_point(|(_, range)| range.start < old.start);
+    let (k, range) = all.get(h)?;
+    (*k == key && range == old).then_some(h)
+}
+
 /// 把勾掉的记录 `skips` 对应到现在的各段改动 `all`（键、在 `HEAD` 中的行区间）上，返回每段改动对应
 /// 的记录，下标同 `all`；一条记录最多对应一段改动。
 ///
@@ -809,19 +813,27 @@ pub(super) fn assign<'a>(skips: &'a [Skip], all: &[(u64, Range<usize>)]) -> Vec<
         .iter()
         .map(|(key, old)| remaining.next_if(|s| s.key == *key && s.old == *old))
         .collect();
-    if remaining.peek().is_none() {
+    let mut skips = Vec::new();
+    for skip in remaining {
+        if let Some(h) = exact_hunk(all, skip.key, &skip.old)
+            && found[h].is_none()
+        {
+            found[h] = Some(skip);
+        } else {
+            skips.push(skip);
+        }
+    }
+    if skips.is_empty() {
         return found;
     }
-    found.fill(None);
     let mut taken = vec![false; skips.len()];
-    for round in 0..3 {
+    for round in 1..3 {
         for (h, (key, old)) in all.iter().enumerate() {
             if found[h].is_some() {
                 continue;
             }
             let mut free = (0..skips.len()).filter(|&i| !taken[i]);
             let pick = match round {
-                0 => free.find(|&i| skips[i].key == *key && skips[i].old == *old),
                 1 => free
                     .filter(|&i| skips[i].key == *key)
                     .min_by_key(|&i| skips[i].old.start.abs_diff(old.start)),
@@ -829,7 +841,7 @@ pub(super) fn assign<'a>(skips: &'a [Skip], all: &[(u64, Range<usize>)]) -> Vec<
             };
             if let Some(i) = pick {
                 taken[i] = true;
-                found[h] = Some(&skips[i]);
+                found[h] = Some(skips[i]);
             }
         }
     }
