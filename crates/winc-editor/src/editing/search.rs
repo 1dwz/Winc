@@ -534,6 +534,7 @@ impl Search {
             self.scan_pieces(text, from, slice);
         } else if matcher.is_multiline() {
             if multiline {
+                self.error = None;
                 self.scan_joined(text, from, slice);
             } else {
                 self.error = Some(t!("editor-find-large-multiline").to_owned());
@@ -860,26 +861,19 @@ impl Search {
         }
         let mut edits = Vec::new();
 
-        // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持正则的跨行查找，返回空结果。
-        if matcher.is_multiline() {
-            if text.rope().is_none() {
-                return edits;
-            }
-            let (joined, starts) = joined(text);
-            let mut found = Vec::new();
-            matcher.scan_joined(&joined, &starts, |m| {
-                found.push((m.range, m.bytes));
-                ControlFlow::Continue(())
-            });
-            for &range in ranges {
-                let Ok(i) = found.binary_search_by(|(r, _)| r.cmp(&range)) else {
+        // 待替换范围和实际匹配都按位置排列，核对完最后一个范围后即可停止查找。
+        let mut record = |content: &str, wanted: &mut &[(usize, usize)], range, bytes| {
+            while let Some((&target, next)) = wanted.split_first() {
+                if target > range {
+                    return ControlFlow::Continue(());
+                }
+                *wanted = next;
+                if target != range {
                     continue;
-                };
-                let (s, e) = found[i].1;
+                }
                 let inserted = match (regex, &template) {
                     (Some(regex), Some(template)) => {
-                        let Some(replaced) = regex.expand_at(&joined, (s, e), template) else {
+                        let Some(replaced) = regex.expand_at(content, bytes, template) else {
                             continue;
                         };
                         // 连接文本中的换行都是 `\n`，分组引用的跨行文字同样换成文档的换行符。
@@ -889,11 +883,19 @@ impl Search {
                 };
                 edits.push((range, inserted));
             }
+            ControlFlow::Break(())
+        };
+        let mut rest = ranges;
+        // 跨行查找在整篇文本上重新匹配。大文件不支持正则的跨行查找，返回空结果。
+        if matcher.is_multiline() {
+            if text.rope().is_some() && !rest.is_empty() {
+                let (joined, starts) = joined(text);
+                matcher.scan_joined(&joined, &starts, |m| {
+                    record(&joined, &mut rest, m.range, m.bytes)
+                });
+            }
             return edits;
         }
-        // 一行内的匹配：（在文档中的位置范围，在该行内的字节范围）。
-        let mut found: Vec<((usize, usize), (usize, usize))> = Vec::new();
-        let mut rest = ranges;
 
         while let Some(&(first, _)) = rest.first() {
             let line = text.line_of(first);
@@ -903,35 +905,18 @@ impl Search {
                 .iter()
                 .take_while(|r| r.0 <= line_end.max(first))
                 .count();
-            let (here, next) = rest.split_at(count);
+            let (mut here, next) = rest.split_at(count);
             rest = next;
 
-            let content = text.line_content(line).slice().to_string();
+            let content = text.line_content(line);
+            let content = std::borrow::Cow::<str>::from(content.slice());
             let bytes = content.as_bytes();
             let (mut byte, mut pos) = (0, line_start);
-            found.clear();
             let _ = matcher.find_all(&content, |s, e| {
                 let start = pos + count_chars(&bytes[byte..s]);
                 (byte, pos) = (e, start + count_chars(&bytes[s..e]));
-                found.push(((start, pos), (s, e)));
-                ControlFlow::Continue(())
+                record(&content, &mut here, (start, pos), (s, e))
             });
-
-            for &range in here {
-                let Ok(i) = found.binary_search_by(|(r, _)| r.cmp(&range)) else {
-                    continue;
-                };
-                let inserted = match (regex, &template) {
-                    (Some(regex), Some(template)) => {
-                        let Some(replaced) = regex.expand_at(&content, found[i].1, template) else {
-                            continue;
-                        };
-                        with_line_ending(replaced, line_ending)
-                    }
-                    _ => plain.to_string(),
-                };
-                edits.push((range, inserted));
-            }
         }
 
         edits
