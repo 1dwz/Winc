@@ -673,7 +673,6 @@ impl Vim {
                 appended.push_str(&ending);
                 appended.push_str(&" ".repeat(column));
                 appended.push_str(&body(true));
-                after = text.line_end(last) + grown + appended.chars().count();
                 continue;
             }
             let end = text.line_end(target);
@@ -701,6 +700,7 @@ impl Vim {
         // 位置靠后的修改先应用；新行接在最后一行之后。
         changes.reverse();
         if !appended.is_empty() {
+            after = text.line_end(last) + grown + appended.chars().count();
             changes.insert(
                 0,
                 Change {
