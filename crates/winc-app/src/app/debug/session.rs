@@ -224,7 +224,8 @@ impl Session {
     }
 
     fn ask_variables(&mut self, node: u64, reference: i64) {
-        let arguments = format!(r#"{{"variablesReference":{reference}}}"#);
+        let arguments =
+            format!(r#"{{"variablesReference":{reference},"start":0,"count":{MAX_ITEMS}}}"#);
         self.ask(Request::Variables, &arguments, Purpose::Variables(node));
     }
 
@@ -660,6 +661,14 @@ impl App {
             (Purpose::Breakpoints, _) => session.breakpoints_set(id, None),
             (Purpose::Threads, Ok(Reply::Threads(threads))) => {
                 session.threads = threads;
+                // 线程列表截断时仍按停下事件中的编号列出该线程及其调用栈。
+                if let Some(id) = session.thread
+                    && session.threads.len() == MAX_ITEMS
+                    && !session.threads.iter().any(|thread| thread.id == id)
+                {
+                    let name = id.to_string();
+                    session.threads.insert(0, Thread { id, name });
+                }
                 if session.thread.is_none()
                     && let Some(thread) = session.threads.first()
                 {
@@ -1033,7 +1042,12 @@ impl App {
         let Some(session) = self.debug.sessions.first_mut() else {
             return;
         };
-        if session.state == State::Ending || !session.ready {
+        // debugpy 以 `listen` 附加时，在程序连接之前不处理断开请求。
+        let config = &session.entry.config;
+        let listening = session.state == State::Starting
+            && config.attach
+            && config.arguments.contains_key("listen");
+        if session.state == State::Ending || !session.ready || listening {
             self.stop_debuggee();
             self.finish_debugging();
             return;
